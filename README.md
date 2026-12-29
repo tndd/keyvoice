@@ -5,7 +5,7 @@ Android（特に Galaxy Z Fold 7 のような折りたたみ・ハイエンド�
 ## 主な特徴
 
 - **完全ローカル音声入力（本丸機能）**
-  - `sherpa-onnx` + `SenseVoice Small (int8)` + `Silero VAD` によるクラウド非依存の高速日本語音声認識
+  - `sherpa-onnx` + `Moonshine Base JA (quantized)` + `Silero VAD` によるクラウド非依存の高速日本語音声認識
   - Gboard などのクラウド音声入力で起きる通信失敗・待機タイムアウトを根本的に排除
   - オンデマンド読込／メモリキャッシュ設定で、ハイエンド端末（Z Fold 7 など）では初動ゼロ待ちを狙いつつ省メモリ運用にも対応
 - **ローカルLLMによるハイブリッド支援（`llama.cpp` JNI）**

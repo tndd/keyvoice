@@ -10,8 +10,8 @@ import org.junit.Test
 class SpeechTextPostProcessorTest {
 
     @Test
-    fun cleansSenseVoiceSpecialTags() {
-        val cleaned = SherpaOnnxAsrEngine.cleanSenseVoiceOutput(
+    fun cleansAsrSpecialTags() {
+        val cleaned = SherpaOnnxAsrEngine.cleanAsrOutput(
             "<|ja|><|NEUTRAL|><|Speech|><|woitn|>今日は 良い天気です"
         )
         assertEquals("今日は 良い天気です", cleaned)

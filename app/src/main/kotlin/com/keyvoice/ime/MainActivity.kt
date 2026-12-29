@@ -121,6 +121,7 @@ private fun KeyVoiceCompanionApp(app: KeyVoiceApp) {
 
     var selectedTab by remember { mutableIntStateOf(0) }
     val modelStates by app.modelManager.states.collectAsState()
+    val legacySenseVoiceSizeBytes by app.modelManager.legacySenseVoiceSizeBytes.collectAsState()
     val settings by app.settingsRepository.settingsFlow.collectAsState(initial = KeyVoiceSettings())
 
     var imeEnabled by remember { mutableStateOf(isKeyVoiceEnabled(context)) }
@@ -221,23 +222,29 @@ private fun KeyVoiceCompanionApp(app: KeyVoiceApp) {
 
                 1 -> ModelsTab(
                     modelStates = modelStates,
+                    legacySenseVoiceSizeBytes = legacySenseVoiceSizeBytes,
                     onDownload = { id ->
                         scope.launch { app.modelManager.downloadModel(id) }
                     },
                     onDelete = { id ->
                         scope.launch {
                             when (id) {
-                                ModelId.SENSEVOICE_SMALL, ModelId.SILERO_VAD -> app.asrEngine.release()
+                                ModelId.MOONSHINE_BASE_JA, ModelId.SILERO_VAD -> app.asrEngine.release()
                                 ModelId.ZENZ_V31_XSMALL -> app.llmEngine.unloadZenz()
                                 ModelId.QWEN25_05B_INSTRUCT -> app.llmEngine.unloadPolishLlm()
                             }
                             app.modelManager.deleteModel(id)
                         }
                     },
+                    onDeleteLegacySenseVoice = {
+                        scope.launch {
+                            app.modelManager.deleteLegacySenseVoice()
+                        }
+                    },
                     onDownloadRecommendedVoicePack = {
                         scope.launch {
-                            if (modelStates[ModelId.SENSEVOICE_SMALL] !is ModelDownloadState.Installed) {
-                                app.modelManager.downloadModel(ModelId.SENSEVOICE_SMALL)
+                            if (modelStates[ModelId.MOONSHINE_BASE_JA] !is ModelDownloadState.Installed) {
+                                app.modelManager.downloadModel(ModelId.MOONSHINE_BASE_JA)
                             }
                             if (modelStates[ModelId.SILERO_VAD] !is ModelDownloadState.Installed) {
                                 app.modelManager.downloadModel(ModelId.SILERO_VAD)
@@ -270,7 +277,7 @@ private fun HomeAndTestTab(
 ) {
     var testText by remember { mutableStateOf("") }
     var passwordTestText by remember { mutableStateOf("") }
-    val asrInstalled = modelStates[ModelId.SENSEVOICE_SMALL] is ModelDownloadState.Installed
+    val asrInstalled = modelStates[ModelId.MOONSHINE_BASE_JA] is ModelDownloadState.Installed
 
     Column(
         modifier = Modifier
@@ -312,7 +319,7 @@ private fun HomeAndTestTab(
                     onClick = onRequestMic,
                 )
                 SetupCheckRow(
-                    title = "4. ローカル音声モデル（SenseVoice）導入",
+                    title = "4. ローカル音声モデル（Moonshine Base JA）導入",
                     done = asrInstalled,
                     actionLabel = if (asrInstalled) "導入済み" else "モデル管理へ",
                     onClick = onGoToModels,
@@ -410,8 +417,10 @@ private fun HomeAndTestTab(
 @Composable
 private fun ModelsTab(
     modelStates: Map<ModelId, ModelDownloadState>,
+    legacySenseVoiceSizeBytes: Long,
     onDownload: (ModelId) -> Unit,
     onDelete: (ModelId) -> Unit,
+    onDeleteLegacySenseVoice: () -> Unit,
     onDownloadRecommendedVoicePack: () -> Unit,
 ) {
     Column(
@@ -435,7 +444,7 @@ private fun ModelsTab(
                     fontSize = 15.sp,
                 )
                 Text(
-                    text = "SenseVoice Small (int8) と Silero VAD v5（合計約167MB）を端末内に導入すると、通信ゼロで高速な音声入力が使えます。",
+                    text = "Moonshine Base JA (quantized) と Silero VAD v5（合計約137MB）を端末内に導入すると、日本語特化・通信ゼロの音声入力が使えます。",
                     fontSize = 12.sp,
                     color = Color(0xFFBFDBFE),
                 )
@@ -443,6 +452,36 @@ private fun ModelsTab(
                     Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("音声おすすめセットを導入")
+                }
+            }
+        }
+
+        if (legacySenseVoiceSizeBytes > 0L) {
+            val legacyMb = (legacySenseVoiceSizeBytes / (1024L * 1024L)).coerceAtLeast(1L)
+            Card(
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF451A03)),
+                shape = RoundedCornerShape(14.dp),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "旧音声モデル（SenseVoice Small）が見つかりました",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        color = Color(0xFFFDE68A),
+                    )
+                    Text(
+                        text = "日本語特化の Moonshine Base JA への切り替えにより不要になります（約 ${legacyMb} MB）。削除して端末容量を解放できます。",
+                        fontSize = 12.sp,
+                        color = Color(0xFFFCD34D),
+                    )
+                    OutlinedButton(onClick = onDeleteLegacySenseVoice) {
+                        Text("旧モデルを削除（約 ${legacyMb} MB）", color = Color(0xFFFDE68A))
+                    }
                 }
             }
         }

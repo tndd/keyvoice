@@ -98,7 +98,7 @@ fun VoicePanel(
                         voiceState is VoiceSessionState.Ready ->
                             if (polishLlmReady) "ローカル整形完了 (LLM)" else "ローカル認識完了"
                         asrReady -> "オフライン音声 待機中"
-                        else -> "SenseVoice 未導入"
+                        else -> "Moonshine 未導入"
                     },
                     color = KeyVoiceColors.TextSecondary,
                     fontSize = 11.sp,
@@ -355,7 +355,7 @@ fun VoicePanel(
                     }
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        text = if (asrReady) "タップしてオフライン音声入力" else "タップして SenseVoice を導入",
+                        text = if (asrReady) "タップしてオフライン音声入力" else "タップして Moonshine を導入",
                         color = KeyVoiceColors.TextSecondary,
                         fontSize = 12.sp,
                     )

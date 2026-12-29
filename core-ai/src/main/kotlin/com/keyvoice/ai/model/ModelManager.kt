@@ -34,8 +34,15 @@ class ModelManager(
     private val _states = MutableStateFlow(buildInitialStates())
     val states: StateFlow<Map<ModelId, ModelDownloadState>> = _states.asStateFlow()
 
+    private val legacySenseVoiceDir: File
+        get() = File(modelsRoot, LEGACY_SENSEVOICE_ID)
+
+    private val _legacySenseVoiceSizeBytes = MutableStateFlow(computeLegacySenseVoiceSize())
+    val legacySenseVoiceSizeBytes: StateFlow<Long> = _legacySenseVoiceSizeBytes.asStateFlow()
+
     fun refreshStates() {
         _states.value = buildInitialStates()
+        _legacySenseVoiceSizeBytes.value = computeLegacySenseVoiceSize()
     }
 
     private fun buildInitialStates(): Map<ModelId, ModelDownloadState> {
@@ -49,20 +56,27 @@ class ModelManager(
 
     fun isInstalled(id: ModelId): Boolean = installedSizeBytes(id) > 0L
 
-    fun resolveSenseVoiceFiles(): Pair<File, File>? {
-        val dir = modelDir(ModelId.SENSEVOICE_SMALL)
+    data class MoonshineFiles(
+        val encoder: File,
+        val mergedDecoder: File,
+        val tokens: File,
+    )
+
+    fun resolveMoonshineFiles(): MoonshineFiles? {
+        val dir = modelDir(ModelId.MOONSHINE_BASE_JA)
         if (!dir.isDirectory) return null
-        val modelFile = dir.walkTopDown().firstOrNull {
-            it.isFile && (it.name == "model.int8.onnx" || it.name == "model.onnx")
-        } ?: return null
-        val tokensFile = dir.walkTopDown().firstOrNull {
-            it.isFile && it.name == "tokens.txt"
-        } ?: return null
-        return modelFile to tokensFile
+        val encoder = File(dir, "encoder_model.ort").takeIf { it.isFile && it.length() > 1024 } ?: return null
+        val mergedDecoder = File(dir, "decoder_model_merged.ort").takeIf { it.isFile && it.length() > 1024 } ?: return null
+        val tokens = File(dir, "tokens.txt").takeIf { it.isFile && it.length() > 1024 } ?: return null
+        return MoonshineFiles(
+            encoder = encoder,
+            mergedDecoder = mergedDecoder,
+            tokens = tokens,
+        )
     }
 
     fun resolveSingleModelFile(id: ModelId): File? {
-        if (id.isArchiveTarBz2) return null
+        if (id.isArchiveTarBz2 || id.files.isNotEmpty()) return null
         val file = File(modelDir(id), id.fileName)
         return file.takeIf { it.isFile && it.length() > 1024 }
     }
@@ -70,68 +84,100 @@ class ModelManager(
     fun installedSizeBytes(id: ModelId): Long {
         val dir = modelDir(id)
         if (!dir.exists()) return 0L
-        return if (id == ModelId.SENSEVOICE_SMALL) {
-            if (resolveSenseVoiceFiles() == null) 0L else dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+        return if (id == ModelId.MOONSHINE_BASE_JA) {
+            val files = resolveMoonshineFiles() ?: return 0L
+            files.encoder.length() + files.mergedDecoder.length() + files.tokens.length()
         } else {
             val file = resolveSingleModelFile(id)
             file?.length() ?: 0L
         }
     }
 
+    fun computeLegacySenseVoiceSize(): Long {
+        val dir = legacySenseVoiceDir
+        if (!dir.exists()) return 0L
+        return dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+    }
+
+    suspend fun deleteLegacySenseVoice() = withContext(Dispatchers.IO) {
+        legacySenseVoiceDir.deleteRecursively()
+        _legacySenseVoiceSizeBytes.value = 0L
+    }
+
     suspend fun downloadModel(id: ModelId): Result<Unit> = withContext(Dispatchers.IO) {
         updateState(id, ModelDownloadState.Downloading(0f, "接続中..."))
         val targetDir = modelDir(id).apply { mkdirs() }
-        val tmpFile = File(targetDir, "${id.fileName}.part")
+        val specs = if (id.files.isNotEmpty()) {
+            id.files
+        } else {
+            listOf(ModelFileSpec(fileName = id.fileName, downloadUrl = id.downloadUrl))
+        }
+        val tempFiles = ArrayList<File>(specs.size)
 
         try {
-            val request = Request.Builder()
-                .url(id.downloadUrl)
-                .header("User-Agent", "KeyVoice-Android/0.1")
-                .build()
+            val totalFiles = specs.size
+            specs.forEachIndexed { index, spec ->
+                val tmpFile = File(targetDir, "${spec.fileName}.part")
+                tempFiles.add(tmpFile)
+                val baseProgress = index.toFloat() / totalFiles.toFloat()
+                val fileSpan = 0.96f / totalFiles.toFloat()
+                val labelPrefix = if (totalFiles > 1) "(${index + 1}/$totalFiles) ${spec.fileName}: " else ""
 
-            httpClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    throw IllegalStateException("HTTP ${response.code}: ダウンロードに失敗しました")
-                }
-                val body = response.body ?: throw IllegalStateException("レスポンスが空です")
-                val totalBytes = body.contentLength()
-                var downloadedBytes = 0L
+                val request = Request.Builder()
+                    .url(spec.downloadUrl)
+                    .header("User-Agent", "KeyVoice-Android/0.1")
+                    .build()
 
-                body.byteStream().use { input ->
-                    FileOutputStream(tmpFile).use { output ->
-                        val buffer = ByteArray(64 * 1024)
-                        var lastReport = 0L
-                        while (true) {
-                            val read = input.read(buffer)
-                            if (read == -1) break
-                            output.write(buffer, 0, read)
-                            downloadedBytes += read
-                            val now = System.currentTimeMillis()
-                            if (now - lastReport > 200L) {
-                                lastReport = now
-                                val progress = if (totalBytes > 0) {
-                                    (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 0.92f)
-                                } else {
-                                    0.1f
+                httpClient.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        throw IllegalStateException("HTTP ${response.code}: ${spec.fileName} のダウンロードに失敗しました")
+                    }
+                    val body = response.body ?: throw IllegalStateException("レスポンスが空です")
+                    val totalBytes = body.contentLength()
+                    var downloadedBytes = 0L
+
+                    body.byteStream().use { input ->
+                        FileOutputStream(tmpFile).use { output ->
+                            val buffer = ByteArray(64 * 1024)
+                            var lastReport = 0L
+                            while (true) {
+                                val read = input.read(buffer)
+                                if (read == -1) break
+                                output.write(buffer, 0, read)
+                                downloadedBytes += read
+                                val now = System.currentTimeMillis()
+                                if (now - lastReport > 200L) {
+                                    lastReport = now
+                                    val fileProgress = if (totalBytes > 0) {
+                                        (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+                                    } else {
+                                        0.2f
+                                    }
+                                    val mb = downloadedBytes / (1024 * 1024)
+                                    updateState(
+                                        id,
+                                        ModelDownloadState.Downloading(
+                                            (baseProgress + fileProgress * fileSpan).coerceIn(0f, 0.96f),
+                                            "${labelPrefix}${mb}MB 取得済み...",
+                                        ),
+                                    )
                                 }
-                                val mb = downloadedBytes / (1024 * 1024)
-                                updateState(id, ModelDownloadState.Downloading(progress, "${mb}MB 取得済み..."))
                             }
                         }
                     }
                 }
-            }
 
-            if (id.isArchiveTarBz2) {
-                updateState(id, ModelDownloadState.Downloading(0.94f, "モデルを展開中..."))
-                extractTarBz2(tmpFile, targetDir)
-                tmpFile.delete()
-            } else {
-                val finalFile = File(targetDir, id.fileName)
-                if (finalFile.exists()) finalFile.delete()
-                if (!tmpFile.renameTo(finalFile)) {
-                    tmpFile.copyTo(finalFile, overwrite = true)
+                if (id.isArchiveTarBz2) {
+                    updateState(id, ModelDownloadState.Downloading(0.94f, "モデルを展開中..."))
+                    extractTarBz2(tmpFile, targetDir)
                     tmpFile.delete()
+                } else {
+                    val finalFile = File(targetDir, spec.fileName)
+                    if (finalFile.exists()) finalFile.delete()
+                    if (!tmpFile.renameTo(finalFile)) {
+                        tmpFile.copyTo(finalFile, overwrite = true)
+                        tmpFile.delete()
+                    }
                 }
             }
 
@@ -142,7 +188,7 @@ class ModelManager(
             updateState(id, ModelDownloadState.Installed(size))
             Result.success(Unit)
         } catch (e: Exception) {
-            tmpFile.delete()
+            tempFiles.forEach { it.delete() }
             updateState(id, ModelDownloadState.Error(e.message ?: "ダウンロードエラー"))
             Result.failure(e)
         }
@@ -188,5 +234,9 @@ class ModelManager(
 
     private fun updateState(id: ModelId, state: ModelDownloadState) {
         _states.update { current -> current + (id to state) }
+    }
+
+    companion object {
+        const val LEGACY_SENSEVOICE_ID = "sensevoice-small-int8"
     }
 }

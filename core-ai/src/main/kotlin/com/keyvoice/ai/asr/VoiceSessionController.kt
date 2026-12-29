@@ -79,7 +79,7 @@ class VoiceSessionController(
         }
 
         if (!asrEngine.isModelAvailable()) {
-            _state.value = VoiceSessionState.Error("音声認識モデル（SenseVoice）が未インストールです。アプリからダウンロードしてください。")
+            _state.value = VoiceSessionState.Error("音声認識モデル（Moonshine Base JA）が未インストールです。アプリからダウンロードしてください。")
             return
         }
 
