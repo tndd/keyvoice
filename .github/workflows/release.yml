@@ -41,24 +41,18 @@ jobs:
           path: core-ai/libs/sherpa-onnx-*.aar
           key: sherpa-onnx-aar-2.0.4
 
-      - name: Cache persistent debug keystore for seamless updates
-        uses: actions/cache@v4
-        with:
-          path: ~/.android/debug.keystore
-          key: keyvoice-debug-keystore-v1
-
-      - name: Prepare optional release keystore from Secrets
-        id: signing
+      - name: Prepare persistent release keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYVOICE_KEYSTORE_BASE64 }}
         run: |
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
-            echo "KEYVOICE_KEYSTORE_PATH=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
-            echo "build_type=release" >> "$GITHUB_OUTPUT"
-          else
-            echo "build_type=debug" >> "$GITHUB_OUTPUT"
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::Missing KeyVoice release keystore"
+            exit 1
           fi
+          umask 077
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+          echo "KEYVOICE_KEYSTORE_PATH=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
+          echo "KEYVOICE_VERSION_CODE=$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -70,24 +64,27 @@ jobs:
           KEYVOICE_KEY_PASSWORD: ${{ secrets.KEYVOICE_KEY_PASSWORD }}
         run: |
           ./gradlew :core-converter:test :core-ai:testDebugUnitTest :app:testDebugUnitTest --stacktrace
-          if [ "${{ steps.signing.outputs.build_type }}" = "release" ]; then
-            ./gradlew :app:assembleRelease --stacktrace
-          else
-            ./gradlew :app:assembleDebug --stacktrace
+          ./gradlew :app:assembleRelease --stacktrace
+
+      - name: Verify APK signing certificate and version
+        run: |
+          APK=app/build/outputs/apk/release/app-release.apk
+          BUILD_TOOLS="$ANDROID_HOME/build-tools/35.0.0"
+          EXPECTED_CERT=67f92544ba4e9da6238c9793db481b36f7a920773912ef12e3ca9c5a63613aa9
+          CERT=$("$BUILD_TOOLS/apksigner" verify --print-certs "$APK" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+          if [ "$CERT" != "$EXPECTED_CERT" ]; then
+            echo "::error::APK signing certificate differs from the KeyVoice release certificate"
+            exit 1
           fi
+          "$BUILD_TOOLS/aapt" dump badging "$APK" | grep -F "package: name='com.keyvoice.ime' versionCode='$KEYVOICE_VERSION_CODE'"
 
       - name: Package release assets
         id: pkg
         run: |
           VERSION_NAME=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
           TAG="v${VERSION_NAME}-build.${GITHUB_RUN_NUMBER}"
-          if [ "${{ steps.signing.outputs.build_type }}" = "release" ]; then
-            SRC_APK="app/build/outputs/apk/release/app-release.apk"
-            APK_NAME="keyvoice-${TAG}-arm64-release.apk"
-          else
-            SRC_APK="app/build/outputs/apk/debug/app-debug.apk"
-            APK_NAME="keyvoice-${TAG}-arm64.apk"
-          fi
+          SRC_APK="app/build/outputs/apk/release/app-release.apk"
+          APK_NAME="keyvoice-${TAG}-arm64-release.apk"
           mkdir -p release-dist
           cp "$SRC_APK" "release-dist/${APK_NAME}"
           (cd release-dist && sha256sum "${APK_NAME}" > SHA256SUMS.txt)

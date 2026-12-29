@@ -12,8 +12,8 @@ android {
         applicationId = "com.keyvoice.ime"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = System.getenv("KEYVOICE_VERSION_CODE")?.toInt() ?: 2
+        versionName = "0.1.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -24,12 +24,13 @@ android {
 
     signingConfigs {
         val keystorePath = System.getenv("KEYVOICE_KEYSTORE_PATH")
-        if (!keystorePath.isNullOrBlank() && file(keystorePath).exists()) {
+        if (!keystorePath.isNullOrBlank()) {
+            require(file(keystorePath).isFile) { "KeyVoice release keystore not found" }
             create("release") {
                 storeFile = file(keystorePath)
-                storePassword = System.getenv("KEYVOICE_KEYSTORE_PASSWORD").orEmpty()
-                keyAlias = System.getenv("KEYVOICE_KEY_ALIAS").orEmpty()
-                keyPassword = System.getenv("KEYVOICE_KEY_PASSWORD").orEmpty()
+                storePassword = requireNotNull(System.getenv("KEYVOICE_KEYSTORE_PASSWORD"))
+                keyAlias = requireNotNull(System.getenv("KEYVOICE_KEY_ALIAS"))
+                keyPassword = requireNotNull(System.getenv("KEYVOICE_KEY_PASSWORD"))
             }
         }
     }
@@ -37,7 +38,7 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
