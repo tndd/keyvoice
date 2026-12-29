@@ -15,7 +15,10 @@ data class ImeUiState(
     val layoutMode: KeyboardLayoutMode = KeyboardLayoutMode.FLICK_12KEY,
     val wideLayoutMode: WideLayoutMode = WideLayoutMode.FLICK_WITH_VOICE_DOCK,
     val isWideScreen: Boolean = false,
+    val isLiveConversionEnabled: Boolean = true,
     val composingKana: String = "",
+    val liveConvertedText: String = "",
+    val selectedCandidateIndex: Int = 0,
     val pendingRomaji: String = "",
     val rawRomajiBuffer: String = "",
     val candidates: List<Candidate> = emptyList(),
@@ -28,7 +31,11 @@ data class ImeUiState(
     val polishLlmReady: Boolean = false,
 ) {
     val displayComposing: String
-        get() = composingKana + pendingRomaji
+        get() = if (isLiveConversionEnabled && liveConvertedText.isNotEmpty()) {
+            liveConvertedText + pendingRomaji
+        } else {
+            composingKana + pendingRomaji
+        }
 
     val hasComposing: Boolean
         get() = composingKana.isNotEmpty() || pendingRomaji.isNotEmpty()

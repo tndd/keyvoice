@@ -15,6 +15,7 @@ private val Context.keyVoiceDataStore by preferencesDataStore(name = "keyvoice_s
 class SettingsRepository(private val context: Context) {
 
     private object Keys {
+        val ENABLE_LIVE_CONVERSION = booleanPreferencesKey("enable_live_conversion")
         val ENABLE_FUZZY = booleanPreferencesKey("enable_fuzzy")
         val ENABLE_ZENZ_LLM = booleanPreferencesKey("enable_zenz_llm")
         val ENABLE_VOICE_LLM_POLISH = booleanPreferencesKey("enable_voice_llm_polish")
@@ -28,6 +29,7 @@ class SettingsRepository(private val context: Context) {
 
     val settingsFlow: Flow<KeyVoiceSettings> = context.keyVoiceDataStore.data.map { prefs ->
         KeyVoiceSettings(
+            enableLiveConversion = prefs[Keys.ENABLE_LIVE_CONVERSION] ?: true,
             enableFuzzyTyping = prefs[Keys.ENABLE_FUZZY] ?: true,
             enableZenzLlm = prefs[Keys.ENABLE_ZENZ_LLM] ?: true,
             enableVoiceLlmPolish = prefs[Keys.ENABLE_VOICE_LLM_POLISH] ?: true,
@@ -49,6 +51,7 @@ class SettingsRepository(private val context: Context) {
         val current = settingsFlow.first()
         val updated = transform(current)
         context.keyVoiceDataStore.edit { prefs ->
+            prefs[Keys.ENABLE_LIVE_CONVERSION] = updated.enableLiveConversion
             prefs[Keys.ENABLE_FUZZY] = updated.enableFuzzyTyping
             prefs[Keys.ENABLE_ZENZ_LLM] = updated.enableZenzLlm
             prefs[Keys.ENABLE_VOICE_LLM_POLISH] = updated.enableVoiceLlmPolish
