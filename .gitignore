@@ -1,0 +1,23 @@
+# Gradle & Android build outputs
+*.iml
+.gradle/
+/local.properties
+/.idea/
+.DS_Store
+/build/
+*/build/
+/captures/
+.externalNativeBuild/
+*/.externalNativeBuild/
+.cxx/
+*/.cxx/
+
+# Downloaded native AARs and AI models (fetched at build/runtime)
+core-ai/libs/*.aar
+*.gguf
+*.onnx
+*.tar.bz2
+
+# Keystores
+*.jks
+*.keystore
