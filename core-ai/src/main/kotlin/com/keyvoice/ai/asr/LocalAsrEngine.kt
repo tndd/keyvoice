@@ -135,7 +135,6 @@ class SherpaOnnxAsrEngine(
                 val samples = FloatArray(16000 * 60)
                 var count = 0
                 val committed = mutableListOf<String>()
-                var missed = false
                 var lastPreview = 0
                 suspend fun drainVad() {
                     val detector = vad ?: return
@@ -143,7 +142,8 @@ class SherpaOnnxAsrEngine(
                         currentCoroutineContext().ensureActive()
                         val text = decode(detector.front().samples)
                         detector.pop()
-                        if (text.isBlank()) missed = true else committed.add(text)
+                        check(text.isNotBlank()) { "聞き取れない区間があります。発話区切りをオフにして再度お試しください。" }
+                        committed.add(text)
                         if (live == null) onPreview(committed.joinToString(""))
                     }
                 }
@@ -157,7 +157,7 @@ class SherpaOnnxAsrEngine(
                             live.decode(stream)
                             onPreview(cleanAsrOutput(live.getResult(stream).text))
                         }
-                    } else if (plan.model == ModelId.MOONSHINE_BASE_JA && committed.isEmpty() &&
+                    } else if (plan.model == ModelId.MOONSHINE_BASE_JA && vad == null &&
                         count - lastPreview >= 19200) {
                         lastPreview = count
                         onPreview(decode(samples.copyOfRange(maxOf(0, count - 96000), count)))
@@ -175,7 +175,8 @@ class SherpaOnnxAsrEngine(
                 }
                 vad?.flush()
                 drainVad()
-                if (committed.isNotEmpty() && !missed) return@withLock committed.joinToString("")
+                // 発話なしの判定後に全録音を渡すと、環境音から無関係な文章が生成される。
+                if (vad != null) return@withLock committed.joinToString("")
                 val recording = samples.copyOf(count)
                 if (plan.model != ModelId.PARAKEET) return@withLock decode(recording)
                 val parts = splitOnLongPauses(recording)

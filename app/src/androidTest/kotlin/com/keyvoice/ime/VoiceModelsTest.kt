@@ -51,6 +51,17 @@ class VoiceModelsTest {
         silence.send(FloatArray(16000))
         silence.close()
         assertTrue(app.asrEngine.recognize(plans.last(), silence).isEmpty())
+        if (manager.isInstalled(ModelId.SILERO_VAD)) {
+            val tone = Channel<FloatArray>(Channel.UNLIMITED)
+            repeat(100) { frame ->
+                tone.send(FloatArray(512) { i ->
+                    (0.02 * kotlin.math.sin((frame * 512 + i) * 2 * Math.PI * 440 / 16000)).toFloat()
+                })
+            }
+            tone.close()
+            val gated = RecognitionPlan(ModelId.PARAKEET, useVad = true)
+            assertTrue(app.asrEngine.recognize(gated, tone).isEmpty())
+        }
         app.asrEngine.release()
     }
 

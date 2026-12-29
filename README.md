@@ -24,7 +24,7 @@ Android（特に Galaxy Z Fold 7 のような折りたたみ・ハイエンド�
 
 アプリの「AIモデル」で必要なものだけを導入します。初回取得には通信が必要です。下記の3モデルはリンク先の配布ファイルをそのまま選択しても導入できます。SHA-256 と展開内容を検証するため、別の量子化や同名の別ファイルは使えません。
 
-1. [Parakeet JA](https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt_ctc-0.6b-ja-35000-int8.tar.bz2)（約489 MB）を導入し「確定に使うモデル」で選びます。既存の Moonshine は残せます。まず「整形なし」で、導入済みなら Silero VAD もオフにします。
+1. [Parakeet JA](https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt_ctc-0.6b-ja-35000-int8.tar.bz2)（約489 MB）を導入し「確定に使うモデル」で選びます。既存の Moonshine は残せます。まず「整形なし」で試します。環境音で文字が出る場合は Silero VAD を導入してオンにしてください。発話と判定された区間だけを認識します。短い語が抜ける場合はオフでも比較できます。
 2. 「同じ音声で比較」で「録音して試す」を押し、話し終えたら停止します。IME を有効化する前でも使えます。モデルや整形を変え「再認識」を押すと新しい結果が先頭に並びます。比較用の音声は最大60秒、表示は直近4件です。録り直し、クリア、タブ移動、アプリのバックグラウンド移行で破棄します。
 3. [Nemotron 3.5](https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-320ms-int8-2026-06-11.tar.bz2)（約475 MB）を追加し、単体での逐次認識を試します。Parakeet を選び「Nemotron で途中表示」をオンにすると録音中だけ Nemotron を使います。途中表示の比較は新規録音で行います。2モデル分のメモリを使うため、重い場合は単体に戻してください。
 4. 「ルールのみ」で空白とフィラー除去を確認し、[LFM 2.5 JP](https://huggingface.co/LiquidAI/LFM2.5-1.2B-JP-202606-GGUF/resolve/main/LFM2.5-1.2B-JP-202606-Q4_K_M.gguf)（約731 MB）を追加して句読点を比較します。旧版の整形設定は引き継がず、初回は整形なしです。140文字超や本文が変化した場合などはルール版に戻します。
