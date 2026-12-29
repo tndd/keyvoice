@@ -10,7 +10,7 @@ import kotlinx.coroutines.withContext
 /**
  * llama.cpp (JNI) を用いたオンデバイスローカル LLM 推論エンジン。
  * - zenz v3.1 xsmall: かな漢字文脈変換
- * - Qwen 2.5 0.5B Instruct: 音声認識テキストのフィラー除去・句読点整形・誤字補正
+ * - LFM / Qwen: 音声認識結果の句読点候補
  */
 class LocalLlmEngine(
     private val modelManager: ModelManager,
@@ -20,13 +20,14 @@ class LocalLlmEngine(
     private val polishMutex = Mutex()
 
     private var zenzHandle: Long = 0L
+    private var loadedPolishModel: ModelId? = null
     private var polishHandle: Long = 0L
 
     fun isZenzAvailable(): Boolean =
         LlamaNative.isAvailable && modelManager.resolveSingleModelFile(ModelId.ZENZ_V31_XSMALL) != null
 
-    fun isPolishLlmAvailable(): Boolean =
-        LlamaNative.isAvailable && modelManager.resolveSingleModelFile(ModelId.QWEN25_05B_INSTRUCT) != null
+    fun isPolishLlmAvailable(model: ModelId): Boolean =
+        LlamaNative.isAvailable && modelManager.resolveSingleModelFile(model) != null
 
     /**
      * zenz モデルによるニューラルかな漢字変換を実行する。
@@ -67,13 +68,18 @@ class LocalLlmEngine(
      */
     suspend fun polishSpeechWithLlm(
         rawTranscript: String,
-        precedingContext: String = "",
+        model: ModelId,
     ): String? = withContext(Dispatchers.Default) {
-        if (!isPolishLlmAvailable() || rawTranscript.isBlank()) return@withContext null
+        if (!isPolishLlmAvailable(model) || rawTranscript.isBlank()) return@withContext null
 
         polishMutex.withLock {
+            if (polishHandle != 0L && loadedPolishModel != model) {
+                LlamaNative.nativeFreeModel(polishHandle)
+                polishHandle = 0L
+            }
             if (polishHandle == 0L) {
-                val modelFile = modelManager.resolveSingleModelFile(ModelId.QWEN25_05B_INSTRUCT)
+                loadedPolishModel = model
+                val modelFile = modelManager.resolveSingleModelFile(model)
                     ?: return@withLock null
                 polishHandle = LlamaNative.nativeLoadModel(
                     modelPath = modelFile.absolutePath,
@@ -83,7 +89,7 @@ class LocalLlmEngine(
                 if (polishHandle == 0L) return@withLock null
             }
 
-            val prompt = buildPolishPrompt(rawTranscript, precedingContext)
+            val prompt = buildPolishPrompt(rawTranscript)
             val maxTokens = (rawTranscript.length * 2 + 24).coerceIn(32, 192)
             val raw = LlamaNative.nativeComplete(
                 handle = polishHandle,
@@ -147,23 +153,12 @@ class LocalLlmEngine(
             return cleaned.takeIf { it.isNotEmpty() }
         }
 
-        fun buildPolishPrompt(rawTranscript: String, precedingContext: String = ""): String {
-            val contextHint = if (precedingContext.isNotBlank()) {
-                "直前の文脈: ${precedingContext.takeLast(80)}\n"
-            } else {
-                ""
-            }
-            return buildString {
-                append("<|im_start|>system\n")
-                append("あなたは日本語の音声入力テキスト整形アシスタントです。入力文の意味を変えずに、「えーと」「あのー」などのフィラーを除去し、自然な句読点と漢字仮名交じり文に整えて、整形後のテキストのみを出力してください。\n")
-                append("<|im_end|>\n")
-                append("<|im_start|>user\n")
-                append(contextHint)
-                append("音声認識テキスト: ")
-                append(rawTranscript.trim())
-                append("\n<|im_end|>\n")
-                append("<|im_start|>assistant\n")
-            }
+        fun buildPolishPrompt(rawTranscript: String): String = buildString {
+            append("<|im_start|>system\n")
+            append("日本語の音声認識結果に「、」「。」だけを追加してください。文字の変更・削除は禁止です。回答や説明をせず本文のみ出力してください。<|im_end|>\n")
+            append("<|im_start|>user\n")
+            append(rawTranscript)
+            append("<|im_end|>\n<|im_start|>assistant\n")
         }
 
         private fun hiraganaToKatakana(text: String): String {

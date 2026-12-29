@@ -20,8 +20,19 @@ class SpeechTextPostProcessorTest {
     @Test
     fun removesJapaneseFillersAndExtraSpaces() = runTest {
         val processor = SpeechTextPostProcessor(llmEngine = null)
-        val result = processor.process("えーと、明日の 会議は えっと 10時からです", useLocalLlm = false)
+        val result = processor.process("えーと、明日の 会議は えっと 10時からです", model = null).text
         assertEquals("明日の会議は、10時からです", result)
+    }
+
+    @Test
+    fun rejectsRewritesEvenWhenLengthIsSimilar() {
+        val source = "明日は15時に行かない"
+        for (candidate in listOf("外 部 変 換 曖 昧 入 力 な ん で す か ね そ う で", "明日は15時に行く",
+            "明日は16時に行かない", "明日は1、5時に行かない", "明日は", "")) {
+            assertEquals(null, SpeechTextPostProcessor.acceptPunctuation(source, candidate))
+        }
+        assertEquals("明日は、15時に行かない。", SpeechTextPostProcessor.acceptPunctuation(source, "明 日 は、15時に行かない。"))
+        assertEquals("あの人です", SpeechTextPostProcessor.cleanByRules("あの人です"))
     }
 
     @Test

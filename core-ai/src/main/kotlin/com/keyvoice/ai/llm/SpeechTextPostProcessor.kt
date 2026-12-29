@@ -1,37 +1,48 @@
 package com.keyvoice.ai.llm
 
-/**
- * 音声認識の生テキストを整形するポストプロセッサ。
- * ローカル LLM（Qwen 2.5 等）が利用可能かつ有効なら LLM で整形し、
- * 未導入・無効・失敗時は高速な日本語ルールベース整形へ自動フォールバックする。
- */
+import com.keyvoice.ai.model.ModelId
+
+data class PolishResult(val text: String, val status: String)
+
 class SpeechTextPostProcessor(
     private val llmEngine: LocalLlmEngine? = null,
 ) {
-    suspend fun process(
-        rawText: String,
-        useLocalLlm: Boolean = true,
-        precedingContext: String = "",
-    ): String {
-        val ruleCleaned = cleanByRules(rawText)
-        if (!useLocalLlm || llmEngine == null || !llmEngine.isPolishLlmAvailable()) {
-            return ruleCleaned
-        }
-
-        val llmOutput = llmEngine.polishSpeechWithLlm(ruleCleaned, precedingContext)
-        // ハルシネーション安全ガード：極端に長さが変わった場合はルール整形版を採用
-        if (llmOutput != null && llmOutput.length in 1..(ruleCleaned.length * 2 + 20)) {
-            return llmOutput
-        }
-        return ruleCleaned
+    suspend fun process(rawText: String, model: ModelId?): PolishResult {
+        val cleaned = cleanByRules(rawText)
+        if (model == null) return PolishResult(cleaned, "ルール整形")
+        val candidate = if (cleaned.length <= 140 && "<|" !in cleaned) {
+            llmEngine?.polishSpeechWithLlm(cleaned, model)
+        } else null
+        val safe = candidate?.let { acceptPunctuation(cleaned, it) }
+        return if (safe == null) PolishResult(cleaned, "ルール整形（LLM未採用）")
+        else PolishResult(safe, "句読点確認済み")
     }
 
     companion object {
+        // 日本語の句読点の挿入以外は認めない。英数字列・URL・小数などの分割も防ぐ。
+        fun acceptPunctuation(source: String, candidate: String): String? {
+            val text = candidate.trim().replace(spacesBetweenJapaneseRegex, "")
+            var pos = 0
+            var additions = 0
+            for (c in text) {
+                if (source.getOrNull(pos) == c) {
+                    pos++
+                    continue
+                }
+                if (c !in "、。" || pos == 0 || ++additions > source.length / 5 + 1) return null
+                val before = source[pos - 1]
+                val after = source.getOrNull(pos)
+                if (before in "、。！？" || after != null && after in "、。！？") return null
+                if (before.code < 128 && after != null && after.code < 128) return null
+            }
+            return text.takeIf { pos == source.length && !Regex("[、。]{2}").containsMatchIn(it) }
+        }
+
         private val fillerPrefixRegex = Regex(
-            "^(?:(?:えーと|えっと|えーっと|あのー|あの|うーん|うーんと|まあ|そのー|なんか)[、,\\s]*)+"
+            "^(?:(?:えーと|えっと|えーっと|あのー|うーんと|うーん|そのー)[、,\\s]*)+"
         )
         private val fillerInlineRegex = Regex(
-            "[、,\\s]+(?:えーと|えっと|えーっと|あのー|うーん|うーんと|そのー)[、,\\s]*"
+            "[、,\\s]+(?:えーと|えっと|えーっと|あのー|うーんと|うーん|そのー)[、,\\s]*"
         )
         private val multiPunctRegex = Regex("[、,]{2,}")
         private val spacesBetweenJapaneseRegex = Regex("(?<=[\\p{IsHiragana}\\p{IsKatakana}\\p{IsHan}、。])\\s+(?=[\\p{IsHiragana}\\p{IsKatakana}\\p{IsHan}、。])")
@@ -48,7 +59,7 @@ class SpeechTextPostProcessor(
             text = text.replace(multiPunctRegex, "、")
             text = text.replace(spacesBetweenJapaneseRegex, "")
             text = text.trimStart('、', ',', ' ')
-            return text.trim()
+            return text.trim().ifBlank { raw.trim() }
         }
     }
 }
