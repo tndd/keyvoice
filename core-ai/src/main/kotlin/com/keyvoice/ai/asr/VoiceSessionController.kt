@@ -18,6 +18,15 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.sqrt
+import com.keyvoice.ai.llm.PolishResult
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.update
+import java.util.concurrent.atomic.AtomicBoolean
 
 sealed interface VoiceSessionState {
     data object Idle : VoiceSessionState
@@ -30,7 +39,7 @@ sealed interface VoiceSessionState {
     ) : VoiceSessionState
 
     data class Processing(val rawText: String) : VoiceSessionState
-    data class Ready(val rawText: String, val polishedText: String) : VoiceSessionState
+    data class Ready(val rawText: String, val polishedText: String, val status: String = "認識完了") : VoiceSessionState
     data class Error(val message: String) : VoiceSessionState
 }
 
@@ -41,193 +50,124 @@ sealed interface VoiceSessionState {
 class VoiceSessionController(
     private val context: Context,
     private val asrEngine: SherpaOnnxAsrEngine,
-    private val postProcess: suspend (String) -> String,
+    private val plan: suspend () -> RecognitionPlan,
+    private val postProcess: suspend (String) -> PolishResult,
+    private val unloadPolish: suspend () -> Unit,
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val _state = MutableStateFlow<VoiceSessionState>(VoiceSessionState.Idle)
     val state: StateFlow<VoiceSessionState> = _state.asStateFlow()
-
     private var recordJob: Job? = null
     private var idleUnloadJob: Job? = null
-    private var memoryPolicy: MemoryPolicy = MemoryPolicy.KEEP_WARM_FOLD
+    private var memoryPolicy = MemoryPolicy.KEEP_WARM_FOLD
+    @Volatile private var stop = AtomicBoolean(false)
 
-    private val accumulatedSamples = ArrayList<Float>(16000 * 15)
-    private val committedSegments = StringBuilder()
-
-    @Volatile
-    private var isRecordingFlag = false
-
-    fun setMemoryPolicy(policy: MemoryPolicy) {
-        memoryPolicy = policy
-    }
-
-    fun hasRecordPermission(): Boolean {
-        return ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.RECORD_AUDIO,
-        ) == PackageManager.PERMISSION_GRANTED
-    }
+    fun setMemoryPolicy(policy: MemoryPolicy) { memoryPolicy = policy }
 
     fun startListening() {
-        if (isRecordingFlag) return
+        if (recordJob?.isActive == true) return
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO)
+            != PackageManager.PERMISSION_GRANTED) {
+            _state.value = VoiceSessionState.Error("KeyVoice アプリからマイクを許可してください。")
+            return
+        }
         idleUnloadJob?.cancel()
-
-        if (!hasRecordPermission()) {
-            _state.value = VoiceSessionState.Error("マイク権限が未許可です。KeyVoice アプリから許可してください。")
-            return
-        }
-
-        if (!asrEngine.isModelAvailable()) {
-            _state.value = VoiceSessionState.Error("音声認識モデル（Moonshine Base JA）が未インストールです。アプリからダウンロードしてください。")
-            return
-        }
-
-        recordJob?.cancel()
+        val signal = AtomicBoolean(false)
+        stop = signal
         recordJob = scope.launch {
             _state.value = VoiceSessionState.LoadingModel
-            val loadResult = asrEngine.ensureLoaded()
-            if (loadResult.isFailure) {
-                _state.value = VoiceSessionState.Error(
-                    loadResult.exceptionOrNull()?.message ?: "音声モデルの起動に失敗しました"
-                )
-                return@launch
-            }
-
-            asrEngine.resetVad()
-            accumulatedSamples.clear()
-            committedSegments.clear()
-
-            val sampleRate = 16000
-            val minBufBytes = AudioRecord.getMinBufferSize(
-                sampleRate,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT,
-            )
-            if (minBufBytes <= 0) {
-                _state.value = VoiceSessionState.Error("この端末で音声録音バッファを確保できませんでした。")
-                return@launch
-            }
-
-            val recorder = try {
-                @Suppress("MissingPermission")
-                AudioRecord(
-                    MediaRecorder.AudioSource.VOICE_RECOGNITION,
-                    sampleRate,
-                    AudioFormat.CHANNEL_IN_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT,
-                    maxOf(minBufBytes * 2, sampleRate * 2),
-                )
-            } catch (se: SecurityException) {
-                _state.value = VoiceSessionState.Error("マイク権限エラー: ${se.message}")
-                return@launch
-            } catch (t: Throwable) {
-                _state.value = VoiceSessionState.Error("録音初期化に失敗しました: ${t.message}")
-                return@launch
-            }
-
-            if (recorder.state != AudioRecord.STATE_INITIALIZED) {
-                recorder.release()
-                _state.value = VoiceSessionState.Error("マイクの初期化に失敗しました。")
-                return@launch
-            }
-
-            isRecordingFlag = true
-            val startTimeMs = System.currentTimeMillis()
-            var lastPreviewMs = startTimeMs
-            val readBuf = ShortArray(512)
-
             try {
-                recorder.startRecording()
-                _state.value = VoiceSessionState.Listening(
-                    partialText = "",
-                    amplitude = 0f,
-                    isSpeechDetected = false,
-                    elapsedSeconds = 0,
-                )
-
-                while (isActive && isRecordingFlag) {
-                    val readCount = recorder.read(readBuf, 0, readBuf.size)
-                    if (readCount <= 0) {
-                        delay(10)
-                        continue
-                    }
-
-                    val floats = FloatArray(readCount)
-                    var sumSq = 0.0
-                    for (i in 0 until readCount) {
-                        val f = readBuf[i] / 32768.0f
-                        floats[i] = f
-                        sumSq += f * f
-                        accumulatedSamples.add(f)
-                    }
-                    // 最大60秒でバッファを安全上限に制限
-                    if (accumulatedSamples.size > sampleRate * 60) {
-                        isRecordingFlag = false
-                        break
-                    }
-
-                    val rms = sqrt(sumSq / readCount).toFloat()
-                    val amplitude = (rms * 5.0f).coerceIn(0f, 1f)
-                    val (vadSpeech, completedSegments) = asrEngine.feedVadAndPopSegments(floats)
-
-                    // VAD で確定した区間があれば即座に文字起こしして連結
-                    for (seg in completedSegments) {
-                        val res = asrEngine.transcribe(seg, sampleRate).getOrNull()
-                        if (res != null && res.text.isNotBlank()) {
-                            if (committedSegments.isNotEmpty()) committedSegments.append(" ")
-                            committedSegments.append(res.text)
-                        }
-                    }
-
-                    val now = System.currentTimeMillis()
-                    var previewText = committedSegments.toString()
-                    // 発話中も 1.2 秒ごとに最新 5 秒分をプレビュー認識してリアルタイム感を出す
-                    if (now - lastPreviewMs >= 1200L && accumulatedSamples.size >= sampleRate / 2 && committedSegments.isEmpty()) {
-                        lastPreviewMs = now
-                        val tailSize = minOf(accumulatedSamples.size, sampleRate * 6)
-                        val tailStart = accumulatedSamples.size - tailSize
-                        val previewSlice = FloatArray(tailSize) { idx -> accumulatedSamples[tailStart + idx] }
-                        val partial = asrEngine.transcribe(previewSlice, sampleRate).getOrNull()?.text.orEmpty()
-                        if (partial.isNotBlank()) {
-                            previewText = partial
-                        }
-                    }
-
-                    _state.value = VoiceSessionState.Listening(
-                        partialText = previewText,
-                        amplitude = amplitude,
-                        isSpeechDetected = vadSpeech || amplitude > 0.12f,
-                        elapsedSeconds = ((now - startTimeMs) / 1000L).toInt(),
-                    )
+                val config = plan()
+                val raw = capture(config, signal)
+                ensureActive()
+                check(raw.isNotBlank()) { "音声を聞き取れませんでした。もう一度お試しください。" }
+                _state.value = VoiceSessionState.Processing(raw)
+                val result = try {
+                    postProcess(raw)
+                } catch (e: Exception) {
+                    ensureActive()
+                    PolishResult(raw, "整形失敗・原文")
                 }
-            } catch (t: Throwable) {
-                _state.value = VoiceSessionState.Error("録音中にエラーが発生しました: ${t.message}")
-                return@launch
+                ensureActive()
+                _state.value = VoiceSessionState.Ready(raw, result.text, config.model.displayName + " • " + result.status)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ensureActive()
+                _state.value = VoiceSessionState.Error(e.message ?: "音声認識に失敗しました")
             } finally {
-                isRecordingFlag = false
-                try {
-                    recorder.stop()
-                } catch (_: Throwable) {
-                }
-                recorder.release()
+                if (isActive) scheduleIdleUnload()
             }
-
-            finalizeTranscription(sampleRate)
         }
     }
 
-    fun stopListening() {
-        isRecordingFlag = false
+    private suspend fun capture(config: RecognitionPlan, signal: AtomicBoolean) = coroutineScope {
+        val loaded = CompletableDeferred<Unit>()
+        // 最大60秒（約3.84 MB）。推論が遅くても録音側をブロックせず、停止後に残りを処理する。
+        val chunks = Channel<FloatArray>(Channel.UNLIMITED)
+        launch(Dispatchers.IO) {
+            loaded.await()
+            try {
+                record(signal, chunks)
+                currentCoroutineContext().ensureActive()
+                if (signal === stop) _state.value = VoiceSessionState.Processing("")
+            } finally {
+                chunks.close()
+            }
+        }
+        asrEngine.recognize(config, chunks, onLoaded = { loaded.complete(Unit) }) { text ->
+            _state.update { old ->
+                if (signal === stop && old is VoiceSessionState.Listening) old.copy(partialText = text) else old
+            }
+        }
     }
 
+    @Suppress("MissingPermission")
+    private suspend fun record(signal: AtomicBoolean, chunks: Channel<FloatArray>) {
+        val rate = 16000
+        val format = AudioFormat.ENCODING_PCM_16BIT
+        val mono = AudioFormat.CHANNEL_IN_MONO
+        val min = AudioRecord.getMinBufferSize(rate, mono, format)
+        check(min > 0) { "録音バッファを確保できません" }
+        val recorder = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, rate, mono, format, maxOf(min * 2, rate * 2))
+        try {
+            check(recorder.state == AudioRecord.STATE_INITIALIZED) { "マイクの初期化に失敗しました" }
+            recorder.startRecording()
+            check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "録音を開始できません" }
+            val buffer = ShortArray(512)
+            var count = 0
+            while (!signal.get() && count < rate * 60) {
+                currentCoroutineContext().ensureActive()
+                val n = recorder.read(buffer, 0, minOf(buffer.size, rate * 60 - count))
+                check(n >= 0) { "マイクの読み取りに失敗しました" }
+                if (n == 0) { delay(10); continue }
+                val samples = FloatArray(n) { buffer[it] / 32768f }
+                count += n
+                val amplitude = (sqrt(samples.sumOf { (it * it).toDouble() } / n) * 5).toFloat().coerceAtMost(1f)
+                _state.update { old ->
+                    if (signal.get() || signal !== stop) old else VoiceSessionState.Listening(
+                        (old as? VoiceSessionState.Listening)?.partialText.orEmpty(), amplitude, amplitude > 0.12f, count / rate,
+                    )
+                }
+                chunks.send(samples)
+            }
+        } finally {
+            try {
+                if (recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) recorder.stop()
+            } finally {
+                recorder.release()
+            }
+        }
+    }
+
+    fun stopListening() { stop.set(true) }
+
     fun cancelSession() {
-        isRecordingFlag = false
+        stop.set(true)
+        stop = AtomicBoolean(true)
         recordJob?.cancel()
-        accumulatedSamples.clear()
-        committedSegments.clear()
-        _state.value = VoiceSessionState.Idle
-        scheduleIdleUnload()
+        recordJob = null
+        resetToIdle()
     }
 
     fun resetToIdle() {
@@ -235,58 +175,12 @@ class VoiceSessionController(
         scheduleIdleUnload()
     }
 
-    private suspend fun finalizeTranscription(sampleRate: Int) {
-        _state.value = VoiceSessionState.Processing(committedSegments.toString())
-
-        val flushedSegments = asrEngine.flushVadAndPopSegments()
-        for (seg in flushedSegments) {
-            val res = asrEngine.transcribe(seg, sampleRate).getOrNull()
-            if (res != null && res.text.isNotBlank()) {
-                if (committedSegments.isNotEmpty()) committedSegments.append(" ")
-                committedSegments.append(res.text)
-            }
-        }
-
-        // VAD 未導入または VAD が短発話を逃した場合は全録音バッファを一括認識
-        val rawText = if (committedSegments.isNotBlank()) {
-            committedSegments.toString().trim()
-        } else if (accumulatedSamples.size >= sampleRate / 5) {
-            val fullArray = FloatArray(accumulatedSamples.size) { accumulatedSamples[it] }
-            asrEngine.transcribe(fullArray, sampleRate).getOrNull()?.text.orEmpty()
-        } else {
-            ""
-        }
-
-        accumulatedSamples.clear()
-
-        if (rawText.isBlank()) {
-            _state.value = VoiceSessionState.Error("音声を聞き取れませんでした。もう一度お試しください。")
-            scheduleIdleUnload()
-            return
-        }
-
-        _state.value = VoiceSessionState.Processing(rawText)
-        val polished = try {
-            postProcess(rawText).ifBlank { rawText }
-        } catch (_: Throwable) {
-            rawText
-        }
-
-        _state.value = VoiceSessionState.Ready(
-            rawText = rawText,
-            polishedText = polished,
-        )
-        scheduleIdleUnload()
-    }
-
     private fun scheduleIdleUnload() {
         idleUnloadJob?.cancel()
-        val policy = memoryPolicy
         idleUnloadJob = scope.launch {
-            if (policy.idleUnloadMillis > 0L) {
-                delay(policy.idleUnloadMillis)
-            }
-            asrEngine.unloadIfIdle(policy)
+            delay(memoryPolicy.idleUnloadMillis)
+            asrEngine.release()
+            unloadPolish()
         }
     }
 }
