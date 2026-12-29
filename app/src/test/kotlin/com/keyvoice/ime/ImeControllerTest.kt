@@ -49,7 +49,7 @@ class ImeControllerTest {
         val bridge = FakeBridge()
         val controller = ImeController(converter = converter, scope = this)
         controller.editorBridge = bridge
-        controller.applySettings(KeyVoiceSettings())
+        controller.applySettings(KeyVoiceSettings(enableLiveConversion = false))
 
         // "にほんこ" -> 濁点サイクルで "にほんご"
         "にほんこ".forEach { controller.onFlickChar(it) }
@@ -57,6 +57,7 @@ class ImeControllerTest {
 
         val state = controller.uiState.value
         assertEquals("にほんご", state.composingKana)
+        assertEquals("にほんご", bridge.composing)
         assertTrue(state.candidates.any { it.text == "日本語" })
 
         val target = state.candidates.first { it.text == "日本語" }
@@ -66,32 +67,93 @@ class ImeControllerTest {
     }
 
     @Test
-    fun mergesAsyncLocalLlmCandidateAfterDebounce() = runTest {
+    fun liveConversionReplacesComposingInRealTimeAndCommitsOnPunctuation() = runTest {
+        val converter = KanaKanjiConverter(TrieDictionary.loadBundled())
+        val bridge = FakeBridge()
+        val controller = ImeController(converter = converter, scope = this)
+        controller.editorBridge = bridge
+        controller.applySettings(KeyVoiceSettings(enableLiveConversion = true))
+
+        // 1文字目はひらがなのまま（過剰変換を防ぐ）
+        controller.onFlickChar('に')
+        assertEquals("に", bridge.composing)
+
+        // "にほんご" と打つだけでテキスト欄がリアルタイムに "日本語" へ変換される
+        "ほんご".forEach { controller.onFlickChar(it) }
+        assertEquals("にほんご", controller.uiState.value.composingKana)
+        assertEquals("日本語", bridge.composing)
+
+        // 句点入力でライブ変換結果が自動確定され、句点も続く
+        controller.onDirectText("。")
+        assertEquals("日本語。", bridge.committed.toString())
+        assertEquals("", bridge.composing)
+    }
+
+    @Test
+    fun liveConversionBackspaceEditsUnderlyingReadingAndSupportsHiraganaRevert() = runTest {
+        val converter = KanaKanjiConverter(TrieDictionary.loadBundled())
+        val bridge = FakeBridge()
+        val controller = ImeController(converter = converter, scope = this)
+        controller.editorBridge = bridge
+        controller.applySettings(KeyVoiceSettings(enableLiveConversion = true))
+
+        "にほんご".forEach { controller.onFlickChar(it) }
+        assertEquals("日本語", bridge.composing)
+
+        // Backspace は表示漢字ではなく読みを1文字削り "にほん" -> "日本" へ再変換
+        controller.onBackspace()
+        assertEquals("にほん", controller.uiState.value.composingKana)
+        assertEquals("日本", bridge.composing)
+
+        // ワンタップひらがな戻し
+        controller.revertLiveToHiragana()
+        assertEquals("にほん", bridge.composing)
+    }
+
+    @Test
+    fun liveConversionCyclesCandidatesOnSpaceAndUpdatesWithZenzLlm() = runTest {
         val converter = KanaKanjiConverter(TrieDictionary.loadBundled())
         val bridge = FakeBridge()
         val controller = ImeController(
             converter = converter,
             scope = this,
             zenzConvert = { reading, _ ->
-                if (reading == "にほんご") "日本語AI変換" else null
+                if (reading == "にほんご") "日本語ライブAI" else null
             },
         )
         controller.editorBridge = bridge
+        controller.applySettings(KeyVoiceSettings(enableLiveConversion = true))
         controller.updateCapabilities(asrReady = true, zenzReady = true, polishLlmReady = true)
         controller.setLayoutMode(KeyboardLayoutMode.QWERTY_JP)
 
         "nihongo".forEach { controller.onQwertyChar(it) }
-        advanceTimeBy(250)
+        // ライブ変換デバウンス（90ms）後に zenz 結果が自動でテキスト欄にも反映される
+        advanceTimeBy(120)
+        assertEquals("日本語ライブAI", bridge.composing)
+        assertTrue(controller.uiState.value.candidates.any { it.source == CandidateSource.LOCAL_LLM })
 
-        val candidates = controller.uiState.value.candidates
-        assertTrue(
-            "Expected LOCAL_LLM candidate in ${candidates.map { "${it.text}(${it.source})" }}",
-            candidates.any { it.text == "日本語AI変換" && it.source == CandidateSource.LOCAL_LLM },
-        )
+        // Space で次の候補へサイクル切替
+        val beforeSpace = bridge.composing
+        controller.onSpace()
+        assertTrue("Expected candidate to cycle on space", bridge.composing != beforeSpace)
     }
 
     @Test
-    fun disablesLlmAndComposingInPasswordField() = runTest {
+    fun liveConversionAutoCommitsHeadOnLongSentence() = runTest {
+        val converter = KanaKanjiConverter(TrieDictionary.loadBundled())
+        val bridge = FakeBridge()
+        val controller = ImeController(converter = converter, scope = this)
+        controller.editorBridge = bridge
+        controller.applySettings(KeyVoiceSettings(enableLiveConversion = true))
+
+        // 18文字以上の長文を連続入力すると前半文節が自動確定される
+        "きょうはいいいてんきなのでこうえんにいく".forEach { controller.onFlickChar(it) }
+        assertTrue("Expected head segment to auto-commit, committed='${bridge.committed}'", bridge.committed.isNotEmpty())
+        assertTrue("Expected remaining composing tail", controller.uiState.value.composingKana.length < 18)
+    }
+
+    @Test
+    fun disablesLlmAndLiveConversionInPasswordField() = runTest {
         var llmCalled = false
         val converter = KanaKanjiConverter(TrieDictionary.loadBundled())
         val bridge = FakeBridge()
@@ -104,6 +166,7 @@ class ImeControllerTest {
             },
         )
         controller.editorBridge = bridge
+        controller.applySettings(KeyVoiceSettings(enableLiveConversion = true))
         controller.updateCapabilities(asrReady = true, zenzReady = true, polishLlmReady = true)
         controller.onStartInput(isPassword = true, isNumericOrAscii = false)
 

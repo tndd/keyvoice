@@ -19,6 +19,7 @@ data class ImeUiState(
     val composingKana: String = "",
     val liveConvertedText: String = "",
     val selectedCandidateIndex: Int = 0,
+    val userCycledCandidate: Boolean = false,
     val pendingRomaji: String = "",
     val rawRomajiBuffer: String = "",
     val candidates: List<Candidate> = emptyList(),

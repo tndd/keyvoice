@@ -162,6 +162,10 @@ class KeyVoiceImeService :
                         performHaptic()
                         controller.onSelectCandidate(cand)
                     },
+                    onRevertLiveToHiragana = {
+                        performHaptic()
+                        controller.revertLiveToHiragana()
+                    },
                     onSwitchLayout = { layout ->
                         performHaptic()
                         controller.setLayoutMode(layout)

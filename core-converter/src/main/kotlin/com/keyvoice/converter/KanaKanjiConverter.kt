@@ -222,10 +222,13 @@ class KanaKanjiConverter(
             .distinctBy { it.text }
             .take(nBest)
             .map { node ->
+                // 複数文節の分割候補は1語完全一致より過剰に優遇されないよう分割ペナルティを加算する
+                val avgCost = node.cost / maxOf(1, node.segments)
+                val splitPenalty = if (node.segments > 1) (node.segments - 1) * 1400 else 200
                 Candidate(
                     text = node.text,
                     reading = reading,
-                    score = node.cost / maxOf(1, node.segments) + (node.segments - 1) * 280,
+                    score = avgCost + splitPenalty,
                     source = CandidateSource.CONVENTIONAL,
                 )
             }

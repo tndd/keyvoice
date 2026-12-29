@@ -57,6 +57,7 @@ fun KeyVoiceImeRoot(
     onEnter: () -> Unit,
     onShift: () -> Unit,
     onSelectCandidate: (Candidate) -> Unit,
+    onRevertLiveToHiragana: () -> Unit,
     onSwitchLayout: (KeyboardLayoutMode) -> Unit,
     onCycleLayout: () -> Unit,
     onToggleVoiceMode: () -> Unit,
@@ -76,6 +77,7 @@ fun KeyVoiceImeRoot(
         TopCandidateAndToolBar(
             state = state,
             onSelectCandidate = onSelectCandidate,
+            onRevertLiveToHiragana = onRevertLiveToHiragana,
             onSwitchLayout = onSwitchLayout,
             onToggleVoiceMode = onToggleVoiceMode,
             onOpenSettings = onOpenSettings,
@@ -201,6 +203,7 @@ fun KeyVoiceImeRoot(
 private fun TopCandidateAndToolBar(
     state: ImeUiState,
     onSelectCandidate: (Candidate) -> Unit,
+    onRevertLiveToHiragana: () -> Unit,
     onSwitchLayout: (KeyboardLayoutMode) -> Unit,
     onToggleVoiceMode: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -220,6 +223,31 @@ private fun TopCandidateAndToolBar(
                 contentPadding = PaddingValues(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (state.isLiveConversionEnabled && state.composingKana.length >= 2) {
+                    item(key = "live_pill") {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color(0xFF065F46))
+                                .clickable { onRevertLiveToHiragana() }
+                                .padding(horizontal = 7.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "LIVE",
+                                color = Color(0xFF6EE7B7),
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = state.composingKana,
+                                color = Color.White,
+                                fontSize = 11.sp,
+                            )
+                        }
+                    }
+                }
                 if (state.isLlmThinking) {
                     item(key = "llm_thinking") {
                         Text(
@@ -231,9 +259,13 @@ private fun TopCandidateAndToolBar(
                         )
                     }
                 }
-                items(state.candidates, key = { "${it.text}_${it.source}" }) { candidate ->
+                items(
+                    items = state.candidates.mapIndexed { idx, c -> idx to c },
+                    key = { (_, c) -> "${c.text}_${c.source}" },
+                ) { (index, candidate) ->
                     CandidateChip(
                         candidate = candidate,
+                        selected = state.isLiveConversionEnabled && index == state.selectedCandidateIndex,
                         onClick = { onSelectCandidate(candidate) },
                     )
                 }
@@ -304,12 +336,13 @@ private fun TopCandidateAndToolBar(
 @Composable
 private fun CandidateChip(
     candidate: Candidate,
+    selected: Boolean,
     onClick: () -> Unit,
 ) {
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(8.dp))
-            .background(KeyVoiceColors.KeyBackground)
+            .background(if (selected) KeyVoiceColors.ActionKey else KeyVoiceColors.KeyBackground)
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,

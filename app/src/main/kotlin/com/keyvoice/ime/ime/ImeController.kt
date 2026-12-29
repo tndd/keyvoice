@@ -243,6 +243,7 @@ class ImeController(
                     it.copy(
                         liveConvertedText = nextCand.text,
                         selectedCandidateIndex = nextIndex,
+                        userCycledCandidate = true,
                     )
                 }
             } else {
@@ -281,6 +282,7 @@ class ImeController(
             it.copy(
                 liveConvertedText = state.composingKana,
                 selectedCandidateIndex = hiraIdx,
+                userCycledCandidate = true,
                 isLlmThinking = false,
             )
         }
@@ -337,6 +339,7 @@ class ImeController(
                 composingKana = "",
                 liveConvertedText = "",
                 selectedCandidateIndex = 0,
+                userCycledCandidate = false,
                 pendingRomaji = "",
                 rawRomajiBuffer = "",
                 candidates = emptyList(),
@@ -407,6 +410,7 @@ class ImeController(
                 composingKana = activeKana,
                 liveConvertedText = if (liveEnabled) liveText else "",
                 selectedCandidateIndex = selectedIdx,
+                userCycledCandidate = false,
                 pendingRomaji = pendingRomaji,
                 rawRomajiBuffer = activeRawRomaji,
                 candidates = baseCandidates,
@@ -446,7 +450,7 @@ class ImeController(
                         source = CandidateSource.LOCAL_LLM,
                     )
                     val merged = converter.mergeExternalCandidates(current.candidates, listOf(llmCandidate))
-                    val shouldApplyLive = isLiveModeActive(current) && current.selectedCandidateIndex == 0
+                    val shouldApplyLive = isLiveModeActive(current) && !current.userCycledCandidate
                     if (shouldApplyLive) {
                         editorBridge?.setComposingText(generated + current.pendingRomaji)
                     }
