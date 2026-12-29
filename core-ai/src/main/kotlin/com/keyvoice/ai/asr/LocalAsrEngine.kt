@@ -3,7 +3,7 @@ package com.keyvoice.ai.asr
 import com.k2fsa.sherpa.onnx.OfflineModelConfig
 import com.k2fsa.sherpa.onnx.OfflineRecognizer
 import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
-import com.k2fsa.sherpa.onnx.OfflineSenseVoiceModelConfig
+import com.k2fsa.sherpa.onnx.OfflineMoonshineModelConfig
 import com.k2fsa.sherpa.onnx.SileroVadModelConfig
 import com.k2fsa.sherpa.onnx.Vad
 import com.k2fsa.sherpa.onnx.VadModelConfig
@@ -33,7 +33,7 @@ data class AsrResult(
 )
 
 /**
- * sherpa-onnx (SenseVoice Small + Silero VAD) を用いた完全オフライン音声認識エンジン。
+ * sherpa-onnx (Moonshine Base JA + Silero VAD) を用いた完全オフライン日本語音声認識エンジン。
  */
 class SherpaOnnxAsrEngine(
     private val modelManager: ModelManager,
@@ -47,7 +47,7 @@ class SherpaOnnxAsrEngine(
     var lastUsedAtMs: Long = 0L
         private set
 
-    fun isModelAvailable(): Boolean = modelManager.resolveSenseVoiceFiles() != null
+    fun isModelAvailable(): Boolean = modelManager.resolveMoonshineFiles() != null
 
     fun isLoaded(): Boolean = recognizer != null
 
@@ -57,20 +57,19 @@ class SherpaOnnxAsrEngine(
                 lastUsedAtMs = System.currentTimeMillis()
                 return@withLock Result.success(Unit)
             }
-            val files = modelManager.resolveSenseVoiceFiles()
+            val files = modelManager.resolveMoonshineFiles()
                 ?: return@withLock Result.failure(
-                    IllegalStateException("SenseVoice モデルが未ダウンロードです。KeyVoice アプリからダウンロードしてください。")
+                    IllegalStateException("Moonshine Base JA モデルが未ダウンロードです。KeyVoice アプリからダウンロードしてください。")
                 )
 
             try {
-                val senseVoiceConfig = OfflineSenseVoiceModelConfig(
-                    model = files.first.absolutePath,
-                    language = "ja",
-                    useInverseTextNormalization = true,
+                val moonshineConfig = OfflineMoonshineModelConfig(
+                    encoder = files.encoder.absolutePath,
+                    mergedDecoder = files.mergedDecoder.absolutePath,
                 )
                 val modelConfig = OfflineModelConfig(
-                    senseVoice = senseVoiceConfig,
-                    tokens = files.second.absolutePath,
+                    moonshine = moonshineConfig,
+                    tokens = files.tokens.absolutePath,
                     numThreads = numThreads,
                     debug = false,
                     provider = "cpu",
@@ -126,7 +125,7 @@ class SherpaOnnxAsrEngine(
                     stream.acceptWaveform(samples, sampleRate)
                     rec.decode(stream)
                     val raw = rec.getResult(stream)
-                    val cleaned = cleanSenseVoiceOutput(raw.text)
+                    val cleaned = cleanAsrOutput(raw.text)
                     lastUsedAtMs = System.currentTimeMillis()
                     Result.success(
                         AsrResult(
@@ -209,14 +208,14 @@ class SherpaOnnxAsrEngine(
     }
 
     companion object {
-        private val senseVoiceTagRegex = Regex("<\\|[^|]+\\|>")
+        private val specialTagRegex = Regex("<\\|[^|]+\\|>")
 
         /**
-         * SenseVoice の出力に含まれる特殊タグ (<|ja|>, <|NEUTRAL|>, <|Speech|> 等) を除去する。
+         * 音声認識出力に含まれる特殊タグ (<|ja|>, <|endoftext|> 等) と余分な空白を除去する。
          */
-        fun cleanSenseVoiceOutput(raw: String): String {
+        fun cleanAsrOutput(raw: String): String {
             return raw
-                .replace(senseVoiceTagRegex, "")
+                .replace(specialTagRegex, "")
                 .replace(Regex("\\s+"), " ")
                 .trim()
         }

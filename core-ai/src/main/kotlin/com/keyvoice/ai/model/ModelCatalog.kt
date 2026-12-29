@@ -1,6 +1,14 @@
 package com.keyvoice.ai.model
 
 /**
+ * モデルを構成する個別ダウンロードファイル定義。
+ */
+data class ModelFileSpec(
+    val fileName: String,
+    val downloadUrl: String,
+)
+
+/**
  * KeyVoice が端末ローカルで利用する AI モデルの種別。
  */
 enum class ModelId(
@@ -13,17 +21,32 @@ enum class ModelId(
     val isArchiveTarBz2: Boolean,
     val fileName: String,
     val requiredForVoice: Boolean = false,
+    val files: List<ModelFileSpec> = emptyList(),
 ) {
-    SENSEVOICE_SMALL(
-        id = "sensevoice-small-int8",
-        displayName = "SenseVoice Small (int8)",
+    MOONSHINE_BASE_JA(
+        id = "moonshine-base-ja-quantized",
+        displayName = "Moonshine Base JA (quantized)",
         roleLabel = "ローカル音声認識",
-        description = "日本語・英語対応の高速オフライン音声認識モデル（sherpa-onnx）。本アプリの音声入力の核。",
-        downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09.tar.bz2",
-        approxSizeMb = 165,
-        isArchiveTarBz2 = true,
-        fileName = "sensevoice-small-int8.tar.bz2",
+        description = "日本語特化の軽量オフライン音声認識モデル（sherpa-onnx / 2026-02版）。中国語混入を防ぎつつ高速に認識します。",
+        downloadUrl = "https://huggingface.co/csukuangfj2/sherpa-onnx-moonshine-base-ja-quantized-2026-02-27/resolve/main/encoder_model.ort",
+        approxSizeMb = 135,
+        isArchiveTarBz2 = false,
+        fileName = "encoder_model.ort",
         requiredForVoice = true,
+        files = listOf(
+            ModelFileSpec(
+                fileName = "encoder_model.ort",
+                downloadUrl = "https://huggingface.co/csukuangfj2/sherpa-onnx-moonshine-base-ja-quantized-2026-02-27/resolve/main/encoder_model.ort",
+            ),
+            ModelFileSpec(
+                fileName = "decoder_model_merged.ort",
+                downloadUrl = "https://huggingface.co/csukuangfj2/sherpa-onnx-moonshine-base-ja-quantized-2026-02-27/resolve/main/decoder_model_merged.ort",
+            ),
+            ModelFileSpec(
+                fileName = "tokens.txt",
+                downloadUrl = "https://huggingface.co/csukuangfj2/sherpa-onnx-moonshine-base-ja-quantized-2026-02-27/resolve/main/tokens.txt",
+            ),
+        ),
     ),
     SILERO_VAD(
         id = "silero-vad-v5",
