@@ -44,7 +44,11 @@ class ModelManager(
     val legacySenseVoiceSizeBytes: StateFlow<Long> = _legacySenseVoiceSizeBytes.asStateFlow()
 
     fun refreshStates() {
-        _states.update { states -> buildInitialStates() + states.filterValues { it is ModelDownloadState.Downloading || it is ModelDownloadState.Error } }
+        _states.update { states ->
+            buildInitialStates() + states.filterValues {
+                it is ModelDownloadState.Downloading || it is ModelDownloadState.Error
+            }
+        }
         _legacySenseVoiceSizeBytes.value = computeLegacySenseVoiceSize()
     }
 
@@ -136,7 +140,7 @@ class ModelManager(
                 val tmpFile = File(targetDir, "${spec.fileName}.part")
                 val digest = id.sha256?.let { MessageDigest.getInstance("SHA-256") }
                 val baseProgress = index.toFloat() / totalFiles.toFloat()
-                val fileSpan = 0.96f / totalFiles.toFloat()
+                val fileSpan = (if (id.isArchiveTarBz2) 0.6f else 0.96f) / totalFiles
                 val labelPrefix = if (totalFiles > 1) "(${index + 1}/$totalFiles) ${spec.fileName}: " else ""
 
                 fun receive(input: InputStream, totalBytes: Long) {
@@ -151,6 +155,9 @@ class ModelManager(
                             output.write(buffer, 0, read)
                             digest?.update(buffer, 0, read)
                             downloadedBytes += read
+                            if (id.sha256 != null) {
+                                check(downloadedBytes <= (id.approxSizeMb + 1) * 1000000L) { "ファイルサイズが異なります" }
+                            }
                             val now = System.currentTimeMillis()
                             if (now - lastReport > 200L) {
                                 lastReport = now
@@ -190,7 +197,7 @@ class ModelManager(
                     }
                 }
                 if (id.isArchiveTarBz2) {
-                    updateState(id, ModelDownloadState.Downloading(0.94f, "モデルを展開中..."))
+                    updateState(id, ModelDownloadState.Downloading(0.60f, "モデルを展開中..."))
                     extractTarBz2(tmpFile, targetDir, id)
                     tmpFile.delete()
                 } else {
@@ -228,6 +235,10 @@ class ModelManager(
     // 最上位ディレクトリを除き、既知の通常ファイルだけを保存する。
     private fun extractTarBz2(archiveFile: File, destDir: File, id: ModelId) {
         val remaining = id.archiveFiles.toMutableMap()
+        val total = remaining.values.sum()
+        var extracted = 0L
+        var reported = 0L
+        val buffer = ByteArray(65536)
         val compressed = BZip2CompressorInputStream(archiveFile.inputStream().buffered())
         TarArchiveInputStream(compressed).use { tar ->
             while (true) {
@@ -236,11 +247,24 @@ class ModelManager(
                 val expected = remaining.remove(name) ?: continue
                 check(entry.isFile && entry.size == expected) { "モデルの構成が異なります" }
                 File(destDir, name).outputStream().use { stream ->
-                    check(tar.copyTo(stream, 65536) == expected)
+                    while (true) {
+                        val count = tar.read(buffer)
+                        if (count < 0) break
+                        stream.write(buffer, 0, count)
+                        extracted += count
+                        if (extracted - reported >= 4_000_000) {
+                            reported = extracted
+                            val fraction = extracted.toFloat() / total
+                            updateState(id, ModelDownloadState.Downloading(
+                                0.6f + 0.4f * fraction,
+                                "モデルを展開中 " + (fraction * 100).toInt() + "%",
+                            ))
+                        }
+                    }
                 }
             }
         }
-        check(remaining.isEmpty()) { "モデルファイルが不足しています" }
+        check(remaining.isEmpty() && extracted == total) { "モデルファイルが不足しています" }
     }
 
     private fun updateState(id: ModelId, state: ModelDownloadState) {

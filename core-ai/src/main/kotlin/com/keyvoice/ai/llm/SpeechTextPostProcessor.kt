@@ -13,9 +13,10 @@ class SpeechTextPostProcessor(
         val candidate = if (cleaned.length <= 140 && "<|" !in cleaned) {
             llmEngine?.polishSpeechWithLlm(cleaned, model)
         } else null
+        val name = model.displayName.substringBefore(" (")
         val safe = candidate?.let { acceptPunctuation(cleaned, it) }
-        return if (safe == null) PolishResult(cleaned, "ルール整形（LLM未採用）")
-        else PolishResult(safe, "句読点確認済み")
+        return if (safe == null) PolishResult(cleaned, name + " 不採用・ルール整形")
+        else PolishResult(safe, name + if (safe == cleaned) " 変更なし" else " 句読点追加")
     }
 
     companion object {

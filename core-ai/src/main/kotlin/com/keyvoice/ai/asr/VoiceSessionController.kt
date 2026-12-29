@@ -28,6 +28,11 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.update
 import java.util.concurrent.atomic.AtomicBoolean
 
+data class VoiceConfiguration(
+    val plan: RecognitionPlan,
+    val polish: suspend (String) -> PolishResult,
+)
+
 sealed interface VoiceSessionState {
     data object Idle : VoiceSessionState
     data object LoadingModel : VoiceSessionState
@@ -50,8 +55,8 @@ sealed interface VoiceSessionState {
 class VoiceSessionController(
     private val context: Context,
     private val asrEngine: SherpaOnnxAsrEngine,
-    private val plan: suspend () -> RecognitionPlan,
-    private val postProcess: suspend (String) -> PolishResult,
+    private val configuration: suspend () -> VoiceConfiguration,
+    private val allowReplay: Boolean = false,
     private val unloadPolish: suspend () -> Unit,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -64,32 +69,51 @@ class VoiceSessionController(
 
     fun setMemoryPolicy(policy: MemoryPolicy) { memoryPolicy = policy }
 
-    fun startListening() {
+    // 比較画面だけで保持する。IME からの録音は残さない。
+    private var previous: List<FloatArray>? = null
+    val canReplay get() = previous != null
+    fun startListening() = start(null)
+    fun replay() { previous?.let { start(it) } }
+
+    private fun start(replay: List<FloatArray>?) {
         if (recordJob?.isActive == true) return
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO)
+        if (replay == null && ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO)
             != PackageManager.PERMISSION_GRANTED) {
             _state.value = VoiceSessionState.Error("KeyVoice アプリからマイクを許可してください。")
             return
         }
+        if (replay == null) previous = null
         idleUnloadJob?.cancel()
         val signal = AtomicBoolean(false)
         stop = signal
         recordJob = scope.launch {
             _state.value = VoiceSessionState.LoadingModel
             try {
-                val config = plan()
-                val raw = capture(config, signal)
+                val config = configuration()
+                val raw = if (replay == null) {
+                    val saved = if (allowReplay) mutableListOf<FloatArray>() else null
+                    val result = capture(config.plan, signal, saved)
+                    ensureActive()
+                    previous = saved
+                    result
+                } else {
+                    val chunks = Channel<FloatArray>(Channel.UNLIMITED)
+                    replay.forEach { chunks.trySend(it) }
+                    chunks.close()
+                    _state.value = VoiceSessionState.Processing("")
+                    asrEngine.recognize(config.plan, chunks)
+                }
                 ensureActive()
                 check(raw.isNotBlank()) { "音声を聞き取れませんでした。もう一度お試しください。" }
                 _state.value = VoiceSessionState.Processing(raw)
                 val result = try {
-                    postProcess(raw)
+                    config.polish(raw)
                 } catch (e: Exception) {
                     ensureActive()
                     PolishResult(raw, "整形失敗・原文")
                 }
                 ensureActive()
-                _state.value = VoiceSessionState.Ready(raw, result.text, config.model.displayName + " • " + result.status)
+                _state.value = VoiceSessionState.Ready(raw, result.text, config.plan.model.displayName + " • " + result.status)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -101,16 +125,16 @@ class VoiceSessionController(
         }
     }
 
-    private suspend fun capture(config: RecognitionPlan, signal: AtomicBoolean) = coroutineScope {
+    private suspend fun capture(config: RecognitionPlan, signal: AtomicBoolean, saved: MutableList<FloatArray>?) = coroutineScope {
         val loaded = CompletableDeferred<Unit>()
         // 最大60秒（約3.84 MB）。推論が遅くても録音側をブロックせず、停止後に残りを処理する。
         val chunks = Channel<FloatArray>(Channel.UNLIMITED)
         launch(Dispatchers.IO) {
             loaded.await()
             try {
-                record(signal, chunks)
+                record(signal, chunks, saved)
                 currentCoroutineContext().ensureActive()
-                if (signal === stop) _state.value = VoiceSessionState.Processing("")
+                _state.update { if (signal === stop) VoiceSessionState.Processing("") else it }
             } finally {
                 chunks.close()
             }
@@ -123,7 +147,7 @@ class VoiceSessionController(
     }
 
     @Suppress("MissingPermission")
-    private suspend fun record(signal: AtomicBoolean, chunks: Channel<FloatArray>) {
+    private suspend fun record(signal: AtomicBoolean, chunks: Channel<FloatArray>, saved: MutableList<FloatArray>?) {
         val rate = 16000
         val format = AudioFormat.ENCODING_PCM_16BIT
         val mono = AudioFormat.CHANNEL_IN_MONO
@@ -149,6 +173,7 @@ class VoiceSessionController(
                         (old as? VoiceSessionState.Listening)?.partialText.orEmpty(), amplitude, amplitude > 0.12f, count / rate,
                     )
                 }
+                saved?.add(samples)
                 chunks.send(samples)
             }
         } finally {
@@ -163,6 +188,7 @@ class VoiceSessionController(
     fun stopListening() { stop.set(true) }
 
     fun cancelSession() {
+        previous = null
         stop.set(true)
         stop = AtomicBoolean(true)
         recordJob?.cancel()

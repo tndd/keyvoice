@@ -39,6 +39,7 @@ data class KeyVoiceSettings(
     val enableZenzLlm: Boolean = true,
     val asr: ModelId? = null,
     val preview: Boolean = false,
+    val useVad: Boolean = true,
     val polish: PolishMode = PolishMode.RAW,
     val memoryPolicy: MemoryPolicy = MemoryPolicy.KEEP_WARM_FOLD,
     val defaultLayout: KeyboardLayoutMode = KeyboardLayoutMode.FLICK_12KEY,
@@ -53,7 +54,7 @@ data class KeyVoiceSettings(
         return RecognitionPlan(
             selected,
             preview = preview && selected != ModelId.NEMOTRON && installed(ModelId.NEMOTRON),
-            useVad = selected != ModelId.NEMOTRON && installed(ModelId.SILERO_VAD),
+            useVad = useVad && selected != ModelId.NEMOTRON && installed(ModelId.SILERO_VAD),
         )
     }
 }

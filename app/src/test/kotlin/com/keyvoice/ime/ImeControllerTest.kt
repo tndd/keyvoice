@@ -123,7 +123,7 @@ class ImeControllerTest {
         )
         controller.editorBridge = bridge
         controller.applySettings(KeyVoiceSettings(enableLiveConversion = true))
-        controller.updateCapabilities(asrReady = true, zenzReady = true, polishLlmReady = true)
+        controller.updateCapabilities(asrReady = true, zenzReady = true)
         controller.setLayoutMode(KeyboardLayoutMode.QWERTY_JP)
 
         "nihongo".forEach { controller.onQwertyChar(it) }
@@ -167,7 +167,7 @@ class ImeControllerTest {
         )
         controller.editorBridge = bridge
         controller.applySettings(KeyVoiceSettings(enableLiveConversion = true))
-        controller.updateCapabilities(asrReady = true, zenzReady = true, polishLlmReady = true)
+        controller.updateCapabilities(asrReady = true, zenzReady = true)
         controller.onStartInput(isPassword = true, isNumericOrAscii = false)
 
         "abc".forEach { controller.onQwertyChar(it) }

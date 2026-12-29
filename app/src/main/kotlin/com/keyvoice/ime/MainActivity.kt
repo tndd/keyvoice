@@ -239,8 +239,9 @@ private fun KeyVoiceCompanionApp(app: KeyVoiceApp) {
                     },
                     modelStates = modelStates,
                     legacySenseVoiceSizeBytes = legacySenseVoiceSizeBytes,
-                    onDownload = { id ->
-                        scope.launch { app.modelManager.downloadModel(id) }
+                    onDownload = { id -> app.installModel(id) },
+                    onImport = { id, uri ->
+                        app.installModel(id) { checkNotNull(app.contentResolver.openInputStream(uri)) }
                     },
                     onDelete = { id ->
                         scope.launch {
@@ -432,6 +433,7 @@ private fun ModelsTab(
     modelStates: Map<ModelId, ModelDownloadState>,
     legacySenseVoiceSizeBytes: Long,
     onDownload: (ModelId) -> Unit,
+    onImport: (ModelId, android.net.Uri) -> Unit,
     onDelete: (ModelId) -> Unit,
     onDeleteLegacySenseVoice: () -> Unit,
     settings: KeyVoiceSettings,
@@ -474,6 +476,14 @@ private fun ModelsTab(
                         onCheckedChange = { value -> onUpdate { it.copy(preview = value) } },
                     )
                 }
+                if (plan != null && plan.model != ModelId.NEMOTRON && installed(ModelId.SILERO_VAD)) {
+                    SwitchRow(
+                        title = "Silero VAD で発話を区切る",
+                        subtitle = "短い発話が抜ける場合はオフにして比較できます。",
+                        checked = plan.useVad,
+                        onCheckedChange = { value -> onUpdate { it.copy(useVad = value) } },
+                    )
+                }
                 HorizontalDivider()
                 Text("認識後の整形", fontWeight = FontWeight.Bold)
                 PolishMode.entries.filter { it.model == null || installed(it.model) }.forEach { mode ->
@@ -483,6 +493,10 @@ private fun ModelsTab(
                 }
                 Text("ルールで余分な空白・フィラーを削除。LLM はさらに句読点の追加だけを許可します。", fontSize = 12.sp)
             }
+        }
+
+        if (settings.recognitionPlan { modelStates[it] is ModelDownloadState.Installed } != null) {
+            VoiceComparison(settings.memoryPolicy)
         }
 
         if (legacySenseVoiceSizeBytes > 0L) {
@@ -521,6 +535,7 @@ private fun ModelsTab(
                 model = model,
                 state = state,
                 onDownload = { onDownload(model) },
+                onImport = { onImport(model, it) },
                 onDelete = { onDelete(model) },
             )
         }
@@ -543,6 +558,7 @@ private fun ModelCard(
     model: ModelId,
     state: ModelDownloadState,
     onDownload: () -> Unit,
+    onImport: (android.net.Uri) -> Unit,
     onDelete: () -> Unit,
 ) {
     Card(
@@ -639,6 +655,14 @@ private fun ModelCard(
                         Spacer(Modifier.width(6.dp))
                         Text("ダウンロード")
                     }
+                }
+            }
+            if (model.sha256 != null && (state is ModelDownloadState.NotInstalled || state is ModelDownloadState.Error)) {
+                val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+                    if (uri != null) onImport(uri)
+                }
+                OutlinedButton(onClick = { picker.launch(arrayOf("*/*")) }) {
+                    Text(if (model.isArchiveTarBz2) "配布ファイルから導入 (.tar.bz2)" else "配布ファイルから導入 (.gguf)")
                 }
             }
         }
@@ -857,5 +881,5 @@ private fun isKeyVoiceEnabled(context: Context): Boolean {
 
 private fun isKeyVoiceSelected(context: Context): Boolean {
     val current = Settings.Secure.getString(context.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
-    return current?.startsWith(context.packageName) == true
+    return current?.substringBefore('/') == context.packageName
 }

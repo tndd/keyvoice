@@ -27,8 +27,6 @@ import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.keyvoice.ai.asr.VoiceSessionController
-import com.keyvoice.ai.llm.PolishResult
-import com.keyvoice.ime.data.PolishMode
 import com.keyvoice.ime.data.KeyVoiceSettings
 import com.keyvoice.ime.KeyVoiceApp
 import com.keyvoice.ime.MainActivity
@@ -37,7 +35,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -83,21 +80,7 @@ class KeyVoiceImeService :
         )
         controller.editorBridge = createEditorBridge()
 
-        voiceController = VoiceSessionController(
-            context = this,
-            asrEngine = app.asrEngine,
-            plan = {
-                checkNotNull(app.settingsRepository.settingsFlow.first().recognitionPlan(app.modelManager::isInstalled)) {
-                    "モデル管理から音声認識モデルを導入してください"
-                }
-            },
-            postProcess = { rawText ->
-                val mode = voiceSettings.polish
-                if (mode == PolishMode.RAW) PolishResult(rawText, "整形なし")
-                else app.speechPostProcessor.process(rawText, mode.model)
-            },
-            unloadPolish = { app.llmEngine.unloadPolishLlm() },
-        )
+        voiceController = app.voiceController()
 
         serviceScope.launch {
             app.settingsRepository.settingsFlow.collect { settings ->

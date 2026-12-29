@@ -21,6 +21,7 @@ class SettingsRepository(private val context: Context) {
         val ENABLE_ZENZ_LLM = booleanPreferencesKey("enable_zenz_llm")
         val ASR = stringPreferencesKey("asr")
         val POLISH = stringPreferencesKey("polish")
+        val VAD = booleanPreferencesKey("voice_vad")
         val PREVIEW = booleanPreferencesKey("preview")
         val MEMORY_POLICY = stringPreferencesKey("memory_policy")
         val DEFAULT_LAYOUT = stringPreferencesKey("default_layout")
@@ -39,6 +40,7 @@ class SettingsRepository(private val context: Context) {
             enableZenzLlm = prefs[Keys.ENABLE_ZENZ_LLM] ?: true,
             asr = ModelId.entries.find { it.isAsr && it.id == prefs[Keys.ASR] },
             polish = PolishMode.entries.find { it.name == prefs[Keys.POLISH] } ?: PolishMode.RAW,
+            useVad = prefs[Keys.VAD] ?: true,
             preview = prefs[Keys.PREVIEW] ?: false,
             memoryPolicy = prefs[Keys.MEMORY_POLICY]
                 ?.let { runCatching { MemoryPolicy.valueOf(it) }.getOrNull() }
@@ -61,6 +63,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.ENABLE_ZENZ_LLM] = updated.enableZenzLlm
             prefs[Keys.ASR] = updated.asr?.id.orEmpty()
             prefs[Keys.POLISH] = updated.polish.name
+            prefs[Keys.VAD] = updated.useVad
             prefs[Keys.PREVIEW] = updated.preview
             prefs[Keys.MEMORY_POLICY] = updated.memoryPolicy.name
             prefs[Keys.DEFAULT_LAYOUT] = updated.defaultLayout.name
