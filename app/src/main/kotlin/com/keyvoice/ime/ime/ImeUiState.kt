@@ -1,0 +1,35 @@
+package com.keyvoice.ime.ime
+
+import com.keyvoice.ai.asr.VoiceSessionState
+import com.keyvoice.converter.Candidate
+import com.keyvoice.ime.data.KeyboardLayoutMode
+import com.keyvoice.ime.data.WideLayoutMode
+
+enum class InputMode {
+    KEYBOARD,
+    VOICE,
+}
+
+data class ImeUiState(
+    val inputMode: InputMode = InputMode.KEYBOARD,
+    val layoutMode: KeyboardLayoutMode = KeyboardLayoutMode.FLICK_12KEY,
+    val wideLayoutMode: WideLayoutMode = WideLayoutMode.FLICK_WITH_VOICE_DOCK,
+    val isWideScreen: Boolean = false,
+    val composingKana: String = "",
+    val pendingRomaji: String = "",
+    val rawRomajiBuffer: String = "",
+    val candidates: List<Candidate> = emptyList(),
+    val isLlmThinking: Boolean = false,
+    val isPasswordField: Boolean = false,
+    val shiftActive: Boolean = false,
+    val voiceState: VoiceSessionState = VoiceSessionState.Idle,
+    val zenzReady: Boolean = false,
+    val asrReady: Boolean = false,
+    val polishLlmReady: Boolean = false,
+) {
+    val displayComposing: String
+        get() = composingKana + pendingRomaji
+
+    val hasComposing: Boolean
+        get() = composingKana.isNotEmpty() || pendingRomaji.isNotEmpty()
+}

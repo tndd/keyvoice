@@ -60,6 +60,7 @@ android {
 dependencies {
     implementation(project(":core-converter"))
     implementation(project(":core-ai"))
+    implementation(files("${rootProject.projectDir}/core-ai/libs/sherpa-onnx-2.0.4.aar"))
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)

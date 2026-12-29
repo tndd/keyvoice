@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">KeyVoice</string>
+    <string name="ime_name">KeyVoice (ローカル音声・AI)</string>
+    <string name="subtype_ja">日本語 (ローカル音声・AI)</string>
+    <string name="subtype_en">English (KeyVoice)</string>
+</resources>

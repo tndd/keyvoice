@@ -1,0 +1,334 @@
+package com.keyvoice.ime.ime
+
+import android.content.Intent
+import android.content.res.Configuration
+import android.inputmethodservice.InputMethodService
+import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import android.text.InputType
+import android.view.KeyEvent
+import android.view.View
+import android.view.inputmethod.EditorInfo
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.setViewTreeLifecycleOwner
+import androidx.lifecycle.setViewTreeViewModelStoreOwner
+import androidx.savedstate.SavedStateRegistry
+import androidx.savedstate.SavedStateRegistryController
+import androidx.savedstate.SavedStateRegistryOwner
+import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import com.keyvoice.ai.asr.VoiceSessionController
+import com.keyvoice.ime.KeyVoiceApp
+import com.keyvoice.ime.MainActivity
+import com.keyvoice.ime.ime.ui.KeyVoiceImeRoot
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+
+/**
+ * KeyVoice の Android InputMethodService 実装。
+ * ComposeView を安定動作させるため Lifecycle / SavedState / ViewModelStore を管理する。
+ */
+class KeyVoiceImeService :
+    InputMethodService(),
+    LifecycleOwner,
+    ViewModelStoreOwner,
+    SavedStateRegistryOwner {
+
+    private val lifecycleRegistry = LifecycleRegistry(this)
+    private val savedStateRegistryController = SavedStateRegistryController.create(this)
+    private val store = ViewModelStore()
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    override val lifecycle: Lifecycle get() = lifecycleRegistry
+    override val viewModelStore: ViewModelStore get() = store
+    override val savedStateRegistry: SavedStateRegistry get() = savedStateRegistryController.savedStateRegistry
+
+    private lateinit var app: KeyVoiceApp
+    private lateinit var controller: ImeController
+    private lateinit var voiceController: VoiceSessionController
+    private var hapticEnabled: Boolean = true
+
+    override fun onCreate() {
+        super.onCreate()
+        savedStateRegistryController.performRestore(null)
+        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
+
+        app = application as KeyVoiceApp
+        controller = ImeController(
+            converter = app.converter,
+            scope = serviceScope,
+            zenzConvert = { reading, leftCtx ->
+                app.llmEngine.convertWithZenz(reading, leftCtx)
+            },
+            onPersistHistory = {
+                app.settingsRepository.saveUserHistory(app.converter.dictionary.exportUserHistory())
+            },
+        )
+        controller.editorBridge = createEditorBridge()
+
+        voiceController = VoiceSessionController(
+            context = this,
+            asrEngine = app.asrEngine,
+            postProcess = { rawText ->
+                val settings = app.settingsRepository.settingsFlow.first()
+                val ctx = controller.editorBridge?.getPrecedingContext(64).orEmpty()
+                app.speechPostProcessor.process(
+                    rawText = rawText,
+                    useLocalLlm = settings.enableVoiceLlmPolish,
+                    precedingContext = ctx,
+                )
+            },
+        )
+
+        serviceScope.launch {
+            app.settingsRepository.settingsFlow.collect { settings ->
+                hapticEnabled = settings.hapticFeedback
+                controller.applySettings(settings)
+                voiceController.setMemoryPolicy(settings.memoryPolicy)
+            }
+        }
+
+        serviceScope.launch {
+            voiceController.state.collect { voiceState ->
+                controller.updateVoiceState(voiceState)
+            }
+        }
+    }
+
+    override fun onCreateInputView(): View {
+        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
+        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+
+        window?.window?.decorView?.let { decor ->
+            decor.setViewTreeLifecycleOwner(this)
+            decor.setViewTreeViewModelStoreOwner(this)
+            decor.setViewTreeSavedStateRegistryOwner(this)
+        }
+
+        refreshCapabilitiesAndScreen()
+
+        return ComposeView(this).apply {
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnLifecycleDestroyed(this@KeyVoiceImeService))
+            setContent {
+                val state by controller.uiState.collectAsState()
+                KeyVoiceImeRoot(
+                    state = state,
+                    onFlickChar = { ch ->
+                        performHaptic()
+                        controller.onFlickChar(ch)
+                    },
+                    onCycleModifier = {
+                        performHaptic()
+                        controller.onCycleModifier()
+                    },
+                    onQwertyChar = { ch ->
+                        performHaptic()
+                        controller.onQwertyChar(ch)
+                    },
+                    onDirectText = { text ->
+                        performHaptic()
+                        controller.onDirectText(text)
+                    },
+                    onBackspace = {
+                        performHaptic()
+                        controller.onBackspace()
+                    },
+                    onSpace = {
+                        performHaptic()
+                        controller.onSpace()
+                    },
+                    onEnter = {
+                        performHaptic()
+                        controller.onEnter()
+                    },
+                    onShift = {
+                        performHaptic()
+                        controller.toggleShift()
+                    },
+                    onSelectCandidate = { cand ->
+                        performHaptic()
+                        controller.onSelectCandidate(cand)
+                    },
+                    onSwitchLayout = { layout ->
+                        performHaptic()
+                        controller.setLayoutMode(layout)
+                    },
+                    onCycleLayout = {
+                        performHaptic()
+                        controller.cycleLayoutMode()
+                    },
+                    onToggleVoiceMode = {
+                        performHaptic()
+                        val next = if (state.inputMode == InputMode.VOICE) InputMode.KEYBOARD else InputMode.VOICE
+                        controller.setInputMode(next)
+                        if (next == InputMode.VOICE) {
+                            refreshCapabilitiesAndScreen()
+                            voiceController.startListening()
+                        } else {
+                            voiceController.cancelSession()
+                        }
+                    },
+                    onStartVoice = {
+                        performHaptic()
+                        refreshCapabilitiesAndScreen()
+                        voiceController.startListening()
+                    },
+                    onStopVoice = {
+                        performHaptic()
+                        voiceController.stopListening()
+                    },
+                    onCancelVoice = {
+                        performHaptic()
+                        voiceController.cancelSession()
+                    },
+                    onCommitVoiceText = { text ->
+                        performHaptic()
+                        controller.commitVoiceResult(text)
+                        voiceController.resetToIdle()
+                    },
+                    onSwitchToNextIme = {
+                        performHaptic()
+                        switchToNextImeSafe()
+                    },
+                    onOpenSettings = {
+                        val intent = Intent(this@KeyVoiceImeService, MainActivity::class.java).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        startActivity(intent)
+                    },
+                )
+            }
+        }
+    }
+
+    override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
+        super.onStartInputView(info, restarting)
+        refreshCapabilitiesAndScreen()
+
+        val inputType = info?.inputType ?: 0
+        val variation = inputType and InputType.TYPE_MASK_VARIATION
+        val inputClass = inputType and InputType.TYPE_MASK_CLASS
+
+        val isPassword = variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
+            variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
+            variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD ||
+            variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD
+
+        val isNumericOrAscii = inputClass == InputType.TYPE_CLASS_NUMBER ||
+            inputClass == InputType.TYPE_CLASS_PHONE ||
+            variation == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS ||
+            variation == InputType.TYPE_TEXT_VARIATION_URI
+
+        controller.onStartInput(isPassword = isPassword, isNumericOrAscii = isNumericOrAscii)
+    }
+
+    override fun onFinishInputView(finishingInput: Boolean) {
+        super.onFinishInputView(finishingInput)
+        voiceController.cancelSession()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        controller.updateScreenWidth(newConfig.screenWidthDp >= 600)
+    }
+
+    override fun onDestroy() {
+        voiceController.cancelSession()
+        serviceScope.cancel()
+        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
+        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
+        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
+        store.clear()
+        super.onDestroy()
+    }
+
+    private fun refreshCapabilitiesAndScreen() {
+        controller.updateScreenWidth(resources.configuration.screenWidthDp >= 600)
+        controller.updateCapabilities(
+            asrReady = app.asrEngine.isModelAvailable(),
+            zenzReady = app.llmEngine.isZenzAvailable(),
+            polishLlmReady = app.llmEngine.isPolishLlmAvailable(),
+        )
+    }
+
+    private fun switchToNextImeSafe() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                switchToNextInputMethod(false)
+            } else {
+                @Suppress("DEPRECATION")
+                switchToNextInputMethod(false)
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun performHaptic() {
+        if (!hapticEnabled) return
+        try {
+            val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                getSystemService(VibratorManager::class.java)?.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                getSystemService(Vibrator::class.java)
+            }
+            vibrator?.vibrate(VibrationEffect.createOneShot(10L, VibrationEffect.DEFAULT_AMPLITUDE))
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun createEditorBridge(): ImeEditorBridge = object : ImeEditorBridge {
+        override fun setComposingText(text: String) {
+            currentInputConnection?.setComposingText(text, 1)
+        }
+
+        override fun commitText(text: String) {
+            currentInputConnection?.commitText(text, 1)
+        }
+
+        override fun deleteBackward() {
+            val ic = currentInputConnection ?: return
+            val selected = ic.getSelectedText(0)
+            if (!selected.isNullOrEmpty()) {
+                ic.commitText("", 1)
+            } else {
+                ic.deleteSurroundingText(1, 0)
+            }
+        }
+
+        override fun sendEnterAction() {
+            val ic = currentInputConnection ?: return
+            val editorInfo = currentInputEditorInfo
+            val action = editorInfo?.imeOptions?.and(EditorInfo.IME_MASK_ACTION) ?: EditorInfo.IME_ACTION_NONE
+            val handled = when (action) {
+                EditorInfo.IME_ACTION_SEARCH,
+                EditorInfo.IME_ACTION_GO,
+                EditorInfo.IME_ACTION_SEND,
+                EditorInfo.IME_ACTION_DONE,
+                EditorInfo.IME_ACTION_NEXT -> ic.performEditorAction(action)
+                else -> false
+            }
+            if (!handled) {
+                ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
+                ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
+            }
+        }
+
+        override fun getPrecedingContext(maxChars: Int): String {
+            return currentInputConnection?.getTextBeforeCursor(maxChars, 0)?.toString().orEmpty()
+        }
+    }
+}
