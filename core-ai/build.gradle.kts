@@ -1,22 +1,9 @@
-import java.net.URI
-
 plugins {
     alias(libs.plugins.android.library)
     alias(libs.plugins.kotlin.android)
 }
 
-val sherpaVersion = "2.0.4"
-val sherpaAarFile = file("libs/sherpa-onnx-$sherpaVersion.aar")
-if (!sherpaAarFile.exists()) {
-    sherpaAarFile.parentFile.mkdirs()
-    val url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/v$sherpaVersion/sherpa-onnx-$sherpaVersion.aar"
-    logger.lifecycle("Downloading sherpa-onnx AAR from $url ...")
-    URI(url).toURL().openStream().use { input ->
-        sherpaAarFile.outputStream().use { output ->
-            input.copyTo(output)
-        }
-    }
-}
+val sherpaAarFile = file("libs/sherpa-onnx-2.0.4.aar")
 
 android {
     namespace = "com.keyvoice.ai"
@@ -68,12 +55,13 @@ android {
 }
 
 dependencies {
-    implementation(files(sherpaAarFile))
+    compileOnly(files(sherpaAarFile))
     implementation(libs.androidx.core.ktx)
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.okhttp)
     implementation(libs.commons.compress)
+    testImplementation(files(sherpaAarFile))
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
 }

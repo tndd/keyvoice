@@ -1,0 +1,35 @@
+package com.keyvoice.ai.llm
+
+/**
+ * llama.cpp JNI ネイティブブリッジ。
+ * JVM単体テスト環境などネイティブライブラリが存在しない環境でも安全にロード失敗を吸収する。
+ */
+object LlamaNative {
+    @Volatile
+    var isAvailable: Boolean = false
+        private set
+
+    init {
+        isAvailable = try {
+            System.loadLibrary("keyvoice_llama")
+            nativeInitBackend()
+            true
+        } catch (_: UnsatisfiedLinkError) {
+            false
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private external fun nativeInitBackend()
+    external fun nativeLoadModel(modelPath: String, nCtx: Int, nThreads: Int): Long
+    external fun nativeComplete(
+        handle: Long,
+        prompt: String,
+        maxTokens: Int,
+        temperature: Float,
+        stopSeq: String,
+    ): String
+
+    external fun nativeFreeModel(handle: Long)
+}
