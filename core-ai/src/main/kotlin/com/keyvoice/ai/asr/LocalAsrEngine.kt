@@ -165,7 +165,7 @@ class SherpaOnnxAsrEngine(
                     vad?.acceptWaveform(chunk)
                     drainVad()
                 }
-                if (count < 3200) return@withLock ""
+                if (count < 3200 || samples.none { kotlin.math.abs(it) > 0.0001f }) return@withLock ""
                 if (live != null && stream != null && plan.model == ModelId.NEMOTRON) {
                     // 最終チャンクと右文脈を無音で埋め、語尾を確定する。
                     stream.acceptWaveform(FloatArray(16000), 16000)
@@ -175,7 +175,15 @@ class SherpaOnnxAsrEngine(
                 }
                 vad?.flush()
                 drainVad()
-                if (committed.isEmpty() || missed) decode(samples.copyOf(count)) else committed.joinToString("")
+                if (committed.isNotEmpty() && !missed) return@withLock committed.joinToString("")
+                val recording = samples.copyOf(count)
+                if (plan.model != ModelId.PARAKEET) return@withLock decode(recording)
+                val parts = splitOnLongPauses(recording)
+                val texts = parts.map {
+                    currentCoroutineContext().ensureActive()
+                    decode(it)
+                }
+                if (parts.size > 1 && texts.any { it.isBlank() }) decode(recording) else texts.joinToString("")
             } finally {
                 stream?.release()
             }
@@ -195,6 +203,25 @@ class SherpaOnnxAsrEngine(
     }
 
     companion object {
+        // Parakeet は長い無音を挟むと前半を落とす場合がある。音声を捨てず、約1秒以上の静音の中央で区切る。
+        internal fun splitOnLongPauses(samples: FloatArray): List<FloatArray> {
+            val result = mutableListOf<FloatArray>()
+            var start = 0
+            var lastSound = -1
+            for (i in samples.indices) {
+                if (kotlin.math.abs(samples[i]) < 0.01f) continue
+                if (lastSound >= 0 && i - lastSound >= 16000) {
+                    val middle = (lastSound + i) / 2
+                    result.add(samples.copyOfRange(start, middle))
+                    start = middle
+                }
+                lastSound = i
+            }
+            if (start == 0) return listOf(samples)
+            result.add(samples.copyOfRange(start, samples.size))
+            return result
+        }
+
         private val specialTagRegex = Regex("<\\|[^|]+\\|>")
 
         /**

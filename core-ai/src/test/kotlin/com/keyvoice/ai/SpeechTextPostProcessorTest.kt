@@ -36,6 +36,17 @@ class SpeechTextPostProcessorTest {
     }
 
     @Test
+    fun splitsLongInternalSilenceWithoutLosingSamples() {
+        val audio = FloatArray(80000)
+        audio[17000] = 0.2f
+        audio[18000] = 0.1f
+        audio[50000] = -0.1f
+        val parts = SherpaOnnxAsrEngine.splitOnLongPauses(audio)
+        assertEquals(2, parts.size)
+        org.junit.Assert.assertArrayEquals(audio, parts[0] + parts[1], 0f)
+    }
+
+    @Test
     fun buildsZenzPromptFormatCorrectly() {
         assertEquals(
             "\uEE00ニホンゴ\uEE01",

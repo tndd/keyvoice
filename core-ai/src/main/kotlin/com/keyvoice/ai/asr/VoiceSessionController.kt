@@ -104,7 +104,7 @@ class VoiceSessionController(
                     asrEngine.recognize(config.plan, chunks)
                 }
                 ensureActive()
-                check(raw.isNotBlank()) { "音声を聞き取れませんでした。もう一度お試しください。" }
+                check(raw.any { it.isLetterOrDigit() }) { "音声を聞き取れませんでした。もう一度お試しください。" }
                 _state.value = VoiceSessionState.Processing(raw)
                 val result = try {
                     config.polish(raw)
@@ -113,7 +113,13 @@ class VoiceSessionController(
                     PolishResult(raw, "整形失敗・原文")
                 }
                 ensureActive()
-                _state.value = VoiceSessionState.Ready(raw, result.text, config.plan.model.displayName + " • " + result.status)
+                val label = buildString {
+                    append(config.plan.model.displayName)
+                    if (config.plan.preview) append(" + 逐次")
+                    if (config.plan.useVad) append(" + VAD")
+                    append(" • " + result.status)
+                }
+                _state.value = VoiceSessionState.Ready(raw, result.text, label)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
