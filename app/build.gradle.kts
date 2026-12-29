@@ -35,6 +35,12 @@ android {
         }
     }
 
+    // 既存の配布版と並べて検証する場合のみ別パッケージにする。
+    if (providers.gradleProperty("keyvoiceTrial").isPresent) {
+        buildTypes.getByName("debug").applicationIdSuffix = ".trial"
+        sourceSets.getByName("debug").res.srcDir("src/trial/res")
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
