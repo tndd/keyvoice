@@ -1,0 +1,194 @@
+package com.keyvoice.converter
+
+import java.io.BufferedReader
+import java.io.InputStream
+import java.io.InputStreamReader
+import java.nio.charset.StandardCharsets
+
+/**
+ * 辞書エントリ。
+ */
+data class DictEntry(
+    val reading: String,
+    val surface: String,
+    val cost: Int,
+)
+
+/**
+ * Pure Kotlin による高速 Trie 辞書 + 基底かな（濁点/小書き無視）インデックス + ユーザー学習辞書。
+ */
+class TrieDictionary {
+
+    internal class TrieNode {
+        val children = HashMap<Char, TrieNode>(4)
+        var entries: MutableList<DictEntry>? = null
+    }
+
+    internal val root = TrieNode()
+
+    /** 基底かな（濁点・半濁点・小書き除去） -> 元の読み集合 */
+    private val baseKanaIndex = HashMap<String, MutableSet<String>>(8192)
+
+    /** ユーザー学習データ: (reading, surface) -> 学習回数 */
+    private val userHistory = HashMap<Pair<String, String>, Int>()
+
+    var entryCount: Int = 0
+        private set
+
+    fun insert(reading: String, surface: String, cost: Int) {
+        if (reading.isEmpty() || surface.isEmpty()) return
+        var node = root
+        for (ch in reading) {
+            node = node.children.getOrPut(ch) { TrieNode() }
+        }
+        val list = node.entries ?: ArrayList<DictEntry>(2).also { node.entries = it }
+        // 同一表記があれば低コストで更新
+        val existingIdx = list.indexOfFirst { it.surface == surface }
+        if (existingIdx >= 0) {
+            if (cost < list[existingIdx].cost) {
+                list[existingIdx] = DictEntry(reading, surface, cost)
+            }
+        } else {
+            list.add(DictEntry(reading, surface, cost))
+            entryCount++
+        }
+        list.sortBy { it.cost }
+
+        val base = KanaUtils.toBaseKana(reading)
+        baseKanaIndex.getOrPut(base) { LinkedHashSet(2) }.add(reading)
+    }
+
+    fun loadFromTsv(inputStream: InputStream) {
+        BufferedReader(InputStreamReader(inputStream, StandardCharsets.UTF_8)).use { reader ->
+            reader.lineSequence().forEach { line ->
+                if (line.isBlank() || line.startsWith("#")) return@forEach
+                val parts = line.split('\t')
+                if (parts.size >= 3) {
+                    val reading = parts[0]
+                    val surface = parts[1]
+                    val cost = parts[2].toIntOrNull() ?: 6000
+                    insert(reading, surface, cost)
+                }
+            }
+        }
+    }
+
+    /**
+     * 完全一致エントリを取得（コスト昇順）。
+     */
+    fun exactMatch(reading: String): List<DictEntry> {
+        var node = root
+        for (ch in reading) {
+            node = node.children[ch] ?: return emptyList()
+        }
+        return node.entries ?: emptyList()
+    }
+
+    /**
+     * 指定開始位置から辞書に一致するすべてのプレフィックスとエントリを返す（Viterbiラティス用）。
+     */
+    fun commonPrefixSearch(text: String, startIndex: Int): List<Pair<Int, List<DictEntry>>> {
+        val result = ArrayList<Pair<Int, List<DictEntry>>>()
+        var node = root
+        for (i in startIndex until text.length) {
+            node = node.children[text[i]] ?: break
+            val entries = node.entries
+            if (!entries.isNullOrEmpty()) {
+                result.add((i + 1) to entries)
+            }
+        }
+        return result
+    }
+
+    /**
+     * 前方一致による予測変換候補を返す。
+     */
+    fun predictPrefix(prefix: String, limit: Int = 12): List<DictEntry> {
+        if (prefix.isEmpty()) return emptyList()
+        var node = root
+        for (ch in prefix) {
+            node = node.children[ch] ?: return emptyList()
+        }
+
+        val collected = ArrayList<DictEntry>()
+        val queue = ArrayDeque<TrieNode>()
+        queue.add(node)
+        var visited = 0
+        val maxVisit = 250
+
+        while (queue.isNotEmpty() && visited < maxVisit) {
+            val cur = queue.removeFirst()
+            visited++
+            cur.entries?.let { entries ->
+                // 各ノードからは上位2件だけ拾って多様性を確保
+                val takeCount = if (cur === node) entries.size else minOf(2, entries.size)
+                for (k in 0 until takeCount) {
+                    collected.add(entries[k])
+                }
+            }
+            for (child in cur.children.values) {
+                queue.addLast(child)
+            }
+        }
+
+        return collected
+            .sortedBy { entry ->
+                val lengthPenalty = (entry.reading.length - prefix.length) * 350
+                entry.cost + lengthPenalty - userBoost(entry.reading, entry.surface)
+            }
+            .distinctBy { it.surface }
+            .take(limit)
+    }
+
+    /**
+     * 基底かな（濁点・半濁点・小書き無視）に一致する読み一覧を返す。
+     */
+    fun findReadingsByBaseKana(baseKana: String): Set<String> {
+        return baseKanaIndex[baseKana] ?: emptySet()
+    }
+
+    /**
+     * ユーザーが確定した変換を学習する。
+     */
+    fun recordSelection(reading: String, surface: String) {
+        if (reading.isEmpty() || surface.isEmpty()) return
+        val key = reading to surface
+        val count = (userHistory[key] ?: 0) + 1
+        userHistory[key] = count
+        if (exactMatch(reading).none { it.surface == surface }) {
+            insert(reading, surface, 1800)
+        }
+    }
+
+    fun userBoost(reading: String, surface: String): Int {
+        val count = userHistory[reading to surface] ?: return 0
+        return minOf(4500, 2200 + count * 400)
+    }
+
+    fun exportUserHistory(): List<Triple<String, String, Int>> {
+        return userHistory.entries.map { (k, v) -> Triple(k.first, k.second, v) }
+    }
+
+    fun importUserHistory(items: List<Triple<String, String, Int>>) {
+        for ((reading, surface, count) in items) {
+            if (count > 0) {
+                userHistory[reading to surface] = count
+                if (exactMatch(reading).none { it.surface == surface }) {
+                    insert(reading, surface, 4800)
+                }
+            }
+        }
+    }
+
+    companion object {
+        fun loadBundled(): TrieDictionary {
+            val dict = TrieDictionary()
+            val stream = TrieDictionary::class.java.classLoader
+                ?.getResourceAsStream("dict/base_dict.tsv")
+            if (stream != null) {
+                dict.loadFromTsv(stream)
+            }
+            return dict
+        }
+    }
+}
