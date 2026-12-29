@@ -1,0 +1,48 @@
+name: Android CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Set up Android SDK & CMake/NDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install required NDK and CMake
+        run: |
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "cmake;3.22.1" "ndk;27.0.12077973"
+
+      - name: Cache sherpa-onnx AAR
+        uses: actions/cache@v4
+        with:
+          path: core-ai/libs/sherpa-onnx-*.aar
+          key: sherpa-onnx-aar-2.0.4
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run unit tests and build debug APK
+        run: ./gradlew :core-converter:test :core-ai:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug --stacktrace
+
+      - name: Upload Debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: keyvoice-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
