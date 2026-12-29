@@ -322,6 +322,14 @@ fun VoicePanel(
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                            SmallChipButton(
+                                label = "原文を挿入",
+                                icon = Icons.Rounded.Check,
+                                onClick = {
+                                    onCancelVoice()
+                                    onCommitText(voiceState.rawText)
+                                },
+                            )
                         }
                     }
                 }

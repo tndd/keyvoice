@@ -24,6 +24,11 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(llama_cpp)
 
+# Debugでも行列演算を担うCコードは最適化し、実機で整形速度を比較できるようにする。
+foreach(target ggml-base ggml-cpu)
+    target_compile_options(${target} PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C>>:-O3>")
+endforeach()
+
 add_library(keyvoice_llama SHARED llama_jni.cpp)
 
 target_link_libraries(

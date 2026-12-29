@@ -98,7 +98,8 @@ class LocalLlmEngine(
                 temperature = 0.1f,
                 stopSeq = "<|im_end|>",
             )
-            raw.trim().ifBlank { null }
+            // 例文を先頭行に復唱するモデルでは既知の例文だけを除外し、残りも本文照合に通す。
+            raw.trim().removePrefix(POLISH_EXAMPLE).trim().ifBlank { null }
         }
     }
 
@@ -153,9 +154,13 @@ class LocalLlmEngine(
             return cleaned.takeIf { it.isNotEmpty() }
         }
 
+        private const val POLISH_EXAMPLE = "明日は会議があります。資料を持ってきてください。"
+
         fun buildPolishPrompt(rawTranscript: String): String = buildString {
             append("<|im_start|>system\n")
-            append("日本語の音声認識結果に「、」「。」だけを追加してください。文字の変更・削除は禁止です。回答や説明をせず本文のみ出力してください。<|im_end|>\n")
+            append("次の文に句読点を付けてください。元の文字を変えず、出力は日本語の本文だけにしてください。<|im_end|>\n")
+            append("<|im_start|>user\n明日は会議があります資料を持ってきてください<|im_end|>\n")
+            append("<|im_start|>assistant\n$POLISH_EXAMPLE<|im_end|>\n")
             append("<|im_start|>user\n")
             append(rawTranscript)
             append("<|im_end|>\n<|im_start|>assistant\n")
