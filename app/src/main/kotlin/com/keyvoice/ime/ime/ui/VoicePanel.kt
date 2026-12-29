@@ -50,7 +50,6 @@ import com.keyvoice.ai.asr.VoiceSessionState
 fun VoicePanel(
     voiceState: VoiceSessionState,
     asrReady: Boolean,
-    polishLlmReady: Boolean,
     isDockMode: Boolean = false,
     onStartVoice: () -> Unit,
     onStopVoice: () -> Unit,
@@ -96,9 +95,9 @@ fun VoicePanel(
                         voiceState is VoiceSessionState.LoadingModel -> "音声モデル起動中..."
                         voiceState is VoiceSessionState.Processing -> "ローカル認識・整形中..."
                         voiceState is VoiceSessionState.Ready ->
-                            if (polishLlmReady) "ローカル整形完了 (LLM)" else "ローカル認識完了"
+                            voiceState.status
                         asrReady -> "オフライン音声 待機中"
-                        else -> "Moonshine 未導入"
+                        else -> "音声モデル未導入"
                     },
                     color = KeyVoiceColors.TextSecondary,
                     fontSize = 11.sp,
@@ -308,7 +307,7 @@ fun VoicePanel(
                             text = if (voiceState is VoiceSessionState.LoadingModel) {
                                 "ローカル音声モデルをロード中..."
                             } else {
-                                "テキストを整形中..."
+                                if (voiceState is VoiceSessionState.Processing && voiceState.rawText.isBlank()) "認識を確定中..." else "テキストを整形中..."
                             },
                             color = KeyVoiceColors.PrimaryAccent,
                             fontSize = 13.sp,
@@ -355,7 +354,7 @@ fun VoicePanel(
                     }
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        text = if (asrReady) "タップしてオフライン音声入力" else "タップして Moonshine を導入",
+                        text = if (asrReady) "タップしてオフライン音声入力" else "タップして音声モデルを導入",
                         color = KeyVoiceColors.TextSecondary,
                         fontSize = 12.sp,
                     )

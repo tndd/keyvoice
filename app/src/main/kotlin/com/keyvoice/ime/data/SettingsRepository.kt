@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.keyvoice.ai.asr.MemoryPolicy
+import com.keyvoice.ai.model.ModelId
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -18,7 +19,9 @@ class SettingsRepository(private val context: Context) {
         val ENABLE_LIVE_CONVERSION = booleanPreferencesKey("enable_live_conversion")
         val ENABLE_FUZZY = booleanPreferencesKey("enable_fuzzy")
         val ENABLE_ZENZ_LLM = booleanPreferencesKey("enable_zenz_llm")
-        val ENABLE_VOICE_LLM_POLISH = booleanPreferencesKey("enable_voice_llm_polish")
+        val ASR = stringPreferencesKey("asr")
+        val POLISH = stringPreferencesKey("polish")
+        val PREVIEW = booleanPreferencesKey("preview")
         val MEMORY_POLICY = stringPreferencesKey("memory_policy")
         val DEFAULT_LAYOUT = stringPreferencesKey("default_layout")
         val WIDE_LAYOUT = stringPreferencesKey("wide_layout")
@@ -27,12 +30,16 @@ class SettingsRepository(private val context: Context) {
         val USER_HISTORY = stringPreferencesKey("user_history_tsv")
     }
 
-    val settingsFlow: Flow<KeyVoiceSettings> = context.keyVoiceDataStore.data.map { prefs ->
+    val settingsFlow: Flow<KeyVoiceSettings> = context.keyVoiceDataStore.data.map(::readSettings)
+
+    private fun readSettings(prefs: androidx.datastore.preferences.core.Preferences) =
         KeyVoiceSettings(
             enableLiveConversion = prefs[Keys.ENABLE_LIVE_CONVERSION] ?: true,
             enableFuzzyTyping = prefs[Keys.ENABLE_FUZZY] ?: true,
             enableZenzLlm = prefs[Keys.ENABLE_ZENZ_LLM] ?: true,
-            enableVoiceLlmPolish = prefs[Keys.ENABLE_VOICE_LLM_POLISH] ?: true,
+            asr = ModelId.entries.find { it.isAsr && it.id == prefs[Keys.ASR] },
+            polish = PolishMode.entries.find { it.name == prefs[Keys.POLISH] } ?: PolishMode.RAW,
+            preview = prefs[Keys.PREVIEW] ?: false,
             memoryPolicy = prefs[Keys.MEMORY_POLICY]
                 ?.let { runCatching { MemoryPolicy.valueOf(it) }.getOrNull() }
                 ?: MemoryPolicy.KEEP_WARM_FOLD,
@@ -45,16 +52,16 @@ class SettingsRepository(private val context: Context) {
             startInVoiceMode = prefs[Keys.START_IN_VOICE_MODE] ?: false,
             hapticFeedback = prefs[Keys.HAPTIC_FEEDBACK] ?: true,
         )
-    }
 
     suspend fun update(transform: (KeyVoiceSettings) -> KeyVoiceSettings) {
-        val current = settingsFlow.first()
-        val updated = transform(current)
         context.keyVoiceDataStore.edit { prefs ->
+            val updated = transform(readSettings(prefs))
             prefs[Keys.ENABLE_LIVE_CONVERSION] = updated.enableLiveConversion
             prefs[Keys.ENABLE_FUZZY] = updated.enableFuzzyTyping
             prefs[Keys.ENABLE_ZENZ_LLM] = updated.enableZenzLlm
-            prefs[Keys.ENABLE_VOICE_LLM_POLISH] = updated.enableVoiceLlmPolish
+            prefs[Keys.ASR] = updated.asr?.id.orEmpty()
+            prefs[Keys.POLISH] = updated.polish.name
+            prefs[Keys.PREVIEW] = updated.preview
             prefs[Keys.MEMORY_POLICY] = updated.memoryPolicy.name
             prefs[Keys.DEFAULT_LAYOUT] = updated.defaultLayout.name
             prefs[Keys.WIDE_LAYOUT] = updated.wideLayout.name

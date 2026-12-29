@@ -55,12 +55,11 @@ class ImeController(
         }
     }
 
-    fun updateCapabilities(asrReady: Boolean, zenzReady: Boolean, polishLlmReady: Boolean) {
+    fun updateCapabilities(asrReady: Boolean, zenzReady: Boolean) {
         _uiState.update {
             it.copy(
                 asrReady = asrReady,
                 zenzReady = zenzReady,
-                polishLlmReady = polishLlmReady,
             )
         }
     }

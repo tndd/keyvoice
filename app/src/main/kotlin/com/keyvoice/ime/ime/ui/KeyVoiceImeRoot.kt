@@ -90,7 +90,6 @@ fun KeyVoiceImeRoot(
                 VoicePanel(
                     voiceState = state.voiceState,
                     asrReady = state.asrReady,
-                    polishLlmReady = state.polishLlmReady,
                     isDockMode = false,
                     onStartVoice = onStartVoice,
                     onStopVoice = onStopVoice,
@@ -136,7 +135,6 @@ fun KeyVoiceImeRoot(
                     VoicePanel(
                         voiceState = state.voiceState,
                         asrReady = state.asrReady,
-                        polishLlmReady = state.polishLlmReady,
                         isDockMode = true,
                         onStartVoice = onStartVoice,
                         onStopVoice = onStopVoice,

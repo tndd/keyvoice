@@ -29,7 +29,6 @@ data class ImeUiState(
     val voiceState: VoiceSessionState = VoiceSessionState.Idle,
     val zenzReady: Boolean = false,
     val asrReady: Boolean = false,
-    val polishLlmReady: Boolean = false,
 ) {
     val displayComposing: String
         get() = if (isLiveConversionEnabled && liveConvertedText.isNotEmpty()) {

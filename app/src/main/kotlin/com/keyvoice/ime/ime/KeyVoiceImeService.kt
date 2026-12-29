@@ -27,6 +27,9 @@ import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.keyvoice.ai.asr.VoiceSessionController
+import com.keyvoice.ai.llm.PolishResult
+import com.keyvoice.ime.data.PolishMode
+import com.keyvoice.ime.data.KeyVoiceSettings
 import com.keyvoice.ime.KeyVoiceApp
 import com.keyvoice.ime.MainActivity
 import com.keyvoice.ime.ime.ui.KeyVoiceImeRoot
@@ -58,6 +61,7 @@ class KeyVoiceImeService :
 
     private lateinit var app: KeyVoiceApp
     private lateinit var controller: ImeController
+    private var voiceSettings = KeyVoiceSettings()
     private lateinit var voiceController: VoiceSessionController
     private var hapticEnabled: Boolean = true
 
@@ -82,19 +86,23 @@ class KeyVoiceImeService :
         voiceController = VoiceSessionController(
             context = this,
             asrEngine = app.asrEngine,
-            postProcess = { rawText ->
-                val settings = app.settingsRepository.settingsFlow.first()
-                val ctx = controller.editorBridge?.getPrecedingContext(64).orEmpty()
-                app.speechPostProcessor.process(
-                    rawText = rawText,
-                    useLocalLlm = settings.enableVoiceLlmPolish,
-                    precedingContext = ctx,
-                )
+            plan = {
+                checkNotNull(app.settingsRepository.settingsFlow.first().recognitionPlan(app.modelManager::isInstalled)) {
+                    "モデル管理から音声認識モデルを導入してください"
+                }
             },
+            postProcess = { rawText ->
+                val mode = voiceSettings.polish
+                if (mode == PolishMode.RAW) PolishResult(rawText, "整形なし")
+                else app.speechPostProcessor.process(rawText, mode.model)
+            },
+            unloadPolish = { app.llmEngine.unloadPolishLlm() },
         )
 
         serviceScope.launch {
             app.settingsRepository.settingsFlow.collect { settings ->
+                voiceSettings = settings
+                refreshCapabilitiesAndScreen()
                 hapticEnabled = settings.hapticFeedback
                 controller.applySettings(settings)
                 voiceController.setMemoryPolicy(settings.memoryPolicy)
@@ -262,9 +270,8 @@ class KeyVoiceImeService :
     private fun refreshCapabilitiesAndScreen() {
         controller.updateScreenWidth(resources.configuration.screenWidthDp >= 600)
         controller.updateCapabilities(
-            asrReady = app.asrEngine.isModelAvailable(),
+            asrReady = voiceSettings.recognitionPlan(app.modelManager::isInstalled) != null,
             zenzReady = app.llmEngine.isZenzAvailable(),
-            polishLlmReady = app.llmEngine.isPolishLlmAvailable(),
         )
     }
 

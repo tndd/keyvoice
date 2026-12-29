@@ -1,6 +1,15 @@
 package com.keyvoice.ime.data
 
 import com.keyvoice.ai.asr.MemoryPolicy
+import com.keyvoice.ai.asr.RecognitionPlan
+import com.keyvoice.ai.model.ModelId
+
+enum class PolishMode(val label: String, val model: ModelId? = null) {
+    RAW("整形なし"),
+    RULES("ルールのみ"),
+    LFM("LFM 2.5 JP", ModelId.LFM_JP),
+    QWEN("Qwen 2.5", ModelId.QWEN25_05B_INSTRUCT),
+}
 
 enum class KeyboardLayoutMode(val label: String) {
     FLICK_12KEY("かな12"),
@@ -28,10 +37,23 @@ data class KeyVoiceSettings(
     val enableLiveConversion: Boolean = true,
     val enableFuzzyTyping: Boolean = true,
     val enableZenzLlm: Boolean = true,
-    val enableVoiceLlmPolish: Boolean = true,
+    val asr: ModelId? = null,
+    val preview: Boolean = false,
+    val polish: PolishMode = PolishMode.RAW,
     val memoryPolicy: MemoryPolicy = MemoryPolicy.KEEP_WARM_FOLD,
     val defaultLayout: KeyboardLayoutMode = KeyboardLayoutMode.FLICK_12KEY,
     val wideLayout: WideLayoutMode = WideLayoutMode.FLICK_WITH_VOICE_DOCK,
     val startInVoiceMode: Boolean = false,
     val hapticFeedback: Boolean = true,
-)
+) {
+    fun recognitionPlan(installed: (ModelId) -> Boolean): RecognitionPlan? {
+        val selected = asr?.takeIf { it.isAsr && installed(it) }
+            ?: listOf(ModelId.MOONSHINE_BASE_JA, ModelId.PARAKEET, ModelId.NEMOTRON).firstOrNull(installed)
+            ?: return null
+        return RecognitionPlan(
+            selected,
+            preview = preview && selected != ModelId.NEMOTRON && installed(ModelId.NEMOTRON),
+            useVad = selected != ModelId.NEMOTRON && installed(ModelId.SILERO_VAD),
+        )
+    }
+}
