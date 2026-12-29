@@ -25,6 +25,7 @@ enum class WideLayoutMode(val label: String, val description: String) {
 }
 
 data class KeyVoiceSettings(
+    val enableLiveConversion: Boolean = true,
     val enableFuzzyTyping: Boolean = true,
     val enableZenzLlm: Boolean = true,
     val enableVoiceLlmPolish: Boolean = true,

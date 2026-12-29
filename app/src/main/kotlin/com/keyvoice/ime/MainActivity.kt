@@ -371,7 +371,7 @@ private fun HomeAndTestTab(
                     Text("動作テストパッド", fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 }
                 Text(
-                    text = "フリック入力・曖昧変換（例:「ありがうと」「あろがとう」「きよう」）・ローカル音声入力をここで試せます。",
+                    text = "ライブ変換（打つそばからリアルタイム漢字変換）・曖昧変換（例:「ありがうと」「あろがとう」「きよう」）・ローカル音声入力をここで試せます。",
                     fontSize = 12.sp,
                     color = Color(0xFF94A3B8),
                 )
@@ -584,6 +584,13 @@ private fun SettingsTab(
         ) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("AI・変換機能", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                SwitchRow(
+                    title = "ライブ変換（macOS 風リアルタイム入力）",
+                    subtitle = "変換キーを押さずに打鍵しながら自動で漢字仮名交じり文へ変換（LIVEチップから即ひらがな戻し可能）",
+                    checked = settings.enableLiveConversion,
+                    onCheckedChange = { v -> onUpdate { it.copy(enableLiveConversion = v) } },
+                )
+                HorizontalDivider(color = Color(0xFF334155))
                 SwitchRow(
                     title = "曖昧入力・Typo候補を表示（曖）",
                     subtitle = "フリック誤爆・濁点/小書き抜け・文字転置・ローマ字Typoを従来候補と併用",

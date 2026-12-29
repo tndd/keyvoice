@@ -22,9 +22,22 @@ android {
         }
     }
 
+    signingConfigs {
+        val keystorePath = System.getenv("KEYVOICE_KEYSTORE_PATH")
+        if (!keystorePath.isNullOrBlank() && file(keystorePath).exists()) {
+            create("release") {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("KEYVOICE_KEYSTORE_PASSWORD").orEmpty()
+                keyAlias = System.getenv("KEYVOICE_KEY_ALIAS").orEmpty()
+                keyPassword = System.getenv("KEYVOICE_KEY_PASSWORD").orEmpty()
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
