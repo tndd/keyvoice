@@ -23,6 +23,9 @@ class ImeControllerTest {
 
     private class FakeBridge : ImeEditorBridge {
         var composing: String = ""
+        private val deletions = ArrayDeque<() -> Unit>()
+        override fun recordDeletion(restore: () -> Unit) { deletions.addLast(restore) }
+        override fun undoEditor() { deletions.removeLastOrNull()?.invoke() }
         val committed = StringBuilder()
 
         override fun setComposingText(text: String) {
@@ -514,6 +517,28 @@ class ImeControllerTest {
     }
 
     @Test
+    fun undoAllDeletionRestoresPreeditBeforeEarlierCommit() = runTest {
+        for (range in listOf(false, true)) {
+            val (c,b) = setup(false)
+            c.onFlickChar('か')
+            c.onEnter()
+            c.onFlickChar('な')
+            if (range) {
+                c.onFlickChar('た')
+                c.deleteRange(c.previewDelete(2))
+            } else c.onBackspace()
+            assertTrue(!c.uiState.value.hasComposing)
+            c.undo()
+            assertEquals("か", b.committed.toString())
+            assertEquals(if (range) "なた" else "な", b.composing)
+            if (range) {
+                c.undo()
+                assertEquals("な", b.composing)
+            }
+        }
+    }
+
+    @Test
     fun cursorRoundTripPreservesWholeReading() = runTest {
         val (c,b) = setup(false)
         "にほんご".forEach(c::onFlickChar)
@@ -540,6 +565,10 @@ class ImeControllerTest {
             c.deleteRange("n")
             assertEquals("" to 0, c.composingRegion())
             assertEquals("", b.composing)
+            c.undo()
+            assertEquals("n", b.composing)
+            c.onQwertyChar('a')
+            assertEquals("な", b.composing)
         }
     }
 

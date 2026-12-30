@@ -197,15 +197,7 @@ class KeyVoiceImeService :
                         paste = { text ->
                             if (!controller.uiState.value.isPasswordField) controller.onDirectText(text)
                         },
-                        undo = {
-                            if (!controller.uiState.value.isPasswordField) {
-                                if (controller.uiState.value.hasComposing) controller.undoComposition()
-                                else {
-                                    controller.invalidateRecent()
-                                    currentInputConnection?.let(history::undo)
-                                }
-                            }
-                        },
+                        undo = controller::undo,
                         state = state,
                         edits = edits,
                         darkTheme = isDarkTheme,
@@ -552,6 +544,15 @@ class KeyVoiceImeService :
 
         override fun matchesLast(text: String) = currentInputConnection?.let { history.matches(it, text) } == true
         override fun forgetLast() = history.forget()
+
+        override fun recordDeletion(restore: () -> Unit) {
+            val ic = currentInputConnection ?: return history.reset()
+            history.recordDeletion(ic, restore)
+        }
+
+        override fun undoEditor() {
+            currentInputConnection?.let(history::undo)
+        }
 
         override fun commitText(text: String) {
             val ic = currentInputConnection ?: return

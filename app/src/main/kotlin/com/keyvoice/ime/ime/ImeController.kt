@@ -32,6 +32,8 @@ interface ImeEditorBridge {
     fun moveLine(direction: Int) {}
     fun matchesLast(text: String) = getPrecedingContext(text.length) == text
     fun forgetLast() {}
+    fun recordDeletion(restore: () -> Unit) {}
+    fun undoEditor() {}
     fun commitText(text: String)
     fun deleteBackward()
     fun sendEnterAction()
@@ -82,7 +84,25 @@ class ImeController(
         return session.region(_uiState.value.displayComposing)
     }
 
-    fun undoComposition() {
+    fun undo() {
+        val state = _uiState.value
+        if (state.isPasswordField) return
+        invalidateRecent()
+        if (state.hasComposing) undoComposition() else editorBridge?.undoEditor()
+    }
+
+    private fun finishDeletion() {
+        if (_uiState.value.hasComposing || undoSteps.isEmpty()) return
+        val saved = undoSteps.toList()
+        undoSteps.clear()
+        editorBridge?.recordDeletion {
+            undoSteps.clear()
+            undoSteps.addAll(saved)
+            undoComposition()
+        }
+    }
+
+    internal fun undoComposition() {
         val (before, old) = undoSteps.removeLastOrNull() ?: return
         llmJob?.cancel()
         session = before
@@ -93,7 +113,7 @@ class ImeController(
                 userCycledCandidate = old.userCycledCandidate, selectedCandidateIndex = old.selectedCandidateIndex,
                 hasSegments = before.hasContext, isLlmThinking = false)
         }
-        render(old.displayComposing)
+        render(_uiState.value.displayComposing)
     }
     private var restore: Segment? = null
     private var learned: Segment? = null
@@ -185,7 +205,7 @@ class ImeController(
         allowLearning: Boolean = true,
     ) {
         invalidateRecent()
-        clearComposingInternal(commitToEditor = true)
+        clearComposingInternal()
         dismissLastVoiceInsert()
         clearSelectionReconvert()
         clearSwipeState()
@@ -516,6 +536,7 @@ class ImeController(
         session.eraseText(text.length)
         _uiState.update { it.copy(hasSegments = session.hasContext) }
         render("")
+        finishDeletion()
     }
 
     fun onBackspace(ordinary: Boolean = false) {
@@ -554,6 +575,11 @@ class ImeController(
         }
 
         checkpoint()
+        deleteFromComposition(state)
+        finishDeletion()
+    }
+
+    private fun deleteFromComposition(state: ImeUiState) {
         if (session.immediateSwipe) {
             session.swipe = false
             session.immediateSwipe = false
@@ -593,15 +619,7 @@ class ImeController(
             state.composingKana.isNotEmpty() -> {
                 val nextKana = state.composingKana.take(state.composingKana.step(state.composingKana.length, -1))
                 val nextRaw = if (nextKana.isEmpty()) "" else state.rawRomajiBuffer.dropLast(1)
-                if (nextKana.isEmpty() && !session.hasContext) {
-                    clearComposingInternal(commitToEditor = false)
-                } else {
-                    updateComposingAndConvert(
-                        composingKana = nextKana,
-                        pendingRomaji = "",
-                        rawRomajiBuffer = nextRaw,
-                    )
-                }
+                updateComposingAndConvert(nextKana, "", nextRaw)
             }
         }
     }
@@ -814,7 +832,7 @@ class ImeController(
 
     fun discardComposition() {
         invalidateRecent()
-        clearComposingInternal(commitToEditor = true)
+        clearComposingInternal()
     }
 
     fun onEditorSelectionChanged(selectedText: String, leftContext: String = "", rightContext: String = "") =
@@ -860,18 +878,15 @@ class ImeController(
                 scope.launch { onPersistHistory() }
             }
         }
-        clearComposingInternal(commitToEditor = true)
+        clearComposingInternal()
     }
 
-    private fun clearComposingInternal(commitToEditor: Boolean) {
+    private fun clearComposingInternal() {
         llmJob?.cancel()
         session.reset()
         undoSteps.clear()
         lastSwipeInsertedLength = 0
         lastSwipePrependedSpace = false
-        if (!commitToEditor) {
-            editorBridge?.setComposingText("")
-        }
         _uiState.update {
             it.copy(
                 hasSegments = false,

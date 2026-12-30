@@ -61,6 +61,36 @@ class EditorIntegrationTest {
         Unit
     }
 
+    @Test fun deletedPreeditIsCheckedBeforeCommittedHistory() {
+        instrumentation.runOnMainSync {
+            val edit = EditText(instrumentation.targetContext)
+            val ic = edit.onCreateInputConnection(EditorInfo())!!
+            val history = EditorHistory()
+            history.apply(ic, 0, "か")
+            var restored = 0
+            history.recordDeletion(ic) { restored++ }
+            history.undo(ic)
+            assertEquals(1, restored)
+            assertEquals("か", edit.text.toString())
+            history.recordDeletion(ic) { restored++ }
+            edit.setSelection(0)
+            history.undo(ic)
+            assertEquals(1, restored)
+            edit.setSelection(1)
+            history.recordDeletion(ic) { restored++ }
+            edit.setText("き")
+            edit.setSelection(1)
+            history.undo(ic)
+            assertEquals(1, restored)
+            assertEquals("き", edit.text.toString())
+            history.apply(ic, 0, "く")
+            history.recordDeletion(ic) { restored++ }
+            history.reset()
+            history.undo(ic)
+            assertEquals(1, restored)
+        }
+    }
+
     @Test fun undoRechecksRealEditorAndRespectsGraphemes() {
         instrumentation.runOnMainSync {
             val edit = EditText(instrumentation.targetContext)
