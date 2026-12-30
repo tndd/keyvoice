@@ -220,24 +220,12 @@ class Japanese12KeySwipeDecoder(
             return out
         }
 
+        fun fromDictionary(dictionary: TrieDictionary): Japanese12KeySwipeDecoder {
+            return Japanese12KeySwipeDecoder(dictionary.allEntries())
+        }
+
         fun loadBundled(): Japanese12KeySwipeDecoder {
-            val stream = Japanese12KeySwipeDecoder::class.java.classLoader
-                ?.getResourceAsStream("dict/base_dict.tsv")
-                ?: return Japanese12KeySwipeDecoder(emptyList())
-            val entries = ArrayList<DictEntry>(36000)
-            BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { reader ->
-                reader.lineSequence().forEach { line ->
-                    if (line.isBlank() || line.startsWith("#")) return@forEach
-                    val parts = line.split('\t')
-                    if (parts.size >= 3) {
-                        val reading = parts[0]
-                        val surface = parts[1]
-                        val cost = parts[2].toIntOrNull() ?: 6000
-                        entries.add(DictEntry(reading, surface, cost))
-                    }
-                }
-            }
-            return Japanese12KeySwipeDecoder(entries)
+            return fromDictionary(TrieDictionary.loadBundled())
         }
 
         private fun estimateKeyPitch(keyCenters: Map<Int, SwipePoint>): Float {

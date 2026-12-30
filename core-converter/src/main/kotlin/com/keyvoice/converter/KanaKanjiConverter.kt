@@ -1,7 +1,7 @@
 package com.keyvoice.converter
 
 /**
- * 従来型かな漢字変換（Trie + Viterbiラティス + 予測変換）と
+ * 従来型かな漢字変換（品詞接続考慮 Trie + Viterbi ラティス + 予測変換）と
  * 曖昧・Typo吸収、ローカルLLM候補マージを統合するハイブリッド変換エンジン。
  */
 class KanaKanjiConverter(
@@ -25,8 +25,10 @@ class KanaKanjiConverter(
             }
         }
 
+        val hasExactMatch = reading.isNotEmpty() && dictionary.exactMatch(reading).isNotEmpty()
+
         if (reading.isNotEmpty()) {
-            // 1. 辞書完全一致
+            // 1. 辞書完全一致（最優先）
             for (entry in dictionary.exactMatch(reading)) {
                 val boost = dictionary.userBoost(entry.reading, entry.surface)
                 val source = if (boost > 0) CandidateSource.USER_HISTORY else CandidateSource.CONVENTIONAL
@@ -40,18 +42,23 @@ class KanaKanjiConverter(
                 )
             }
 
-            // 2. Viterbi による複合文節変換（2文字以上）
+            // 2. 品詞接続コスト付き Viterbi による複合文節変換（2文字以上）
             if (reading.length >= 2) {
-                for (path in viterbiConvert(reading, nBest = 4)) {
+                for (path in viterbiConvert(reading, nBest = 5)) {
                     putCandidate(path)
                 }
             }
 
-            // 3. 前方一致予測変換
+            // 3. 前方一致予測変換（完全一致・文節変換を邪魔しない控えめな優先度）
+            val basePredictPenalty = when {
+                reading.length <= 2 -> 900
+                hasExactMatch -> 1850
+                else -> 1500
+            }
             for (entry in dictionary.predictPrefix(reading, limit = 8)) {
                 if (entry.reading == reading) continue
                 val boost = dictionary.userBoost(entry.reading, entry.surface)
-                val penalty = (entry.reading.length - reading.length) * 420 + 300
+                val penalty = (entry.reading.length - reading.length) * 380 + basePredictPenalty
                 putCandidate(
                     Candidate(
                         text = entry.surface,
@@ -63,7 +70,7 @@ class KanaKanjiConverter(
             }
         }
 
-        // 4. 曖昧・Typo候補（従来変換と併用）
+        // 4. 曖昧・Typo候補（従来変換と併用。通常変換がある場合はその後ろへ配置）
         if (request.enableFuzzy) {
             val fuzzyCandidates = fuzzyMatcher.findFuzzyCandidates(
                 reading = reading,
@@ -71,7 +78,6 @@ class KanaKanjiConverter(
                 limit = 6,
             )
             for (fc in fuzzyCandidates) {
-                // 既に従来候補に同一表記がある場合は従来候補を優先
                 if (fc.text !in resultMap) {
                     putCandidate(fc)
                 }
@@ -84,7 +90,7 @@ class KanaKanjiConverter(
                 Candidate(
                     text = reading,
                     reading = reading,
-                    score = 7600,
+                    score = 8200,
                     source = CandidateSource.LITERAL,
                 )
             )
@@ -94,7 +100,7 @@ class KanaKanjiConverter(
                     Candidate(
                         text = katakana,
                         reading = reading,
-                        score = 7700,
+                        score = 8300,
                         source = CandidateSource.LITERAL,
                     )
                 )
@@ -105,7 +111,7 @@ class KanaKanjiConverter(
                 Candidate(
                     text = request.rawRomaji,
                     reading = reading.ifEmpty { request.rawRomaji },
-                    score = 8500,
+                    score = 9000,
                     source = CandidateSource.LITERAL,
                 )
             )
@@ -118,7 +124,7 @@ class KanaKanjiConverter(
 
     /**
      * 非同期に返ってきたローカルLLM（zenz等）の候補を既存候補リストへ自然に統合する。
-     * LLM候補は最上位または上位2位付近に挿入し、重複は統合する。
+     * LLM候補は最上位またはユーザー学習直後に挿入し、重複は統合する。
      */
     fun mergeExternalCandidates(
         baseCandidates: List<Candidate>,
@@ -136,10 +142,7 @@ class KanaKanjiConverter(
 
         for (llm in llmCandidates) {
             if (llm.text.isBlank()) continue
-            val existing = merged[llm.text]
-            if (existing == null) {
-                merged[llm.text] = llm
-            }
+            merged.putIfAbsent(llm.text, llm)
         }
 
         for (c in baseCandidates) {
@@ -154,22 +157,25 @@ class KanaKanjiConverter(
     }
 
     /**
-     * 簡易 N-best Viterbi ラティス探索。
-     * 単語数ペナルティを入れることで長い語を自然な文節として優先する。
+     * 簡易品詞接続コストを考慮した N-best Viterbi ラティス探索。
+     * 長文でも文節数ペナルティが青天井にならないよう上限を設け、
+     * 予測変換や曖昧候補・リテラルに通常の文節変換が負ける現象を防ぐ。
      */
     private fun viterbiConvert(reading: String, nBest: Int): List<Candidate> {
         data class BeamNode(
             val text: String,
             val cost: Int,
             val segments: Int,
+            val unknownChars: Int,
+            val lastPos: PosTag?,
         )
 
         val n = reading.length
         val dp = Array(n + 1) { ArrayList<BeamNode>() }
-        dp[0].add(BeamNode(text = "", cost = 0, segments = 0))
+        dp[0].add(BeamNode(text = "", cost = 0, segments = 0, unknownChars = 0, lastPos = null))
 
-        val segmentPenalty = 950
-        val unknownCharCost = 8200
+        val segmentPenalty = 720
+        val unknownCharCost = 6200
 
         for (i in 0 until n) {
             if (dp[i].isEmpty()) continue
@@ -179,13 +185,17 @@ class KanaKanjiConverter(
                 val topEntries = entries.take(3)
                 for (entry in topEntries) {
                     val boost = dictionary.userBoost(entry.reading, entry.surface)
-                    val edgeCost = maxOf(500, entry.cost - boost) + segmentPenalty
+                    val baseWordCost = maxOf(600, entry.cost - boost)
                     for (prev in dp[i]) {
+                        val trans = transitionCost(prev.lastPos, entry.pos)
+                        val edgeCost = maxOf(300, baseWordCost + trans + segmentPenalty)
                         dp[end].add(
                             BeamNode(
                                 text = prev.text + entry.surface,
                                 cost = prev.cost + edgeCost,
                                 segments = prev.segments + 1,
+                                unknownChars = prev.unknownChars,
+                                lastPos = entry.pos,
                             )
                         )
                     }
@@ -200,17 +210,19 @@ class KanaKanjiConverter(
                         text = prev.text + fallbackChar,
                         cost = prev.cost + unknownCharCost,
                         segments = prev.segments + 1,
+                        unknownChars = prev.unknownChars + 1,
+                        lastPos = PosTag.OTHER,
                     )
                 )
             }
 
             // 次位置のビーム幅を制限して高速化
             for (pos in (i + 1)..n) {
-                if (dp[pos].size > nBest * 3) {
+                if (dp[pos].size > nBest * 4) {
                     val pruned = dp[pos]
                         .sortedBy { it.cost }
-                        .distinctBy { it.text }
-                        .take(nBest * 2)
+                        .distinctBy { it.text to it.lastPos }
+                        .take(nBest * 3)
                     dp[pos].clear()
                     dp[pos].addAll(pruned)
                 }
@@ -218,19 +230,101 @@ class KanaKanjiConverter(
         }
 
         return dp[n]
-            .sortedBy { it.cost }
-            .distinctBy { it.text }
-            .take(nBest)
             .map { node ->
-                // 複数文節の分割候補は1語完全一致より過剰に優遇されないよう分割ペナルティを加算する
-                val avgCost = node.cost / maxOf(1, node.segments)
-                val splitPenalty = if (node.segments > 1) (node.segments - 1) * 1400 else 200
+                val eosPenalty = eosTransitionCost(node.lastPos)
+                val totalWithEos = node.cost + eosPenalty
+                val avgCost = totalWithEos / maxOf(1, node.segments)
+                // 分割ペナルティは上限 900 に抑え、長文でもリテラル(8200)や曖昧候補に負けないようにする
+                val splitPenalty = if (node.segments > 1) {
+                    minOf(900, (node.segments - 1) * 260)
+                } else {
+                    150
+                }
+                val unknownPenalty = node.unknownChars * 750
+                val score = avgCost + splitPenalty + unknownPenalty
                 Candidate(
                     text = node.text,
                     reading = reading,
-                    score = avgCost + splitPenalty,
+                    score = score,
                     source = CandidateSource.CONVENTIONAL,
                 )
             }
+            .sortedBy { it.score }
+            .distinctBy { it.text }
+            .take(nBest)
+    }
+
+    private fun transitionCost(prev: PosTag?, next: PosTag): Int {
+        if (prev == null) {
+            return when (next) {
+                PosTag.PARTICLE -> 2400
+                PosTag.AUX -> 2400
+                PosTag.SUFFIX -> 2200
+                PosTag.VERB_STEM -> 250
+                else -> 0
+            }
+        }
+        return when (prev) {
+            PosTag.NOUN -> when (next) {
+                PosTag.PARTICLE -> -280
+                PosTag.SUFFIX -> -220
+                PosTag.AUX -> -180
+                PosTag.NOUN -> 120
+                PosTag.VERB, PosTag.VERB_STEM, PosTag.ADJ -> 280
+                else -> 200
+            }
+            PosTag.PREFIX -> when (next) {
+                PosTag.NOUN, PosTag.ADJ -> -220
+                else -> 900
+            }
+            PosTag.VERB_STEM -> when (next) {
+                PosTag.AUX -> -380
+                PosTag.PARTICLE -> -320
+                PosTag.VERB, PosTag.SUFFIX -> 0
+                else -> 750
+            }
+            PosTag.VERB -> when (next) {
+                PosTag.PARTICLE -> -200
+                PosTag.AUX -> -180
+                PosTag.NOUN -> 40
+                PosTag.VERB, PosTag.VERB_STEM -> 280
+                else -> 180
+            }
+            PosTag.ADJ -> when (next) {
+                PosTag.NOUN -> -180
+                PosTag.PARTICLE, PosTag.AUX -> -150
+                else -> 180
+            }
+            PosTag.ADVERB -> when (next) {
+                PosTag.VERB, PosTag.VERB_STEM, PosTag.ADJ, PosTag.ADVERB, PosTag.NOUN -> -120
+                PosTag.PARTICLE -> -60
+                PosTag.AUX, PosTag.SUFFIX -> 850
+                else -> 150
+            }
+            PosTag.PARTICLE -> when (next) {
+                PosTag.NOUN, PosTag.VERB, PosTag.VERB_STEM, PosTag.ADJ, PosTag.ADVERB, PosTag.PREFIX -> -180
+                PosTag.PARTICLE -> 320
+                PosTag.AUX, PosTag.SUFFIX -> 900
+                else -> 200
+            }
+            PosTag.AUX -> when (next) {
+                PosTag.PARTICLE, PosTag.AUX -> -120
+                PosTag.NOUN, PosTag.VERB, PosTag.ADJ, PosTag.ADVERB -> 180
+                PosTag.SUFFIX -> 650
+                else -> 200
+            }
+            PosTag.SUFFIX -> when (next) {
+                PosTag.PARTICLE, PosTag.AUX -> -180
+                PosTag.NOUN -> 220
+                else -> 250
+            }
+            PosTag.OTHER -> 250
+        }
+    }
+
+    private fun eosTransitionCost(lastPos: PosTag?): Int = when (lastPos) {
+        PosTag.PREFIX -> 1800
+        PosTag.VERB_STEM -> 900
+        else -> 0
     }
 }

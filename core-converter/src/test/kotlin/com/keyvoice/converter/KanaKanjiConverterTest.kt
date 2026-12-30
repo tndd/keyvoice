@@ -87,4 +87,37 @@ class KanaKanjiConverterTest {
         assertEquals("日本語入力", merged.first().text)
         assertEquals("AI", merged.first().badge)
     }
+
+    @Test
+    fun convertsMultiClauseSentencesWithoutLosingToLiteralsOrFuzzy() {
+        val cases = listOf(
+            "きょうはてんきがいいです" to listOf("今日", "天気"),
+            "きのうかいしゃにいきました" to listOf("昨日", "会社", "行きました"),
+            "あしたのかいぎのしりょうをかくにんします" to listOf("明日", "会議", "資料", "確認"),
+            "にほんごのへんかんせいどをかいぜんする" to listOf("日本語", "変換", "精度", "改善"),
+        )
+        for ((reading, expectedTokens) in cases) {
+            val candidates = converter.convert(ConversionRequest(reading = reading, enableFuzzy = true))
+            val top = candidates.first()
+            assertTrue(
+                "Expected top candidate for '$reading' to not be literal hiragana, got ${candidates.take(5).map { "${it.text}(${it.score},${it.source})" }}",
+                top.source != CandidateSource.LITERAL && top.source != CandidateSource.FUZZY_TYPO,
+            )
+            for (token in expectedTokens) {
+                assertTrue(
+                    "Expected top candidate '${top.text}' for '$reading' to contain '$token' (all=${candidates.take(5).map { it.text }})",
+                    top.text.contains(token),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun prioritizesKanjiOverHiraganaForCommonVerbsAndNouns() {
+        assertEquals("見る", converter.convert(ConversionRequest(reading = "みる")).first().text)
+        assertEquals("来る", converter.convert(ConversionRequest(reading = "くる")).first().text)
+        assertEquals("漢字", converter.convert(ConversionRequest(reading = "かんじ")).first().text)
+        assertEquals("食べた", converter.convert(ConversionRequest(reading = "たべた")).first().text)
+        assertEquals("カタカナ", converter.convert(ConversionRequest(reading = "かたかな")).first().text)
+    }
 }

@@ -6,12 +6,44 @@ import java.io.InputStreamReader
 import java.nio.charset.StandardCharsets
 
 /**
+ * 簡易品詞クラス（Viterbi の接続コスト計算に使用）。
+ */
+enum class PosTag(val code: String) {
+    NOUN("N"),
+    VERB("V"),
+    VERB_STEM("VS"),
+    ADJ("A"),
+    ADVERB("D"),
+    PARTICLE("P"),
+    AUX("X"),
+    SUFFIX("S"),
+    PREFIX("R"),
+    OTHER("O");
+
+    companion object {
+        fun fromCode(code: String?): PosTag = when (code?.trim()) {
+            "N" -> NOUN
+            "V" -> VERB
+            "VS" -> VERB_STEM
+            "A" -> ADJ
+            "D" -> ADVERB
+            "P" -> PARTICLE
+            "X" -> AUX
+            "S" -> SUFFIX
+            "R" -> PREFIX
+            else -> OTHER
+        }
+    }
+}
+
+/**
  * 辞書エントリ。
  */
 data class DictEntry(
     val reading: String,
     val surface: String,
     val cost: Int,
+    val pos: PosTag = PosTag.OTHER,
 )
 
 /**
@@ -27,7 +59,7 @@ class TrieDictionary {
     internal val root = TrieNode()
 
     /** 基底かな（濁点・半濁点・小書き除去） -> 元の読み集合 */
-    private val baseKanaIndex = HashMap<String, MutableSet<String>>(8192)
+    private val baseKanaIndex = HashMap<String, MutableSet<String>>(16384)
 
     /** ユーザー学習データ: (reading, surface) -> 学習回数 */
     private val userHistory = HashMap<Pair<String, String>, Int>()
@@ -35,7 +67,7 @@ class TrieDictionary {
     var entryCount: Int = 0
         private set
 
-    fun insert(reading: String, surface: String, cost: Int) {
+    fun insert(reading: String, surface: String, cost: Int, pos: PosTag = PosTag.OTHER) {
         if (reading.isEmpty() || surface.isEmpty()) return
         var node = root
         for (ch in reading) {
@@ -46,10 +78,10 @@ class TrieDictionary {
         val existingIdx = list.indexOfFirst { it.surface == surface }
         if (existingIdx >= 0) {
             if (cost < list[existingIdx].cost) {
-                list[existingIdx] = DictEntry(reading, surface, cost)
+                list[existingIdx] = DictEntry(reading, surface, cost, pos)
             }
         } else {
-            list.add(DictEntry(reading, surface, cost))
+            list.add(DictEntry(reading, surface, cost, pos))
             entryCount++
         }
         list.sortBy { it.cost }
@@ -67,10 +99,28 @@ class TrieDictionary {
                     val reading = parts[0]
                     val surface = parts[1]
                     val cost = parts[2].toIntOrNull() ?: 6000
-                    insert(reading, surface, cost)
+                    val pos = if (parts.size >= 4) PosTag.fromCode(parts[3]) else PosTag.OTHER
+                    insert(reading, surface, cost, pos)
                 }
             }
         }
+    }
+
+    /**
+     * 登録済み全エントリを列挙する（スワイプデコーダとの辞書共有用）。
+     */
+    fun allEntries(): List<DictEntry> {
+        val result = ArrayList<DictEntry>(entryCount.coerceAtLeast(16))
+        val stack = ArrayDeque<TrieNode>()
+        stack.addLast(root)
+        while (stack.isNotEmpty()) {
+            val cur = stack.removeLast()
+            cur.entries?.let { result.addAll(it) }
+            for (child in cur.children.values) {
+                stack.addLast(child)
+            }
+        }
+        return result
     }
 
     /**
@@ -148,7 +198,7 @@ class TrieDictionary {
     }
 
     /**
-     * ユーザーが確定した変換を学習する。
+     * ユーザーが明示的に確定した変換を学習する。
      */
     fun recordSelection(reading: String, surface: String) {
         if (reading.isEmpty() || surface.isEmpty()) return
@@ -156,13 +206,13 @@ class TrieDictionary {
         val count = (userHistory[key] ?: 0) + 1
         userHistory[key] = count
         if (exactMatch(reading).none { it.surface == surface }) {
-            insert(reading, surface, 1800)
+            insert(reading, surface, 3000, PosTag.NOUN)
         }
     }
 
     fun userBoost(reading: String, surface: String): Int {
         val count = userHistory[reading to surface] ?: return 0
-        return minOf(4500, 2200 + count * 400)
+        return minOf(2600, 1200 + count * 300)
     }
 
     fun exportUserHistory(): List<Triple<String, String, Int>> {
@@ -174,7 +224,7 @@ class TrieDictionary {
             if (count > 0) {
                 userHistory[reading to surface] = count
                 if (exactMatch(reading).none { it.surface == surface }) {
-                    insert(reading, surface, 4800)
+                    insert(reading, surface, 4200, PosTag.NOUN)
                 }
             }
         }

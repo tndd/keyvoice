@@ -40,7 +40,7 @@ class FuzzyMatcher(
             for (altReading in dictionary.findReadingsByBaseKana(base)) {
                 if (altReading == reading) continue
                 for (entry in dictionary.exactMatch(altReading).take(2)) {
-                    register(entry, penalty = 450, matchedReading = altReading)
+                    register(entry, penalty = 1250, matchedReading = altReading)
                 }
             }
         }
@@ -55,14 +55,14 @@ class FuzzyMatcher(
                 swapped[i + 1] = chars[i]
                 val alt = String(swapped)
                 for (entry in dictionary.exactMatch(alt).take(2)) {
-                    register(entry, penalty = 650, matchedReading = alt)
+                    register(entry, penalty = 1550, matchedReading = alt)
                 }
                 // 転置 + 濁点抜けの組み合わせもチェック
                 val altBase = KanaUtils.toBaseKana(alt)
                 for (baseMatch in dictionary.findReadingsByBaseKana(altBase)) {
                     if (baseMatch == reading) continue
                     for (entry in dictionary.exactMatch(baseMatch).take(1)) {
-                        register(entry, penalty = 900, matchedReading = baseMatch)
+                        register(entry, penalty = 1800, matchedReading = baseMatch)
                     }
                 }
             }
@@ -82,7 +82,7 @@ class FuzzyMatcher(
             )
             for ((altReading, _) in flickMatches) {
                 for (entry in dictionary.exactMatch(altReading).take(2)) {
-                    register(entry, penalty = 750, matchedReading = altReading)
+                    register(entry, penalty = 1650, matchedReading = altReading)
                 }
             }
         }
@@ -101,7 +101,7 @@ class FuzzyMatcher(
             )
             for (altReading in editMatches) {
                 for (entry in dictionary.exactMatch(altReading).take(1)) {
-                    register(entry, penalty = 1100, matchedReading = altReading)
+                    register(entry, penalty = 2050, matchedReading = altReading)
                 }
             }
         }
@@ -111,7 +111,7 @@ class FuzzyMatcher(
             for (altReading in RomajiConverter.generateFuzzyReadings(rawRomaji)) {
                 if (altReading == reading) continue
                 for (entry in dictionary.exactMatch(altReading).take(2)) {
-                    register(entry, penalty = 600, matchedReading = altReading)
+                    register(entry, penalty = 1450, matchedReading = altReading)
                 }
             }
         }
