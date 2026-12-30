@@ -5,6 +5,7 @@ import com.keyvoice.converter.Candidate
 import com.keyvoice.converter.CandidateSource
 import com.keyvoice.converter.ConversionRequest
 import com.keyvoice.converter.EnglishSwipeDecoder
+import com.keyvoice.converter.Japanese12KeySwipeDecoder
 import com.keyvoice.converter.KanaKanjiConverter
 import com.keyvoice.converter.KanaUtils
 import com.keyvoice.converter.RomajiConverter
@@ -39,6 +40,7 @@ class ImeController(
     private val converter: KanaKanjiConverter,
     private val scope: CoroutineScope,
     private val englishSwipeDecoder: EnglishSwipeDecoder = EnglishSwipeDecoder.loadBundled(),
+    private val japaneseSwipeDecoder: Japanese12KeySwipeDecoder = Japanese12KeySwipeDecoder.loadBundled(),
     private val zenzConvert: suspend (reading: String, leftContext: String) -> String? = { _, _ -> null },
     private val zenzConvertCandidates: suspend (reading: String, leftContext: String) -> List<String> = { reading, leftCtx ->
         listOfNotNull(zenzConvert(reading, leftCtx))
@@ -230,6 +232,69 @@ class ImeController(
             pendingRomaji = converted.pendingRomaji,
             rawRomajiBuffer = newRaw,
         )
+    }
+
+    /**
+     * 12キー日本語グライド（3キー以上を連続でなぞるスワイプ入力）をデコードし、
+     * ライブ変換＋候補バー（および非同期 zenz 変換）へ統合する。
+     */
+    fun onJapaneseSwipe(
+        path: List<SwipePoint>,
+        keyCenters: Map<Int, SwipePoint> = Japanese12KeySwipeDecoder.DEFAULT_KEY_CENTERS,
+    ) {
+        dismissLastVoiceInsert()
+        clearSelectionReconvert()
+        val state = _uiState.value
+        if (state.isPasswordField || !currentSettings.enableJapaneseSwipe || state.layoutMode != KeyboardLayoutMode.FLICK_12KEY) {
+            return
+        }
+        val decoded = japaneseSwipeDecoder.decode(path, keyCenters, maxCandidates = 8)
+        if (decoded.isEmpty()) return
+
+        // 直前に未確定文字があれば自動確定してから新しいスワイプ語を入力
+        if (state.hasComposing) {
+            commitCurrentComposing()
+        }
+
+        val top = decoded.first()
+        val reading = top.reading
+        val liveEnabled = isLiveModeActive(_uiState.value)
+        val liveText = if (liveEnabled) top.text else reading
+        editorBridge?.setComposingText(liveText)
+
+        // スワイプ候補に加えて、最上位読みの従来候補も後ろへマージして選びやすくする
+        val convCandidates = converter.convert(
+            ConversionRequest(
+                reading = reading,
+                enableFuzzy = false,
+                maxCandidates = 10,
+            )
+        )
+        val merged = LinkedHashMap<String, Candidate>()
+        for (c in decoded) merged.putIfAbsent(c.text, c)
+        for (c in convCandidates) merged.putIfAbsent(c.text, c)
+        val finalCandidates = merged.values.take(14)
+
+        val selectedIdx = if (liveEnabled) {
+            finalCandidates.indexOfFirst { it.text == liveText }.coerceAtLeast(0)
+        } else {
+            0
+        }
+
+        _uiState.update {
+            it.copy(
+                composingKana = reading,
+                liveConvertedText = if (liveEnabled) liveText else "",
+                selectedCandidateIndex = selectedIdx,
+                userCycledCandidate = false,
+                pendingRomaji = "",
+                rawRomajiBuffer = "",
+                candidates = finalCandidates,
+                isLlmThinking = false,
+            )
+        }
+
+        scheduleLocalLlmConversion(reading)
     }
 
     /**

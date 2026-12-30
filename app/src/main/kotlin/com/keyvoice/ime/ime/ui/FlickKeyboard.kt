@@ -1,5 +1,6 @@
 package com.keyvoice.ime.ime.ui
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -28,6 +29,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -38,8 +41,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -50,10 +56,12 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import com.keyvoice.converter.SwipePoint
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 private enum class FlickDirection {
@@ -67,6 +75,7 @@ private data class FlickKeySpec(
     val right: Char?,
     val down: Char?,
     val longPressDigit: Char? = null,
+    val glideKeyIndex: Int? = null,
 ) {
     fun charFor(direction: FlickDirection): Char = when (direction) {
         FlickDirection.CENTER -> center
@@ -85,36 +94,39 @@ private data class ActiveFlickOverlay(
 
 private val flickGrid: List<List<FlickKeySpec>> = listOf(
     listOf(
-        FlickKeySpec('あ', 'い', 'う', 'え', 'お', longPressDigit = '1'),
-        FlickKeySpec('か', 'き', 'く', 'け', 'こ', longPressDigit = '2'),
-        FlickKeySpec('さ', 'し', 'す', 'せ', 'そ', longPressDigit = '3'),
+        FlickKeySpec('あ', 'い', 'う', 'え', 'お', longPressDigit = '1', glideKeyIndex = 0),
+        FlickKeySpec('か', 'き', 'く', 'け', 'こ', longPressDigit = '2', glideKeyIndex = 1),
+        FlickKeySpec('さ', 'し', 'す', 'せ', 'そ', longPressDigit = '3', glideKeyIndex = 2),
     ),
     listOf(
-        FlickKeySpec('た', 'ち', 'つ', 'て', 'と', longPressDigit = '4'),
-        FlickKeySpec('な', 'に', 'ぬ', 'ね', 'の', longPressDigit = '5'),
-        FlickKeySpec('は', 'ひ', 'ふ', 'へ', 'ほ', longPressDigit = '6'),
+        FlickKeySpec('た', 'ち', 'つ', 'て', 'と', longPressDigit = '4', glideKeyIndex = 3),
+        FlickKeySpec('な', 'に', 'ぬ', 'ね', 'の', longPressDigit = '5', glideKeyIndex = 4),
+        FlickKeySpec('は', 'ひ', 'ふ', 'へ', 'ほ', longPressDigit = '6', glideKeyIndex = 5),
     ),
     listOf(
-        FlickKeySpec('ま', 'み', 'む', 'め', 'も', longPressDigit = '7'),
-        FlickKeySpec('や', '「', 'ゆ', '」', 'よ', longPressDigit = '8'),
-        FlickKeySpec('ら', 'り', 'る', 'れ', 'ろ', longPressDigit = '9'),
+        FlickKeySpec('ま', 'み', 'む', 'め', 'も', longPressDigit = '7', glideKeyIndex = 6),
+        FlickKeySpec('や', '「', 'ゆ', '」', 'よ', longPressDigit = '8', glideKeyIndex = 7),
+        FlickKeySpec('ら', 'り', 'る', 'れ', 'ろ', longPressDigit = '9', glideKeyIndex = 8),
     ),
     listOf(
-        FlickKeySpec('わ', 'を', 'ん', 'ー', '〜', longPressDigit = '0'),
+        FlickKeySpec('わ', 'を', 'ん', 'ー', '〜', longPressDigit = '0', glideKeyIndex = 9),
     ),
 )
 
 /**
- * フラット 12キー 5方向フリック日本語キーボード。
+ * フラット 12キー 5方向フリック ＋ 日本語連続グライド（スワイプ）キーボード。
  * - 左列: [マイク] [◀] [123] [あ/A (長押しで配列・設定メニュー)]
  * - 右列: [⌫] [▶] [␣/変換] [↵ (ブランドブルー丸型)]
  * - 中央キー: サブ文字なしのフラット外観 ＋ 長押し（350ms）で数字 1〜9, 0 を直接入力
+ * - 3キー以上を連続でなぞると自動で日本語グライド軌跡へ移行して一括変換
  */
 @Composable
 fun FlickKeyboard(
     hasComposing: Boolean,
     heightScale: Float,
+    japaneseSwipeEnabled: Boolean = true,
     onFlickChar: (Char) -> Unit,
+    onJapaneseSwipe: (path: List<SwipePoint>, keyCenters: Map<Int, SwipePoint>) -> Unit = { _, _ -> },
     onDirectText: (String) -> Unit,
     onCycleModifier: () -> Unit,
     onBackspace: () -> Unit,
@@ -132,6 +144,8 @@ fun FlickKeyboard(
     var containerRootOffset by remember { mutableStateOf(Offset.Zero) }
     var containerSize by remember { mutableStateOf(IntSize.Zero) }
     var activeOverlay by remember { mutableStateOf<ActiveFlickOverlay?>(null) }
+    val kanaKeyRectsInRoot = remember { mutableStateMapOf<Int, Rect>() }
+    val glideTrail = remember { mutableStateListOf<Offset>() }
 
     Box(
         modifier = modifier
@@ -194,13 +208,18 @@ fun FlickKeyboard(
                         }
                     }
 
-                    // 中央 3列フリックキー（サブ文字なし＋右上長押し数字）
+                    // 中央 3列フリックキー（サブ文字なし＋右上長押し数字＋日本語グライド対応）
                     for (spec in flickGrid[rowIdx]) {
                         FlickKeyButton(
                             spec = spec,
                             containerRootOffset = containerRootOffset,
+                            japaneseSwipeEnabled = japaneseSwipeEnabled,
+                            kanaKeyRectsInRoot = kanaKeyRectsInRoot,
+                            glideTrail = glideTrail,
+                            onMeasureKanaRect = { idx, rect -> kanaKeyRectsInRoot[idx] = rect },
                             onOverlayChange = { activeOverlay = it },
                             onCommitChar = onFlickChar,
+                            onJapaneseSwipe = onJapaneseSwipe,
                             onLongPressDigit = { digit -> onDirectText(digit.toString()) },
                             modifier = Modifier
                                 .weight(1f)
@@ -305,8 +324,13 @@ fun FlickKeyboard(
                 FlickKeyButton(
                     spec = flickGrid[3][0],
                     containerRootOffset = containerRootOffset,
+                    japaneseSwipeEnabled = japaneseSwipeEnabled,
+                    kanaKeyRectsInRoot = kanaKeyRectsInRoot,
+                    glideTrail = glideTrail,
+                    onMeasureKanaRect = { idx, rect -> kanaKeyRectsInRoot[idx] = rect },
                     onOverlayChange = { activeOverlay = it },
                     onCommitChar = onFlickChar,
+                    onJapaneseSwipe = onJapaneseSwipe,
                     onLongPressDigit = { digit -> onDirectText(digit.toString()) },
                     modifier = Modifier.weight(1f).fillMaxHeight(),
                 )
@@ -314,8 +338,13 @@ fun FlickKeyboard(
                 FlickKeyButton(
                     spec = FlickKeySpec('、', '。', '？', '！', '…'),
                     containerRootOffset = containerRootOffset,
+                    japaneseSwipeEnabled = false,
+                    kanaKeyRectsInRoot = kanaKeyRectsInRoot,
+                    glideTrail = glideTrail,
+                    onMeasureKanaRect = { _, _ -> },
                     onOverlayChange = { activeOverlay = it },
                     onCommitChar = { ch -> onDirectText(ch.toString()) },
+                    onJapaneseSwipe = { _, _ -> },
                     onLongPressDigit = {},
                     customLabel = {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -357,6 +386,38 @@ fun FlickKeyboard(
             }
         }
 
+        // 12キー日本語グライド軌跡オーバーレイ
+        if (glideTrail.size >= 2) {
+            Canvas(
+                modifier = Modifier
+                    .matchParentSize()
+                    .zIndex(16f),
+            ) {
+                val total = glideTrail.size - 1
+                val minW = 3.dp.toPx()
+                val maxW = 8.5.dp.toPx()
+                for (i in 0 until total) {
+                    val t = (i + 1).toFloat() / total.toFloat()
+                    val strokeColor = lerp(colors.secondaryAccent, colors.primaryAccent, t)
+                    val strokeW = minW + (maxW - minW) * t
+                    drawLine(
+                        color = strokeColor.copy(alpha = 0.22f * t),
+                        start = glideTrail[i],
+                        end = glideTrail[i + 1],
+                        strokeWidth = strokeW * 1.85f,
+                        cap = StrokeCap.Round,
+                    )
+                    drawLine(
+                        color = strokeColor.copy(alpha = 0.35f + 0.65f * t),
+                        start = glideTrail[i],
+                        end = glideTrail[i + 1],
+                        strokeWidth = strokeW,
+                        cap = StrokeCap.Round,
+                    )
+                }
+            }
+        }
+
         // Gboard 風フリック方向ガイドオーバーレイ
         activeOverlay?.let { overlay ->
             FlickCrossGuideOverlay(
@@ -371,8 +432,13 @@ fun FlickKeyboard(
 private fun FlickKeyButton(
     spec: FlickKeySpec,
     containerRootOffset: Offset,
+    japaneseSwipeEnabled: Boolean,
+    kanaKeyRectsInRoot: Map<Int, Rect>,
+    glideTrail: MutableList<Offset>,
+    onMeasureKanaRect: (Int, Rect) -> Unit,
     onOverlayChange: (ActiveFlickOverlay?) -> Unit,
     onCommitChar: (Char) -> Unit,
+    onJapaneseSwipe: (path: List<SwipePoint>, keyCenters: Map<Int, SwipePoint>) -> Unit,
     onLongPressDigit: (Char) -> Unit,
     modifier: Modifier = Modifier,
     customLabel: (@Composable () -> Unit)? = null,
@@ -381,11 +447,15 @@ private fun FlickKeyButton(
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val thresholdPx = with(density) { 26.dp.toPx() }
+    val minTrailStepPx = with(density) { 4.dp.toPx() }
     val currentOnCommit by rememberUpdatedState(onCommitChar)
+    val currentOnJapaneseSwipe by rememberUpdatedState(onJapaneseSwipe)
     val currentOnLongPressDigit by rememberUpdatedState(onLongPressDigit)
     val currentOnOverlay by rememberUpdatedState(onOverlayChange)
     val currentContainerRoot by rememberUpdatedState(containerRootOffset)
+    val currentSwipeEnabled by rememberUpdatedState(japaneseSwipeEnabled)
 
+    var keyTopLeftRoot by remember { mutableStateOf(Offset.Zero) }
     var keyCenterRoot by remember { mutableStateOf(Offset.Zero) }
     var activeDirection by remember { mutableStateOf<FlickDirection?>(null) }
     var longPressDigitActive by remember { mutableStateOf(false) }
@@ -396,11 +466,23 @@ private fun FlickKeyButton(
     Box(
         modifier = modifier
             .onGloballyPositioned { coords ->
-                val pos = coords.positionInRoot()
+                val topLeft = coords.positionInRoot()
+                keyTopLeftRoot = topLeft
                 keyCenterRoot = Offset(
-                    pos.x + coords.size.width / 2f,
-                    pos.y + coords.size.height / 2f,
+                    topLeft.x + coords.size.width / 2f,
+                    topLeft.y + coords.size.height / 2f,
                 )
+                spec.glideKeyIndex?.let { idx ->
+                    onMeasureKanaRect(
+                        idx,
+                        Rect(
+                            left = topLeft.x,
+                            top = topLeft.y,
+                            right = topLeft.x + coords.size.width,
+                            bottom = topLeft.y + coords.size.height,
+                        ),
+                    )
+                }
             }
             .clip(shape)
             .background(if (isPressed) colors.keyPressed else colors.keyBackground)
@@ -408,17 +490,30 @@ private fun FlickKeyButton(
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val startPos = down.position
+                    val containerOrigin = currentContainerRoot
+                    val btnOriginInContainer = keyTopLeftRoot - containerOrigin
+                    val relativeCenter = keyCenterRoot - containerOrigin
+                    val localKanaRects = kanaKeyRectsInRoot.mapValues { (_, r) ->
+                        r.translate(-containerOrigin)
+                    }
+
                     var dir = FlickDirection.CENTER
                     var digitCommitted = false
+                    var isGliding = false
+                    val visitedKeys = LinkedHashSet<Int>(6)
+                    spec.glideKeyIndex?.let { visitedKeys.add(it) }
+                    val localPath = ArrayList<Offset>(32)
+                    var lastTrailPt = btnOriginInContainer + startPos
+                    localPath.add(lastTrailPt)
+
                     activeDirection = dir
                     longPressDigitActive = false
-                    val relativeCenter = keyCenterRoot - currentContainerRoot
                     currentOnOverlay(ActiveFlickOverlay(spec, dir, relativeCenter))
 
                     val longPressJob = spec.longPressDigit?.let { digit ->
                         scope.launch {
                             delay(350L)
-                            if (dir == FlickDirection.CENTER) {
+                            if (dir == FlickDirection.CENTER && !isGliding) {
                                 digitCommitted = true
                                 longPressDigitActive = true
                                 activeDirection = null
@@ -439,14 +534,41 @@ private fun FlickKeyButton(
                                 break
                             }
                             if (!digitCommitted) {
-                                val dx = change.position.x - startPos.x
-                                val dy = change.position.y - startPos.y
-                                val nextDir = resolveFlickDirection(spec, dx, dy, thresholdPx)
-                                if (nextDir != dir) {
-                                    longPressJob?.cancel()
-                                    dir = nextDir
-                                    activeDirection = dir
-                                    currentOnOverlay(ActiveFlickOverlay(spec, dir, relativeCenter))
+                                val posInContainer = btnOriginInContainer + change.position
+                                if (hypot(posInContainer.x - lastTrailPt.x, posInContainer.y - lastTrailPt.y) >= minTrailStepPx) {
+                                    localPath.add(posInContainer)
+                                    lastTrailPt = posInContainer
+                                    if (isGliding) {
+                                        glideTrail.add(posInContainer)
+                                    }
+                                }
+
+                                // 3キー以上を通過した瞬間に通常フリックから日本語グライドへ自動移行
+                                if (currentSwipeEnabled && spec.glideKeyIndex != null && !isGliding) {
+                                    val hitIdx = findHitKanaKey(posInContainer, localKanaRects)
+                                    if (hitIdx != null) {
+                                        visitedKeys.add(hitIdx)
+                                    }
+                                    if (visitedKeys.size >= 3) {
+                                        longPressJob?.cancel()
+                                        isGliding = true
+                                        activeDirection = null
+                                        currentOnOverlay(null)
+                                        glideTrail.clear()
+                                        glideTrail.addAll(localPath)
+                                    }
+                                }
+
+                                if (!isGliding) {
+                                    val dx = change.position.x - startPos.x
+                                    val dy = change.position.y - startPos.y
+                                    val nextDir = resolveFlickDirection(spec, dx, dy, thresholdPx)
+                                    if (nextDir != dir) {
+                                        longPressJob?.cancel()
+                                        dir = nextDir
+                                        activeDirection = dir
+                                        currentOnOverlay(ActiveFlickOverlay(spec, dir, relativeCenter))
+                                    }
                                 }
                             }
                             change.consume()
@@ -456,10 +578,19 @@ private fun FlickKeyButton(
                         activeDirection = null
                         longPressDigitActive = false
                         currentOnOverlay(null)
+                        glideTrail.clear()
                     }
 
                     if (releasedCleanly && !digitCommitted) {
-                        currentOnCommit(spec.charFor(dir))
+                        if (isGliding && localPath.size >= 2) {
+                            val centers = localKanaRects.mapValues { (_, r) ->
+                                SwipePoint(r.center.x, r.center.y)
+                            }
+                            val path = localPath.map { SwipePoint(it.x, it.y) }
+                            currentOnJapaneseSwipe(path, centers)
+                        } else {
+                            currentOnCommit(spec.charFor(dir))
+                        }
                     }
                 }
             },
@@ -505,6 +636,13 @@ private fun FlickKeyButton(
             }
         }
     }
+}
+
+private fun findHitKanaKey(position: Offset, keyRects: Map<Int, Rect>): Int? {
+    for ((idx, rect) in keyRects) {
+        if (rect.contains(position)) return idx
+    }
+    return null
 }
 
 @Composable
@@ -625,9 +763,6 @@ private fun resolveFlickDirection(
     }
 }
 
-/**
- * フラットなアクションキー（影・枠線なし）。
- */
 @Composable
 internal fun ActionKeyBox(
     onClick: () -> Unit,
@@ -661,9 +796,6 @@ internal fun ActionKeyBox(
     }
 }
 
-/**
- * タップと長押し（350ms）の両方を受け取るフラットアクションキー（あ/A 切替＆メニュー用）。
- */
 @Composable
 internal fun LongPressActionKeyBox(
     onClick: () -> Unit,
@@ -710,9 +842,6 @@ internal fun LongPressActionKeyBox(
     }
 }
 
-/**
- * 長押しで連続発火するフラットアクションキー（Backspace・カーソル左右移動用）。
- */
 @Composable
 internal fun RepeatableActionKeyBox(
     onTrigger: () -> Unit,

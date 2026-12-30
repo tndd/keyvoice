@@ -2,6 +2,7 @@ package com.keyvoice.ime
 
 import com.keyvoice.converter.CandidateSource
 import com.keyvoice.converter.EnglishSwipeDecoder
+import com.keyvoice.converter.Japanese12KeySwipeDecoder
 import com.keyvoice.converter.KanaKanjiConverter
 import com.keyvoice.converter.SwipePoint
 import com.keyvoice.converter.TrieDictionary
@@ -331,5 +332,38 @@ class ImeControllerTest {
         controller.undoLastSelectionReconvert()
         assertEquals("意外", bridge.committed.toString())
         assertEquals(null, controller.uiState.value.selectionReconvert)
+    }
+
+    @Test
+    fun japanese12KeySwipeProducesCandidatesAndIntegratesLiveConversion() = runTest {
+        val converter = KanaKanjiConverter(TrieDictionary.loadBundled())
+        val bridge = FakeBridge()
+        val controller = ImeController(converter = converter, scope = this)
+        controller.editorBridge = bridge
+        controller.applySettings(KeyVoiceSettings(enableLiveConversion = true, enableJapaneseSwipe = true))
+
+        // ありがとう: あ(0) -> ら(8) -> か(1) -> た(3) -> あ(0)
+        val centers = Japanese12KeySwipeDecoder.DEFAULT_KEY_CENTERS
+        val keys = listOf(0, 8, 1, 3, 0)
+        val path = mutableListOf<SwipePoint>()
+        for (k in keys) {
+            val target = centers.getValue(k)
+            if (path.isNotEmpty()) {
+                val prev = path.last()
+                for (step in 1..4) {
+                    val t = step / 4f
+                    path.add(SwipePoint(prev.x + (target.x - prev.x) * t, prev.y + (target.y - prev.y) * t))
+                }
+            } else {
+                path.add(target)
+            }
+        }
+
+        controller.onJapaneseSwipe(path, centers)
+        assertTrue("Expected composing text from 12-key swipe", bridge.composing.isNotEmpty())
+        assertTrue(
+            "Expected ありがとう in candidates: ${controller.uiState.value.candidates}",
+            controller.uiState.value.candidates.any { it.reading == "ありがとう" || it.text == "ありがとう" },
+        )
     }
 }

@@ -62,6 +62,7 @@ fun KeyVoiceImeRoot(
     state: ImeUiState,
     darkTheme: Boolean,
     onFlickChar: (Char) -> Unit,
+    onJapaneseSwipe: (path: List<SwipePoint>, keyCenters: Map<Int, SwipePoint>) -> Unit,
     onCycleModifier: () -> Unit,
     onQwertyChar: (Char) -> Unit,
     onEnglishSwipe: (path: List<SwipePoint>, keyCenters: Map<Char, SwipePoint>) -> Unit,
@@ -171,7 +172,9 @@ fun KeyVoiceImeRoot(
                             FlickKeyboard(
                                 hasComposing = state.hasComposing,
                                 heightScale = state.keyboardHeightScale,
+                                japaneseSwipeEnabled = state.isJapaneseSwipeEnabled,
                                 onFlickChar = onFlickChar,
+                                onJapaneseSwipe = onJapaneseSwipe,
                                 onDirectText = onDirectText,
                                 onCycleModifier = onCycleModifier,
                                 onBackspace = onBackspace,
@@ -216,7 +219,9 @@ fun KeyVoiceImeRoot(
                         FlickKeyboard(
                             hasComposing = state.hasComposing,
                             heightScale = state.keyboardHeightScale,
+                            japaneseSwipeEnabled = state.isJapaneseSwipeEnabled,
                             onFlickChar = onFlickChar,
+                            onJapaneseSwipe = onJapaneseSwipe,
                             onDirectText = onDirectText,
                             onCycleModifier = onCycleModifier,
                             onBackspace = onBackspace,

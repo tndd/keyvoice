@@ -76,6 +76,7 @@ class KeyVoiceImeService :
             converter = app.converter,
             scope = serviceScope,
             englishSwipeDecoder = app.englishSwipeDecoder,
+            japaneseSwipeDecoder = app.japaneseSwipeDecoder,
             zenzConvertCandidates = { reading, leftCtx ->
                 app.llmEngine.convertWithZenzCandidates(reading, leftCtx, maxCandidates = 4)
             },
@@ -142,6 +143,10 @@ class KeyVoiceImeService :
                     onFlickChar = { ch ->
                         performHaptic()
                         controller.onFlickChar(ch)
+                    },
+                    onJapaneseSwipe = { path, centers ->
+                        performHaptic()
+                        controller.onJapaneseSwipe(path, centers)
                     },
                     onCycleModifier = {
                         performHaptic()

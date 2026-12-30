@@ -13,6 +13,7 @@ import com.keyvoice.ai.llm.LocalLlmEngine
 import com.keyvoice.ai.llm.SpeechTextPostProcessor
 import com.keyvoice.ai.model.ModelManager
 import com.keyvoice.converter.EnglishSwipeDecoder
+import com.keyvoice.converter.Japanese12KeySwipeDecoder
 import com.keyvoice.converter.KanaKanjiConverter
 import com.keyvoice.converter.TrieDictionary
 import com.keyvoice.ime.data.SettingsRepository
@@ -49,6 +50,10 @@ class KeyVoiceApp : Application() {
 
     val englishSwipeDecoder: EnglishSwipeDecoder by lazy {
         EnglishSwipeDecoder.loadBundled()
+    }
+
+    val japaneseSwipeDecoder: Japanese12KeySwipeDecoder by lazy {
+        Japanese12KeySwipeDecoder.loadBundled()
     }
 
     fun voiceController(
