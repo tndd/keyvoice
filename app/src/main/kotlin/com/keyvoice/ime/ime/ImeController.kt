@@ -28,6 +28,10 @@ import kotlinx.coroutines.launch
  */
 interface ImeEditorBridge {
     fun setComposingText(text: String)
+    fun compose(text: String, cursor: Int) = setComposingText(text)
+    fun moveLine(direction: Int) {}
+    fun matchesLast(text: String) = getPrecedingContext(text.length) == text
+    fun forgetLast() {}
     fun commitText(text: String)
     fun deleteBackward()
     fun sendEnterAction()
@@ -63,6 +67,31 @@ class ImeController(
     val uiState: StateFlow<ImeUiState> = _uiState.asStateFlow()
 
     var editorBridge: ImeEditorBridge? = null
+    private val session = CompositionSession()
+    private var restore: Segment? = null
+    private var englishWord = ""
+    private fun render(active: String) {
+        editorBridge?.compose(session.text(active), session.prefix.length + active.length)
+    }
+
+    private fun freeze() {
+        llmJob?.cancel()
+        val state = _uiState.value
+        session.freeze(state.lookupReading + state.trailing, state.committedText)
+        _uiState.update {
+            it.copy(hasSegments = session.hasContext, composingKana = "", pendingRomaji = "",
+                rawRomajiBuffer = "", liveConvertedText = "", candidates = emptyList(),
+                isCandidateCycling = false, userCycledCandidate = false,
+                isLlmThinking = false, selectedCandidateIndex = 0)
+        }
+    }
+
+    fun invalidateRecent() {
+        restore = null
+        session.immediateSwipe = false
+        clearSwipeState()
+    }
+
     private var currentSettings: KeyVoiceSettings = KeyVoiceSettings()
     private var llmJob: Job? = null
     private var voicePolishJob: Job? = null
@@ -115,6 +144,7 @@ class ImeController(
         isNumericOnly: Boolean = false,
         allowLearning: Boolean = true,
     ) {
+        invalidateRecent()
         clearComposingInternal(commitToEditor = true)
         dismissLastVoiceInsert()
         clearSelectionReconvert()
@@ -176,13 +206,20 @@ class ImeController(
         commitCurrentComposing(explicitCommit = false)
     }
 
-    fun onMoveCursor(delta: Int) {
+    fun onMoveCursor(delta: Int, vertical: Boolean = false) {
         if (delta == 0) return
-        clearSwipeState()
-        if (_uiState.value.hasComposing) {
-            commitCurrentComposing(explicitCommit = false)
+        invalidateRecent()
+        if (!_uiState.value.hasComposing) {
+            if (vertical) editorBridge?.moveLine(delta) else editorBridge?.moveCursor(delta)
+            return
         }
-        editorBridge?.moveCursor(delta)
+        freeze()
+        val text = session.text("")
+        var offset = session.prefix.length
+        if (vertical) offset = lineTarget(text, offset, delta)
+        else repeat(kotlin.math.abs(delta)) { offset = text.step(offset, delta) }
+        session.move(offset)
+        render("")
     }
 
     fun toggleShift() {
@@ -191,7 +228,7 @@ class ImeController(
 
     /**
      * 12キーフリックからのかな文字入力。
-     * 通常変換で Space 候補サイクル中だった場合は選択中候補を確定してから新しい読みを開始する。
+     * 手動選択した表記を未確定文に残して次の文節を開始する。
      */
     fun onFlickChar(ch: Char) {
         dismissLastVoiceInsert()
@@ -201,11 +238,12 @@ class ImeController(
             editorBridge?.commitText(ch.toString())
             return
         }
-        if (state.isCandidateCycling) {
-            commitCurrentComposing(explicitCommit = true)
+        restore = null
+        if (state.isCandidateCycling || state.userCycledCandidate || session.swipe) {
+            freeze()
             state = _uiState.value
         }
-        val nextKana = state.composingKana + ch
+        val nextKana = state.lookupReading + state.trailing + ch
         updateComposingAndConvert(
             composingKana = nextKana,
             pendingRomaji = "",
@@ -221,7 +259,7 @@ class ImeController(
         if (state.composingKana.isEmpty()) return
         val last = state.composingKana.last()
         val toggled = KanaUtils.cycleModifier(last) ?: return
-        val nextKana = state.composingKana.dropLast(1) + toggled
+        val nextKana = state.composingKana.take(state.composingKana.step(state.composingKana.length, -1)) + toggled
         updateComposingAndConvert(
             composingKana = nextKana,
             pendingRomaji = state.pendingRomaji,
@@ -252,8 +290,9 @@ class ImeController(
             return
         }
 
-        if (state.isCandidateCycling) {
-            commitCurrentComposing(explicitCommit = true)
+        restore = null
+        if (state.isCandidateCycling || state.userCycledCandidate || session.swipe) {
+            freeze()
             state = _uiState.value
         }
 
@@ -285,15 +324,16 @@ class ImeController(
         val decoded = japaneseSwipeDecoder.decode(path, keyCenters, maxCandidates = 8)
         if (decoded.isEmpty()) return
 
-        if (state.hasComposing) {
-            commitCurrentComposing(explicitCommit = state.isCandidateCycling)
-        }
+        restore = null
+        freeze()
+        session.swipe = true
+        session.immediateSwipe = true
 
         val top = decoded.first()
         val reading = top.reading
         val liveEnabled = isLiveModeActive(_uiState.value)
         val display = if (liveEnabled) top.text else reading
-        editorBridge?.setComposingText(display)
+        render(display)
 
         val convCandidates = converter.convert(
             ConversionRequest(
@@ -354,6 +394,8 @@ class ImeController(
         val needSpace = preceding.isNotEmpty() && !preceding.last().isWhitespace() && preceding.last() !in "([{\"'"
         val commitStr = if (needSpace) " $topWord" else topWord
         editorBridge?.commitText(commitStr)
+        restore = null
+        englishWord = commitStr
         lastSwipeInsertedLength = topWord.length
         lastSwipePrependedSpace = needSpace
 
@@ -384,6 +426,9 @@ class ImeController(
         dismissLastVoiceInsert()
         clearSelectionReconvert()
         clearSwipeState()
+        restore = null
+        val current = _uiState.value
+        if (current.isCandidateCycling || current.userCycledCandidate || session.swipe) freeze()
         val state = _uiState.value
         if (state.hasComposing && !state.isPasswordField) {
             val tail = if (state.pendingRomaji == "n") "ん" else state.pendingRomaji
@@ -396,10 +441,27 @@ class ImeController(
         editorBridge?.commitText(text)
     }
 
-    fun onBackspace() {
+    fun onBackspace(ordinary: Boolean = false) {
+        if (ordinary) invalidateRecent()
+        val recent = restore
+        restore = null
+        if (recent != null && editorBridge?.matchesLast(recent.text) == true) {
+            editorBridge?.forgetLast()
+            editorBridge?.replacePrecedingText(recent.text.length, "")
+            if (!recent.swipe) {
+                updateComposingAndConvert(recent.reading, "", "")
+                revertLiveToHiragana()
+            }
+            return
+        }
         val state = _uiState.value
         if (!state.hasComposing) {
             if (lastSwipeInsertedLength > 0) {
+                if (editorBridge?.matchesLast(englishWord) != true) {
+                    clearSwipeState()
+                    editorBridge?.deleteBackward()
+                    return
+                }
                 val deleteCount = lastSwipeInsertedLength + if (lastSwipePrependedSpace) 1 else 0
                 editorBridge?.replacePrecedingText(deleteCount, "")
                 clearSwipeState()
@@ -409,10 +471,22 @@ class ImeController(
             return
         }
 
+        if (session.immediateSwipe) {
+            session.swipe = false
+            session.immediateSwipe = false
+            updateComposingAndConvert("", "", "")
+            return
+        }
+        if (state.displayComposing.isEmpty() && session.hasContext) {
+            session.erase(1)
+            _uiState.update { it.copy(hasSegments = session.hasContext) }
+            render("")
+            return
+        }
         // 通常変換で候補サイクル中なら、まず変換を解除してひらがな読み編集へ戻す
         if (state.isCandidateCycling && !isLiveModeActive(state)) {
             val rawKana = state.composingKana + state.pendingRomaji
-            editorBridge?.setComposingText(rawKana)
+            render(rawKana)
             _uiState.update {
                 it.copy(
                     liveConvertedText = "",
@@ -436,7 +510,7 @@ class ImeController(
             state.composingKana.isNotEmpty() -> {
                 val nextKana = state.composingKana.dropLast(1)
                 val nextRaw = if (nextKana.isEmpty()) "" else state.rawRomajiBuffer.dropLast(1)
-                if (nextKana.isEmpty()) {
+                if (nextKana.isEmpty() && !session.hasContext) {
                     clearComposingInternal(commitToEditor = false)
                 } else {
                     updateComposingAndConvert(
@@ -455,6 +529,13 @@ class ImeController(
      * Enter または次入力・候補タップで確定する（1位即確定による誤確定を防止）。
      */
     fun onSpace() {
+        restore = null
+        if (_uiState.value.displayComposing.isEmpty() && session.hasContext) {
+            val previous = session.pop() ?: return
+            session.swipe = previous.swipe
+            _uiState.update { it.copy(hasSegments = session.hasContext) }
+            updateComposingAndConvert(previous.reading, "", "")
+        }
         val state = _uiState.value
         if (state.hasComposing) {
             if (state.candidates.isEmpty()) {
@@ -468,7 +549,7 @@ class ImeController(
             }
             val nextCand = state.candidates[nextIndex]
             val trailing = if (state.pendingRomaji == "n") "" else state.pendingRomaji
-            editorBridge?.setComposingText(nextCand.text + trailing)
+            render(nextCand.text + trailing)
             _uiState.update {
                 it.copy(
                     liveConvertedText = nextCand.text,
@@ -502,7 +583,7 @@ class ImeController(
         if (!state.hasComposing) return
         llmJob?.cancel()
         val rawKana = state.composingKana + state.pendingRomaji
-        editorBridge?.setComposingText(rawKana)
+        render(rawKana)
         val hiraIdx = state.candidates.indexOfFirst { it.text == state.composingKana }.coerceAtLeast(0)
         _uiState.update {
             it.copy(
@@ -518,7 +599,8 @@ class ImeController(
     fun onSelectCandidate(candidate: Candidate) {
         val state = _uiState.value
         if (candidate.reading == EnglishSwipeDecoder.SWIPE_READING_TAG) {
-            if (lastSwipeInsertedLength > 0) {
+            if (lastSwipeInsertedLength > 0 && editorBridge?.matchesLast(englishWord) == true) {
+                englishWord = (if (lastSwipePrependedSpace) " " else "") + candidate.text
                 editorBridge?.replacePrecedingText(lastSwipeInsertedLength, candidate.text)
                 lastSwipeInsertedLength = candidate.text.length
             }
@@ -528,12 +610,8 @@ class ImeController(
         }
         llmJob?.cancel()
         val pending = state.trailing.takeUnless { candidate.text == state.rawRomajiBuffer }.orEmpty()
-        editorBridge?.commitText(candidate.text)
-        if (state.allowLearning && candidate.reading.isNotEmpty() && candidate.source != CandidateSource.LITERAL) {
-            converter.learnSelection(candidate.reading, candidate.text)
-            scope.launch { onPersistHistory() }
-        }
-        clearComposingInternal(commitToEditor = false)
+        commitSegment(Segment(candidate.reading, candidate.text, session.swipe),
+            state.allowLearning && candidate.source != CandidateSource.LITERAL)
         if (pending.isNotEmpty()) updateComposingAndConvert("", pending, pending)
     }
 
@@ -678,11 +756,19 @@ class ImeController(
     private fun commitCurrentComposing(explicitCommit: Boolean) {
         val state = _uiState.value
         val reading = state.lookupReading
-        val flushed = state.committedText
-        if (flushed.isNotEmpty()) {
-            editorBridge?.commitText(flushed)
-            if (explicitCommit && state.allowLearning && state.trailing.isEmpty() && reading.length >= 2 && flushed != reading) {
-                converter.learnSelection(reading, flushed)
+        commitSegment(Segment(reading + state.trailing, state.committedText, session.swipe),
+            explicitCommit && state.allowLearning && state.trailing.isEmpty())
+    }
+
+    private fun commitSegment(active: Segment, learn: Boolean) {
+        val full = session.text(active.text)
+        if (full.isNotEmpty()) {
+            editorBridge?.commitText(full)
+            val tail = if (active.text.isEmpty()) session.previous else active
+            restore = tail?.takeIf { session.suffix.isEmpty() && ! _uiState.value.isPasswordField &&
+                (it.swipe || it.reading.isNotEmpty() && it.text != it.reading) }
+            if (learn && active.reading.length >= 2 && active.text != active.reading) {
+                converter.learnSelection(active.reading, active.text)
                 scope.launch { onPersistHistory() }
             }
         }
@@ -691,6 +777,7 @@ class ImeController(
 
     private fun clearComposingInternal(commitToEditor: Boolean) {
         llmJob?.cancel()
+        session.reset()
         lastSwipeInsertedLength = 0
         lastSwipePrependedSpace = false
         if (!commitToEditor) {
@@ -698,6 +785,7 @@ class ImeController(
         }
         _uiState.update {
             it.copy(
+                hasSegments = false,
                 composingKana = "",
                 liveConvertedText = "",
                 selectedCandidateIndex = 0,
@@ -740,7 +828,7 @@ class ImeController(
         } else {
             composingKana + pendingRomaji
         }
-        editorBridge?.setComposingText(display)
+        render(display)
 
         val selectedIdx = if (liveEnabled && liveText.isNotEmpty()) {
             baseCandidates.indexOfFirst { it.text == liveText }.coerceAtLeast(0)
@@ -795,7 +883,7 @@ class ImeController(
             val current = _uiState.value
             val next = CandidateCoordinator.merge(converter, current, reading, generatedList)
             if (next.displayComposing != current.displayComposing) {
-                editorBridge?.setComposingText(next.displayComposing)
+                render(next.displayComposing)
             }
             _uiState.value = next
         }

@@ -42,6 +42,7 @@ data class ImeUiState(
     val isLiveConversionEnabled: Boolean = false,
     val isEnglishSwipeEnabled: Boolean = true,
     val isJapaneseSwipeEnabled: Boolean = true,
+    val hasSegments: Boolean = false,
     val composingKana: String = "",
     val liveConvertedText: String = "",
     val selectedCandidateIndex: Int = 0,
@@ -75,5 +76,5 @@ data class ImeUiState(
         }
 
     val hasComposing: Boolean
-        get() = composingKana.isNotEmpty() || pendingRomaji.isNotEmpty()
+        get() = hasSegments || composingKana.isNotEmpty() || pendingRomaji.isNotEmpty()
 }
