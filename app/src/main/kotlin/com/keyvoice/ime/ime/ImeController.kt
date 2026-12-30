@@ -43,6 +43,7 @@ class ImeController(
     private val zenzConvertCandidates: suspend (reading: String, leftContext: String) -> List<String> = { reading, leftCtx ->
         listOfNotNull(zenzConvert(reading, leftCtx))
     },
+    private val polishVoice: suspend (rawText: String) -> String? = { null },
     private val onPersistHistory: suspend () -> Unit = {},
 ) {
     private val _uiState = MutableStateFlow(ImeUiState())
@@ -51,6 +52,7 @@ class ImeController(
     var editorBridge: ImeEditorBridge? = null
     private var currentSettings: KeyVoiceSettings = KeyVoiceSettings()
     private var llmJob: Job? = null
+    private var voicePolishJob: Job? = null
     private var lastSwipeInsertedLength: Int = 0
     private var lastSwipePrependedSpace: Boolean = false
 
@@ -67,11 +69,16 @@ class ImeController(
         }
     }
 
-    fun updateCapabilities(asrReady: Boolean, zenzReady: Boolean) {
+    fun updateCapabilities(
+        asrReady: Boolean,
+        zenzReady: Boolean,
+        asrModelName: String = "",
+    ) {
         _uiState.update {
             it.copy(
                 asrReady = asrReady,
                 zenzReady = zenzReady,
+                activeAsrModelName = asrModelName,
             )
         }
     }
@@ -156,6 +163,7 @@ class ImeController(
      * 12キーフリックからのかな文字入力。
      */
     fun onFlickChar(ch: Char) {
+        dismissLastVoiceInsert()
         val state = _uiState.value
         if (state.isPasswordField) {
             editorBridge?.commitText(ch.toString())
@@ -189,6 +197,7 @@ class ImeController(
      * QWERTY（ローマ字日本語 / 英数）からの文字入力。
      */
     fun onQwertyChar(ch: Char) {
+        dismissLastVoiceInsert()
         clearSwipeState()
         val state = _uiState.value
         if (state.isPasswordField || state.layoutMode == KeyboardLayoutMode.QWERTY_EN || state.layoutMode == KeyboardLayoutMode.SYMBOLS) {
@@ -269,6 +278,7 @@ class ImeController(
      * 記号や句読点の直接入力。未確定文字列があればライブ変換結果ごと先に確定する。
      */
     fun onDirectText(text: String) {
+        dismissLastVoiceInsert()
         clearSwipeState()
         if (_uiState.value.hasComposing) {
             commitCurrentComposing()
@@ -401,6 +411,111 @@ class ImeController(
             commitCurrentComposing()
         }
         editorBridge?.commitText(text)
+    }
+
+    /**
+     * 音声認識完了と同時にテキスト欄へ即入力し、後から任意で「整形／戻す」できるよう履歴を保持する。
+     */
+    fun onVoiceInstantCommitted(
+        rawText: String,
+        polishedText: String? = null,
+        alreadyPolished: Boolean = false,
+    ) {
+        voicePolishJob?.cancel()
+        clearSwipeState()
+        if (rawText.isBlank()) return
+        if (_uiState.value.hasComposing) {
+            commitCurrentComposing()
+        }
+        val effectivePolished = polishedText?.takeIf { it.isNotBlank() && it != rawText }
+        val usePolished = alreadyPolished && effectivePolished != null
+        val textToInsert = if (usePolished) effectivePolished!! else rawText
+        editorBridge?.commitText(textToInsert)
+        _uiState.update {
+            it.copy(
+                lastVoiceInsert = LastVoiceInsert(
+                    rawText = rawText,
+                    polishedText = effectivePolished,
+                    isPolishedApplied = usePolished,
+                    isPolishing = false,
+                )
+            )
+        }
+    }
+
+    /**
+     * 直前に音声入力したテキストに対して、任意で AI 整形または原文復元をトグル適用する。
+     */
+    fun togglePolishLastVoiceInsert() {
+        val current = _uiState.value.lastVoiceInsert ?: return
+        if (current.isPolishing) return
+
+        if (current.isPolishedApplied) {
+            val from = current.polishedText ?: return
+            replacePrecedingExact(from, current.rawText)
+            _uiState.update {
+                it.copy(lastVoiceInsert = current.copy(isPolishedApplied = false))
+            }
+            return
+        }
+
+        val cached = current.polishedText
+        if (cached != null) {
+            replacePrecedingExact(current.rawText, cached)
+            _uiState.update {
+                it.copy(lastVoiceInsert = current.copy(isPolishedApplied = true))
+            }
+            return
+        }
+
+        voicePolishJob?.cancel()
+        _uiState.update { it.copy(lastVoiceInsert = current.copy(isPolishing = true)) }
+        voicePolishJob = scope.launch {
+            val polished = runCatching { polishVoice(current.rawText) }.getOrNull()?.trim()
+            val valid = polished?.takeIf { it.isNotEmpty() && it != current.rawText }
+            if (valid != null) {
+                replacePrecedingExact(current.rawText, valid)
+                _uiState.update { st ->
+                    val latest = st.lastVoiceInsert
+                    if (latest?.rawText == current.rawText) {
+                        st.copy(
+                            lastVoiceInsert = latest.copy(
+                                polishedText = valid,
+                                isPolishedApplied = true,
+                                isPolishing = false,
+                            )
+                        )
+                    } else {
+                        st
+                    }
+                }
+            } else {
+                _uiState.update { st ->
+                    val latest = st.lastVoiceInsert
+                    if (latest?.rawText == current.rawText) {
+                        st.copy(lastVoiceInsert = latest.copy(isPolishing = false))
+                    } else {
+                        st
+                    }
+                }
+            }
+        }
+    }
+
+    fun dismissLastVoiceInsert() {
+        if (_uiState.value.lastVoiceInsert != null) {
+            voicePolishJob?.cancel()
+            _uiState.update { it.copy(lastVoiceInsert = null) }
+        }
+    }
+
+    private fun replacePrecedingExact(expectedSuffix: String, replacement: String): Boolean {
+        val bridge = editorBridge ?: return false
+        val preceding = bridge.getPrecedingContext(expectedSuffix.length)
+        if (preceding != expectedSuffix) return false
+        repeat(expectedSuffix.length) { bridge.deleteBackward() }
+        bridge.commitText(replacement)
+        return true
     }
 
     private fun commitCurrentComposing() {

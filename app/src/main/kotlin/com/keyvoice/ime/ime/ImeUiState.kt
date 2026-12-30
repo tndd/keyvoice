@@ -10,6 +10,13 @@ enum class InputMode {
     VOICE,
 }
 
+data class LastVoiceInsert(
+    val rawText: String,
+    val polishedText: String? = null,
+    val isPolishedApplied: Boolean = false,
+    val isPolishing: Boolean = false,
+)
+
 data class ImeUiState(
     val inputMode: InputMode = InputMode.KEYBOARD,
     val layoutMode: KeyboardLayoutMode = KeyboardLayoutMode.FLICK_12KEY,
@@ -30,6 +37,8 @@ data class ImeUiState(
     val isPasswordField: Boolean = false,
     val shiftActive: Boolean = false,
     val voiceState: VoiceSessionState = VoiceSessionState.Idle,
+    val lastVoiceInsert: LastVoiceInsert? = null,
+    val activeAsrModelName: String = "",
     val zenzReady: Boolean = false,
     val asrReady: Boolean = false,
 ) {

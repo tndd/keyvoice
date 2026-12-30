@@ -44,7 +44,12 @@ sealed interface VoiceSessionState {
     ) : VoiceSessionState
 
     data class Processing(val rawText: String) : VoiceSessionState
-    data class Ready(val rawText: String, val polishedText: String, val status: String = "認識完了") : VoiceSessionState
+    data class Ready(
+        val rawText: String,
+        val polishedText: String,
+        val status: String = "認識完了",
+        val wasPolished: Boolean = false,
+    ) : VoiceSessionState
     data class Error(val message: String) : VoiceSessionState
 }
 
@@ -57,6 +62,7 @@ class VoiceSessionController(
     private val asrEngine: SherpaOnnxAsrEngine,
     private val configuration: suspend () -> VoiceConfiguration,
     private val allowReplay: Boolean = false,
+    private val autoPolishByDefault: Boolean = true,
     private val unloadPolish: suspend () -> Unit,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -66,6 +72,7 @@ class VoiceSessionController(
     private var idleUnloadJob: Job? = null
     private var memoryPolicy = MemoryPolicy.KEEP_WARM_FOLD
     @Volatile private var stop = AtomicBoolean(false)
+    @Volatile private var polishOnStop = AtomicBoolean(autoPolishByDefault)
 
     fun setMemoryPolicy(policy: MemoryPolicy) { memoryPolicy = policy }
 
@@ -86,6 +93,7 @@ class VoiceSessionController(
         idleUnloadJob?.cancel()
         val signal = AtomicBoolean(false)
         stop = signal
+        polishOnStop = AtomicBoolean(autoPolishByDefault)
         recordJob = scope.launch {
             _state.value = VoiceSessionState.LoadingModel
             try {
@@ -105,12 +113,17 @@ class VoiceSessionController(
                 }
                 ensureActive()
                 check(raw.any { it.isLetterOrDigit() }) { "音声を聞き取れませんでした。もう一度お試しください。" }
-                _state.value = VoiceSessionState.Processing(raw)
-                val result = try {
-                    config.polish(raw)
-                } catch (e: Exception) {
-                    ensureActive()
-                    PolishResult(raw, "整形失敗・原文")
+                val shouldPolish = replay != null || polishOnStop.get()
+                val result = if (shouldPolish) {
+                    _state.value = VoiceSessionState.Processing(raw)
+                    try {
+                        config.polish(raw)
+                    } catch (e: Exception) {
+                        ensureActive()
+                        PolishResult(raw, "整形失敗・原文")
+                    }
+                } else {
+                    PolishResult(raw, "即入力")
                 }
                 ensureActive()
                 val label = buildString {
@@ -120,7 +133,12 @@ class VoiceSessionController(
                     if (config.plan.pausePunctuation != PausePunctuationMode.OFF) append(" + 間→。")
                     append(" • " + result.status)
                 }
-                _state.value = VoiceSessionState.Ready(raw, result.text, label)
+                _state.value = VoiceSessionState.Ready(
+                    rawText = raw,
+                    polishedText = result.text,
+                    status = label,
+                    wasPolished = shouldPolish && result.text != raw,
+                )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -192,7 +210,10 @@ class VoiceSessionController(
         }
     }
 
-    fun stopListening() { stop.set(true) }
+    fun stopListening(withPolish: Boolean = autoPolishByDefault) {
+        polishOnStop.set(withPolish)
+        stop.set(true)
+    }
 
     fun cancelSession() {
         previous = null

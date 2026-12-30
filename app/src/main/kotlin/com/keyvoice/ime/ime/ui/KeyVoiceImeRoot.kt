@@ -18,8 +18,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.HorizontalDivider
@@ -74,8 +78,10 @@ fun KeyVoiceImeRoot(
     onToggleVoiceMode: () -> Unit,
     onStartVoice: () -> Unit,
     onStopVoice: () -> Unit,
+    onStopVoiceAndPolish: () -> Unit,
     onCancelVoice: () -> Unit,
-    onCommitVoiceText: (String) -> Unit,
+    onTogglePolishLastVoice: () -> Unit,
+    onDismissLastVoice: () -> Unit,
     onSwitchToNextIme: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
@@ -93,14 +99,24 @@ fun KeyVoiceImeRoot(
             Column(modifier = Modifier.fillMaxWidth()) {
                 HorizontalDivider(color = colors.divider, thickness = 1.dp)
 
-                // 上部常設バーは廃止。候補・AI処理がある時だけオンデマンド表示する
+                // 上部常設バーは廃止。候補・AI処理・音声直後の任意整形がある時だけオンデマンド表示する
                 val showCandidateStrip = state.inputMode == InputMode.KEYBOARD &&
                     (state.candidates.isNotEmpty() || state.isLlmThinking)
+                val showPostVoiceStrip = state.inputMode == InputMode.KEYBOARD &&
+                    !showCandidateStrip && state.lastVoiceInsert != null
+
                 if (showCandidateStrip) {
                     OnDemandCandidateStrip(
                         state = state,
                         onSelectCandidate = onSelectCandidate,
                         onRevertLiveToHiragana = onRevertLiveToHiragana,
+                    )
+                    HorizontalDivider(color = colors.divider, thickness = 1.dp)
+                } else if (showPostVoiceStrip) {
+                    PostVoicePolishStrip(
+                        lastVoiceInsert = state.lastVoiceInsert!!,
+                        onTogglePolish = onTogglePolishLastVoice,
+                        onDismiss = onDismissLastVoice,
                     )
                     HorizontalDivider(color = colors.divider, thickness = 1.dp)
                 }
@@ -109,12 +125,17 @@ fun KeyVoiceImeRoot(
                     state.inputMode == InputMode.VOICE -> {
                         VoicePanel(
                             voiceState = state.voiceState,
+                            lastVoiceInsert = state.lastVoiceInsert,
                             asrReady = state.asrReady,
+                            asrModelName = state.activeAsrModelName,
                             isDockMode = false,
                             onStartVoice = onStartVoice,
                             onStopVoice = onStopVoice,
+                            onStopVoiceAndPolish = onStopVoiceAndPolish,
                             onCancelVoice = onCancelVoice,
-                            onCommitText = onCommitVoiceText,
+                            onTogglePolishLastVoice = onTogglePolishLastVoice,
+                            onBackspace = onBackspace,
+                            onEnter = onEnter,
                             onBackToKeyboard = onToggleVoiceMode,
                             onOpenSettings = onOpenSettings,
                             modifier = Modifier
@@ -157,12 +178,17 @@ fun KeyVoiceImeRoot(
                             )
                             VoicePanel(
                                 voiceState = state.voiceState,
+                                lastVoiceInsert = state.lastVoiceInsert,
                                 asrReady = state.asrReady,
+                                asrModelName = state.activeAsrModelName,
                                 isDockMode = true,
                                 onStartVoice = onStartVoice,
                                 onStopVoice = onStopVoice,
+                                onStopVoiceAndPolish = onStopVoiceAndPolish,
                                 onCancelVoice = onCancelVoice,
-                                onCommitText = onCommitVoiceText,
+                                onTogglePolishLastVoice = onTogglePolishLastVoice,
+                                onBackspace = onBackspace,
+                                onEnter = onEnter,
                                 onBackToKeyboard = {},
                                 onOpenSettings = onOpenSettings,
                                 modifier = Modifier
@@ -265,6 +291,73 @@ fun KeyVoiceImeRoot(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun PostVoicePolishStrip(
+    lastVoiceInsert: com.keyvoice.ime.ime.LastVoiceInsert,
+    onTogglePolish: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = KeyVoiceColors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(38.dp)
+            .background(colors.surfaceBar)
+            .padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = when {
+                lastVoiceInsert.isPolishing -> "音声を整形中…"
+                lastVoiceInsert.isPolishedApplied -> "音声を整形しました"
+                else -> "音声を入力しました"
+            },
+            color = colors.textSecondary,
+            fontSize = 11.sp,
+        )
+        if (!lastVoiceInsert.isPolishing) {
+            Row(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(if (lastVoiceInsert.isPolishedApplied) colors.actionKey else colors.aiContainer)
+                    .clickable(onClick = onTogglePolish)
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Icon(
+                    imageVector = if (lastVoiceInsert.isPolishedApplied) Icons.AutoMirrored.Rounded.Undo else Icons.Rounded.AutoAwesome,
+                    contentDescription = null,
+                    tint = if (lastVoiceInsert.isPolishedApplied) colors.textPrimary else colors.secondaryAccent,
+                    modifier = Modifier.size(13.dp),
+                )
+                Text(
+                    text = if (lastVoiceInsert.isPolishedApplied) "戻す" else "整形",
+                    color = if (lastVoiceInsert.isPolishedApplied) colors.textPrimary else colors.secondaryAccent,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+        Spacer(Modifier.weight(1f))
+        Box(
+            modifier = Modifier
+                .size(26.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onDismiss),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Close,
+                contentDescription = "閉じる",
+                tint = colors.textSecondary,
+                modifier = Modifier.size(14.dp),
+            )
         }
     }
 }

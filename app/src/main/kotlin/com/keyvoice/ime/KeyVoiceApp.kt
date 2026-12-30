@@ -51,7 +51,10 @@ class KeyVoiceApp : Application() {
         EnglishSwipeDecoder.loadBundled()
     }
 
-    fun voiceController(allowReplay: Boolean = false) = VoiceSessionController(
+    fun voiceController(
+        allowReplay: Boolean = false,
+        autoPolishByDefault: Boolean = true,
+    ) = VoiceSessionController(
         context = this,
         asrEngine = asrEngine,
         configuration = {
@@ -60,13 +63,32 @@ class KeyVoiceApp : Application() {
                 "モデル管理から音声認識モデルを導入してください"
             }
             VoiceConfiguration(plan) { raw ->
-                if (settings.polish == PolishMode.RAW) PolishResult(raw, "整形なし")
-                else speechPostProcessor.process(raw, settings.polish.model)
+                val polishModel = resolvePreferredPolishModel(settings.polish)
+                speechPostProcessor.process(raw, polishModel)
             }
         },
         allowReplay = allowReplay,
+        autoPolishByDefault = autoPolishByDefault,
         unloadPolish = { llmEngine.unloadPolishLlm() },
     )
+
+    /**
+     * 音声入力直後にユーザーが「整形」ボタンを任意タップした際のオンデマンド整形。
+     * 設定が RAW の場合でも導入済みの整形 LLM（LFM → Qwen）またはルール整形を適用する。
+     */
+    suspend fun polishVoiceOnDemand(rawText: String): PolishResult {
+        val settings = settingsRepository.settingsFlow.first()
+        val model = resolvePreferredPolishModel(settings.polish)
+        return speechPostProcessor.process(rawText, model)
+    }
+
+    private fun resolvePreferredPolishModel(polish: PolishMode): ModelId? {
+        val configured = polish.model
+        if (configured != null && modelManager.isInstalled(configured)) return configured
+        if (polish == PolishMode.RULES) return null
+        return listOf(ModelId.LFM_JP, ModelId.QWEN25_05B_INSTRUCT)
+            .firstOrNull { modelManager.isInstalled(it) }
+    }
 
     // 画面回転やタブ移動でも取得を継続。追加導入で認識器を勝手に切り替えない。
     fun installModel(id: ModelId, local: (() -> InputStream)? = null) {

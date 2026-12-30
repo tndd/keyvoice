@@ -29,6 +29,7 @@ import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.keyvoice.ai.asr.VoiceSessionController
+import com.keyvoice.ai.asr.VoiceSessionState
 import com.keyvoice.ime.data.KeyVoiceSettings
 import com.keyvoice.ime.KeyVoiceApp
 import com.keyvoice.ime.MainActivity
@@ -78,13 +79,16 @@ class KeyVoiceImeService :
             zenzConvertCandidates = { reading, leftCtx ->
                 app.llmEngine.convertWithZenzCandidates(reading, leftCtx, maxCandidates = 4)
             },
+            polishVoice = { raw ->
+                app.polishVoiceOnDemand(raw).text
+            },
             onPersistHistory = {
                 app.settingsRepository.saveUserHistory(app.converter.dictionary.exportUserHistory())
             },
         )
         controller.editorBridge = createEditorBridge()
 
-        voiceController = app.voiceController()
+        voiceController = app.voiceController(autoPolishByDefault = false)
 
         serviceScope.launch {
             app.settingsRepository.settingsFlow.collect { settings ->
@@ -98,7 +102,17 @@ class KeyVoiceImeService :
 
         serviceScope.launch {
             voiceController.state.collect { voiceState ->
-                controller.updateVoiceState(voiceState)
+                if (voiceState is VoiceSessionState.Ready) {
+                    performHaptic()
+                    controller.onVoiceInstantCommitted(
+                        rawText = voiceState.rawText,
+                        polishedText = voiceState.polishedText,
+                        alreadyPolished = voiceState.wasPolished,
+                    )
+                    voiceController.resetToIdle()
+                } else {
+                    controller.updateVoiceState(voiceState)
+                }
             }
         }
     }
@@ -196,16 +210,22 @@ class KeyVoiceImeService :
                     },
                     onStopVoice = {
                         performHaptic()
-                        voiceController.stopListening()
+                        voiceController.stopListening(withPolish = false)
+                    },
+                    onStopVoiceAndPolish = {
+                        performHaptic()
+                        voiceController.stopListening(withPolish = true)
                     },
                     onCancelVoice = {
                         performHaptic()
                         voiceController.cancelSession()
                     },
-                    onCommitVoiceText = { text ->
+                    onTogglePolishLastVoice = {
                         performHaptic()
-                        controller.commitVoiceResult(text)
-                        voiceController.resetToIdle()
+                        controller.togglePolishLastVoiceInsert()
+                    },
+                    onDismissLastVoice = {
+                        controller.dismissLastVoiceInsert()
                     },
                     onSwitchToNextIme = {
                         performHaptic()
@@ -273,9 +293,11 @@ class KeyVoiceImeService :
     private fun refreshCapabilitiesAndScreen() {
         isDarkTheme = isSystemDark(resources.configuration)
         controller.updateScreenWidth(resources.configuration.screenWidthDp >= 600)
+        val plan = voiceSettings.recognitionPlan(app.modelManager::isInstalled)
         controller.updateCapabilities(
-            asrReady = voiceSettings.recognitionPlan(app.modelManager::isInstalled) != null,
+            asrReady = plan != null,
             zenzReady = app.llmEngine.isZenzAvailable(),
+            asrModelName = plan?.model?.displayName.orEmpty(),
         )
     }
 
