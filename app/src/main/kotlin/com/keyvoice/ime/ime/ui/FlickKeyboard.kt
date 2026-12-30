@@ -68,41 +68,6 @@ import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
-internal class DirectionFeedback {
-    private var last = -100L
-    val notified get() = last >= 0
-    fun transition(from: FlickDirection, to: FlickDirection, time: Long): Boolean {
-        if (from == to || to == FlickDirection.CENTER || time - last < 55L) return false
-        last = time
-        return true
-    }
-}
-
-internal enum class FlickDirection(val x: Int, val y: Int) {
-    CENTER(0, 0),
-    LEFT(-1, 0),
-    UP(0, -1),
-    RIGHT(1, 0),
-    DOWN(0, 1),
-}
-
-private data class FlickKeySpec(
-    val center: Char,
-    val left: Char?,
-    val up: Char?,
-    val right: Char?,
-    val down: Char?,
-    val glideKeyIndex: Int? = null,
-) {
-    fun charFor(direction: FlickDirection): Char = when (direction) {
-        FlickDirection.CENTER -> center
-        FlickDirection.LEFT -> left ?: center
-        FlickDirection.UP -> up ?: center
-        FlickDirection.RIGHT -> right ?: center
-        FlickDirection.DOWN -> down ?: center
-    }
-}
-
 private data class ActiveFlickOverlay(
     val spec: FlickKeySpec,
     val direction: FlickDirection,
@@ -519,8 +484,7 @@ private fun FlickKeyButton(
                     val feedback = DirectionFeedback()
                     var dir = FlickDirection.CENTER
                     var isGliding = false
-                    val visitedKeys = LinkedHashSet<Int>(6)
-                    spec.glideKeyIndex?.let { visitedKeys.add(it) }
+                    val gesture = KanaGesture(spec.glideKeyIndex)
                     val localPath = ArrayList<Offset>(32)
                     var lastTrailPt = btnOriginInContainer + startPos
                     localPath.add(lastTrailPt)
@@ -534,6 +498,7 @@ private fun FlickKeyButton(
                         while (true) {
                             val event = awaitPointerEvent()
                             val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (change.isConsumed) break
                             if (!change.pressed) {
                                 change.consume()
                                 releasedCleanly = true
@@ -550,10 +515,7 @@ private fun FlickKeyButton(
                             // 3キー以上を通過した瞬間に通常フリックから日本語グライドへ自動移行
                             if (currentSwipeEnabled && spec.glideKeyIndex != null && !isGliding) {
                                 val hitIdx = findHitKanaKey(posInContainer, localKanaRects)
-                                if (hitIdx != null) {
-                                    visitedKeys.add(hitIdx)
-                                }
-                                if (visitedKeys.size >= 3) {
+                                if (gesture.visit(hitIdx)) {
                                     isGliding = true
                                     activeDirection = null
                                     currentOnOverlay(null)
@@ -783,27 +745,6 @@ private fun DialFace(overlay: ActiveFlickOverlay) {
     }
 }
 
-private fun resolveFlickDirection(
-    spec: FlickKeySpec,
-    dx: Float,
-    dy: Float,
-    threshold: Float,
-): FlickDirection {
-    if (abs(dx) < threshold && abs(dy) < threshold) return FlickDirection.CENTER
-    val candidate = if (abs(dx) >= abs(dy)) {
-        if (dx < 0) FlickDirection.LEFT else FlickDirection.RIGHT
-    } else {
-        if (dy < 0) FlickDirection.UP else FlickDirection.DOWN
-    }
-    return when (candidate) {
-        FlickDirection.LEFT -> if (spec.left != null) candidate else FlickDirection.CENTER
-        FlickDirection.UP -> if (spec.up != null) candidate else FlickDirection.CENTER
-        FlickDirection.RIGHT -> if (spec.right != null) candidate else FlickDirection.CENTER
-        FlickDirection.DOWN -> if (spec.down != null) candidate else FlickDirection.CENTER
-        FlickDirection.CENTER -> FlickDirection.CENTER
-    }
-}
-
 @Composable
 internal fun ActionKeyBox(
     onClick: () -> Unit,
@@ -939,12 +880,10 @@ internal fun RepeatableActionKeyBox(
                     val down = awaitFirstDown()
                     down.consume()
                     pressed = true
-                    var ranged = false
-                    var repeating = false
-                    var count = 0
+                    val gesture = DeleteGesture()
                     val job = scope.launch {
                         delay(360)
-                        repeating = true
+                        if (!gesture.hold()) return@launch
                         while (isActive) {
                             options.repeatDelete()
                             delay(60)
@@ -956,14 +895,12 @@ internal fun RepeatableActionKeyBox(
                             if (c.isConsumed) break
                             c.consume()
                             val n = ((down.position.x - c.position.x) / step).toInt().coerceIn(0, 64)
-                            if (!repeating && n != count) {
+                            if (gesture.drag(n)) {
                                 job.cancel()
-                                ranged = true
-                                count = n
                                 preview = if (n > 0) options.previewDelete(n) else ""
                             }
                             if (!c.pressed) {
-                                if (!repeating && !ranged) currentOnTrigger()
+                                if (gesture.tap()) currentOnTrigger()
                                 else if (preview.isNotEmpty()) options.deleteRange(preview)
                                 break
                             }
@@ -1008,15 +945,12 @@ internal fun CursorKeyBox(
                     val down = awaitFirstDown()
                     down.consume()
                     active = FlickDirection.CENTER
-                    var repeated = false
-                    var dragging = false
-                    var anchor = down.position.x
-                    val step = 14.dp.toPx()
+                    val gesture = CursorGesture(direction, size.width, 14.dp.toPx())
                     val feedback = DirectionFeedback()
                     val hold = scope.launch {
                         delay(options.repeatDelayMs.toLong())
                         while (isActive) {
-                            repeated = true
+                            if (!gesture.hold()) break
                             move(direction, false)
                             delay(80)
                         }
@@ -1033,30 +967,11 @@ internal fun CursorKeyBox(
                                 if (feedback.transition(active ?: FlickDirection.CENTER, next, c.uptimeMillis)) tick()
                                 active = next
                             }
-                            // 短いフリックは1文字。キー幅を越えた横ドラッグは反転にも追従する。
-                            if (!dragging && next.x != 0 && abs(displacement.x) >= size.width) {
-                                dragging = true
-                                anchor = down.position.x + next.x * (size.width - step)
+                            gesture.update(next, displacement.x, !c.pressed)?.let {
+                                if (feedback.notified) options.afterTick()
+                                move(it.delta, it.vertical)
                             }
-                            if (dragging) {
-                                val delta = ((c.position.x - anchor) / step).toInt()
-                                if (delta != 0) {
-                                    if (feedback.notified) options.afterTick()
-                                    move(delta, false)
-                                    anchor += delta * step
-                                }
-                            }
-                            if (!c.pressed) {
-                                if (!dragging && (!repeated || next != FlickDirection.CENTER)) {
-                                    if (feedback.notified) options.afterTick()
-                                    when (next) {
-                                        FlickDirection.CENTER -> move(direction, false)
-                                        FlickDirection.UP, FlickDirection.DOWN -> move(next.y, true)
-                                        else -> move(next.x, false)
-                                    }
-                                }
-                                break
-                            }
+                            if (!c.pressed) break
                         }
                     } finally {
                         hold.cancel()
