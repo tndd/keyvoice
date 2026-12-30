@@ -40,6 +40,18 @@ class EditorIntegrationTest {
         assertEquals(1, info.visualTarget("あいうえ", 10, 3, -1))
         assertEquals(null, info.visualTarget("あいうえ", 10, 2, -1))
         assertEquals(null, info.visualTarget("別の文字", 10, 3, -1))
+
+        // 混在フォント等で同行に数pxの上下差があっても、同じ行へ横飛びせず隣の行を選ぶ。
+        val mixed = CursorAnchorInfo.Builder().setMatrix(android.graphics.Matrix())
+            .setComposingText(0, "あいうえ").setSelectionRange(3, 3)
+            .setInsertionMarkerLocation(20f, 30f, 52f, 60f, 1)
+            .addCharacterBounds(0, 0f, 1f, 20f, 30f, 1)
+            .addCharacterBounds(1, 20f, 0f, 40f, 30f, 1)
+            .addCharacterBounds(2, 0f, 28f, 20f, 60f, 1)
+            .addCharacterBounds(3, 20f, 30f, 40f, 60f, 1)
+            .build()
+        assertEquals(1, mixed.visualTarget("あいうえ", 0, 3, -1))
+        assertEquals(null, mixed.visualTarget("あいうえ", 0, 3, 1))
     }
 
     @Test fun migrationAndPanelSwitches() = runBlocking {
@@ -107,6 +119,29 @@ class EditorIntegrationTest {
             fail = true
             assertEquals(null, ic.cursor())
             assertEquals(3, reads)
+
+            // partialStartOffset == 0 も部分取得として拒否する。
+            val partial = EditorConnection(object : InputConnectionWrapper(edit.onCreateInputConnection(EditorInfo()), false) {
+                override fun getExtractedText(request: ExtractedTextRequest, flags: Int) = ExtractedText().apply {
+                    text = "ab"
+                    startOffset = 0
+                    selectionStart = 2
+                    selectionEnd = 2
+                    partialStartOffset = 0
+                    partialEndOffset = 2
+                }
+            })
+            assertEquals(null, partial.snapshot())
+
+            // composingStart が残っていても deleted > 0 の編集を握りつぶさない。
+            edit.setText("abcd")
+            edit.setSelection(4)
+            val real = EditorConnection(edit.onCreateInputConnection(EditorInfo())!!)
+            val replacing = EditorHistory().apply { composingStart = 1 }
+            replacing.apply(real, 2, "XY")
+            assertEquals("abXY", edit.text.toString())
+            replacing.undo(real)
+            assertEquals("abcd", edit.text.toString())
         }
     }
 

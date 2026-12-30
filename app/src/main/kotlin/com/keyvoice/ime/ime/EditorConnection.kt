@@ -19,7 +19,7 @@ internal class EditorConnection(val target: InputConnection) : InputConnection b
         } ?: return null
         val text = value.text?.toString() ?: return null
         if (value.startOffset < 0 || value.selectionStart != value.selectionEnd ||
-            value.selectionEnd !in 0..text.length || value.partialStartOffset > 0) return null
+            value.selectionEnd !in 0..text.length || value.partialStartOffset >= 0) return null
         return Snapshot(text, value.startOffset, value.selectionEnd)
     }
 

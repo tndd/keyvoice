@@ -34,11 +34,11 @@ internal class EditorHistory {
     }
 
     fun apply(ic: EditorConnection, deleted: Int, inserted: String, track: Boolean = true,
-              snapshot: EditorConnection.Snapshot? = if (track && composingStart == null) ic.snapshot() else null) {
-        val pos = if (track) composingStart ?: snapshot?.cursor else null
+              snapshot: EditorConnection.Snapshot? = if (track && (composingStart == null || deleted > 0)) ic.snapshot() else null) {
+        val pos = if (track) (if (deleted > 0) snapshot?.cursor else composingStart ?: snapshot?.cursor) else null
         val before = snapshot?.before(deleted + 24)
         val old = before?.takeLast(deleted).orEmpty()
-        if (deleted > 0 && old.length != deleted) return
+        if (track && deleted > 0 && old.length != deleted) return
         val end = pos?.let { it - deleted + inserted.length }
         ic.beginBatchEdit()
         try {

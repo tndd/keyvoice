@@ -9,6 +9,10 @@ internal fun CursorAnchorInfo.visualTarget(text: String, start: Int, offset: Int
     if (composingTextStart != start || composingText?.toString() != text ||
         selectionStart != start + offset || selectionEnd != selectionStart ||
         !insertionMarkerHorizontal.isFinite() || !insertionMarkerTop.isFinite()) return null
+    val markerHeight = (insertionMarkerBottom - insertionMarkerTop).takeIf { it.isFinite() && it > 0f } ?: 0f
+    // 混在フォントのわずかな上下差を別行と誤認しないよう、行高基準でしきい値を決める。
+    val minRowStep = if (markerHeight > 0f) markerHeight * 0.5f else 1f
+    val sameRowTolerance = if (markerHeight > 0f) markerHeight * 0.25f else 1f
     val boundaries = BreakIterator.getCharacterInstance().apply { setText(text) }
     var best = -1
     var nearest = Float.MAX_VALUE
@@ -18,14 +22,26 @@ internal fun CursorAnchorInfo.visualTarget(text: String, start: Int, offset: Int
         val box = getCharacterBounds(start + index) ?: return null
         val dy = (box.top - insertionMarkerTop) * direction
         val dx = abs(box.left - insertionMarkerHorizontal)
-        if (dy > 1f && (dy < nearest || (dy == nearest && dx < distance))) {
-            nearest = dy
-            distance = dx
-            best = index
+        if (dy > minRowStep) {
+            when {
+                dy < nearest - sameRowTolerance -> {
+                    nearest = dy
+                    distance = dx
+                    best = index
+                }
+                abs(dy - nearest) <= sameRowTolerance -> {
+                    if (dx < distance) {
+                        distance = dx
+                        best = index
+                    }
+                    nearest = minOf(nearest, dy)
+                }
+            }
         }
         index = boundaries.next()
         // 最終文字の右端にも挿入位置がある。短い最終行の末尾まで戻れるようにする。
-        if (index == text.length && text.last() != '\n' && dy == nearest &&
+        if (index == text.length && text.last() != '\n' && dy > minRowStep &&
+            abs(dy - nearest) <= sameRowTolerance &&
             abs(box.right - insertionMarkerHorizontal) < distance) best = index
     }
     return best.takeIf { it >= 0 }
