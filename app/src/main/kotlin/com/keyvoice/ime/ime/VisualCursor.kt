@@ -24,6 +24,9 @@ internal fun CursorAnchorInfo.visualTarget(text: String, start: Int, offset: Int
             best = index
         }
         index = boundaries.next()
+        // 最終文字の右端にも挿入位置がある。短い最終行の末尾まで戻れるようにする。
+        if (index == text.length && text.last() != '\n' && dy == nearest &&
+            abs(box.right - insertionMarkerHorizontal) < distance) best = index
     }
     return best.takeIf { it >= 0 }
 }
