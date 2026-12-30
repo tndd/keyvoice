@@ -4,8 +4,11 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.database.ContentObserver
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.view.inputmethod.InputMethodManager
 import androidx.activity.ComponentActivity
@@ -83,6 +86,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -121,6 +125,7 @@ import com.keyvoice.ime.data.KeyVoiceSettings
 import com.keyvoice.ime.data.KeyboardLayoutMode
 import com.keyvoice.ime.data.PolishMode
 import com.keyvoice.ime.data.WideLayoutMode
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
 /**
@@ -207,6 +212,15 @@ private val DarkExtraColors = AppExtraColors(
 private val LocalAppExtraColors = staticCompositionLocalOf { LightExtraColors }
 
 class MainActivity : ComponentActivity() {
+    private val windowFocusTick = MutableStateFlow(0)
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            windowFocusTick.value++
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val app = application as KeyVoiceApp
@@ -227,9 +241,10 @@ class MainActivity : ComponentActivity() {
                     controller.isAppearanceLightNavigationBars = !darkTheme
                 }
             }
+            val focusTick by windowFocusTick.collectAsState()
             CompositionLocalProvider(LocalAppExtraColors provides extraColors) {
                 MaterialTheme(colorScheme = colorScheme) {
-                    KeyVoiceMainScreen(app = app)
+                    KeyVoiceMainScreen(app = app, focusTick = focusTick)
                 }
             }
         }
@@ -238,7 +253,7 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun KeyVoiceMainScreen(app: KeyVoiceApp) {
+private fun KeyVoiceMainScreen(app: KeyVoiceApp, focusTick: Int) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -257,21 +272,58 @@ private fun KeyVoiceMainScreen(app: KeyVoiceApp) {
         )
     }
 
+    fun refreshSetupStatus() {
+        imeEnabled = isKeyVoiceEnabled(context)
+        imeSelected = isKeyVoiceSelected(context)
+        micGranted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
     val micPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         micGranted = granted
     }
 
+    // ウィンドウ復帰（IMEピッカー閉鎖など ON_RESUME が飛ばない遷移）＋Android 14+ IMSS遅延を吸収
+    LaunchedEffect(focusTick) {
+        refreshSetupStatus()
+        delay(150L)
+        refreshSetupStatus()
+        delay(350L)
+        refreshSetupStatus()
+    }
+
+    // Settings.Secure.DEFAULT_INPUT_METHOD / ENABLED_INPUT_METHODS の変更をリアルタイム監視
+    DisposableEffect(context) {
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                refreshSetupStatus()
+            }
+        }
+        runCatching {
+            context.contentResolver.registerContentObserver(
+                Settings.Secure.getUriFor(Settings.Secure.DEFAULT_INPUT_METHOD),
+                false,
+                observer,
+            )
+            context.contentResolver.registerContentObserver(
+                Settings.Secure.getUriFor(Settings.Secure.ENABLED_INPUT_METHODS),
+                false,
+                observer,
+            )
+        }
+        onDispose {
+            runCatching { context.contentResolver.unregisterContentObserver(observer) }
+        }
+    }
+
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                imeEnabled = isKeyVoiceEnabled(context)
-                imeSelected = isKeyVoiceSelected(context)
-                micGranted = ContextCompat.checkSelfPermission(
-                    context,
-                    Manifest.permission.RECORD_AUDIO
-                ) == PackageManager.PERMISSION_GRANTED
+                refreshSetupStatus()
                 app.modelManager.refreshStates()
             }
         }
@@ -1599,8 +1651,11 @@ private fun isKeyVoiceEnabled(context: Context): Boolean {
 private fun isKeyVoiceSelected(context: Context): Boolean {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
         val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-        if (imm.currentInputMethodInfo?.packageName == context.packageName) return true
+        val info = runCatching { imm.currentInputMethodInfo }.getOrNull()
+        if (info?.packageName == context.packageName) return true
     }
-    val current = Settings.Secure.getString(context.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
+    val current = runCatching {
+        Settings.Secure.getString(context.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
+    }.getOrNull()
     return current?.substringBefore('/') == context.packageName
 }

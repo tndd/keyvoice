@@ -227,4 +227,40 @@ class ImeControllerTest {
         controller.onBackspace()
         assertEquals("Hello", bridge.committed.toString())
     }
+
+    @Test
+    fun zenzReceivesCleanPrecedingContextWithoutComposingTextAndMergesMultipleCandidates() = runTest {
+        val converter = KanaKanjiConverter(TrieDictionary.loadBundled())
+        val bridge = object : ImeEditorBridge {
+            var composing: String = ""
+            val committed = StringBuilder("明日の")
+            override fun setComposingText(text: String) { composing = text }
+            override fun commitText(text: String) { committed.append(text); composing = "" }
+            override fun deleteBackward() {}
+            override fun sendEnterAction() {}
+            // 実機 Android と同様に未確定テキストを末尾に含めて返す
+            override fun getPrecedingContext(maxChars: Int): String = (committed.toString() + composing).takeLast(maxChars)
+        }
+        var receivedLeftContext: String? = null
+        val controller = ImeController(
+            converter = converter,
+            scope = this,
+            zenzConvertCandidates = { reading, leftCtx ->
+                receivedLeftContext = leftCtx
+                if (reading == "かいぎ") listOf("会議", "懐疑", "開議") else emptyList()
+            },
+        )
+        controller.editorBridge = bridge
+        controller.applySettings(KeyVoiceSettings(enableLiveConversion = true))
+        controller.updateCapabilities(asrReady = true, zenzReady = true)
+
+        "かいぎ".forEach { controller.onFlickChar(it) }
+        advanceTimeBy(120)
+
+        assertEquals("明日の", receivedLeftContext)
+        val llmTexts = controller.uiState.value.candidates
+            .filter { it.source == CandidateSource.LOCAL_LLM }
+            .map { it.text }
+        assertTrue("Expected multiple LLM candidates, got $llmTexts", llmTexts.containsAll(listOf("会議", "懐疑", "開議")))
+    }
 }

@@ -39,6 +39,9 @@ class ImeController(
     private val scope: CoroutineScope,
     private val englishSwipeDecoder: EnglishSwipeDecoder = EnglishSwipeDecoder.loadBundled(),
     private val zenzConvert: suspend (reading: String, leftContext: String) -> String? = { _, _ -> null },
+    private val zenzConvertCandidates: suspend (reading: String, leftContext: String) -> List<String> = { reading, leftCtx ->
+        listOfNotNull(zenzConvert(reading, leftCtx))
+    },
     private val onPersistHistory: suspend () -> Unit = {},
 ) {
     private val _uiState = MutableStateFlow(ImeUiState())
@@ -510,30 +513,43 @@ class ImeController(
         llmJob = scope.launch {
             delay(debounceMs)
             _uiState.update { it.copy(isLlmThinking = true) }
-            val leftContext = editorBridge?.getPrecedingContext(32).orEmpty()
-            val generated = runCatching { zenzConvert(reading, leftContext) }.getOrNull()
+            val currentDisplay = _uiState.value.displayComposing
+            val rawBefore = editorBridge?.getPrecedingContext(32 + currentDisplay.length).orEmpty()
+            // Android の getTextBeforeCursor は未確定テキスト自身を末尾に含むため除外して真の左文脈のみ渡す
+            val leftContext = if (currentDisplay.isNotEmpty() && rawBefore.endsWith(currentDisplay)) {
+                rawBefore.dropLast(currentDisplay.length).takeLast(32)
+            } else {
+                rawBefore.takeLast(32)
+            }
+            val generatedList = runCatching { zenzConvertCandidates(reading, leftContext) }
+                .getOrDefault(emptyList())
+                .filter { it.isNotBlank() }
+                .distinct()
 
             _uiState.update { current ->
                 val currentReading = if (current.pendingRomaji == "n") current.composingKana + "ん" else current.composingKana
                 if (currentReading != reading) {
                     current.copy(isLlmThinking = false)
-                } else if (!generated.isNullOrBlank()) {
-                    val llmCandidate = Candidate(
-                        text = generated,
-                        reading = reading,
-                        score = 100,
-                        source = CandidateSource.LOCAL_LLM,
-                    )
-                    val merged = converter.mergeExternalCandidates(current.candidates, listOf(llmCandidate))
+                } else if (generatedList.isNotEmpty()) {
+                    val llmCandidates = generatedList.mapIndexed { idx, text ->
+                        Candidate(
+                            text = text,
+                            reading = reading,
+                            score = 100 + idx * 10,
+                            source = CandidateSource.LOCAL_LLM,
+                        )
+                    }
+                    val topGenerated = generatedList.first()
+                    val merged = converter.mergeExternalCandidates(current.candidates, llmCandidates)
                     val shouldApplyLive = isLiveModeActive(current) && !current.userCycledCandidate
                     if (shouldApplyLive) {
-                        editorBridge?.setComposingText(generated + current.pendingRomaji)
+                        editorBridge?.setComposingText(topGenerated + current.pendingRomaji)
                     }
                     current.copy(
                         candidates = merged,
-                        liveConvertedText = if (shouldApplyLive) generated else current.liveConvertedText,
+                        liveConvertedText = if (shouldApplyLive) topGenerated else current.liveConvertedText,
                         selectedCandidateIndex = if (shouldApplyLive) {
-                            merged.indexOfFirst { it.text == generated }.coerceAtLeast(0)
+                            merged.indexOfFirst { it.text == topGenerated }.coerceAtLeast(0)
                         } else {
                             current.selectedCandidateIndex
                         },

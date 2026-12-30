@@ -30,36 +30,101 @@ class LocalLlmEngine(
         LlamaNative.isAvailable && modelManager.resolveSingleModelFile(model) != null
 
     /**
-     * zenz モデルによるニューラルかな漢字変換を実行する。
+     * zenz モデルによるニューラルかな漢字変換（単一最上位候補）を実行する。
      */
     suspend fun convertWithZenz(
         hiraganaReading: String,
         leftContext: String = "",
-    ): String? = withContext(Dispatchers.Default) {
-        if (!isZenzAvailable() || hiraganaReading.isBlank()) return@withContext null
+    ): String? = convertWithZenzCandidates(hiraganaReading, leftContext, maxCandidates = 1).firstOrNull()
+
+    /**
+     * zenz モデルによるニューラルかな漢字変換の N-best 複数候補を実行する。
+     * プロンプトの KV キャッシュを再利用しつつ先頭トークン分岐で複数候補を生成する。
+     */
+    suspend fun convertWithZenzCandidates(
+        hiraganaReading: String,
+        leftContext: String = "",
+        maxCandidates: Int = 4,
+    ): List<String> = withContext(Dispatchers.Default) {
+        if (!isZenzAvailable() || hiraganaReading.isBlank()) return@withContext emptyList()
 
         zenzMutex.withLock {
             if (zenzHandle == 0L) {
                 val modelFile = modelManager.resolveSingleModelFile(ModelId.ZENZ_V31_XSMALL)
-                    ?: return@withLock null
+                    ?: return@withLock emptyList()
                 zenzHandle = LlamaNative.nativeLoadModel(
                     modelPath = modelFile.absolutePath,
                     nCtx = 256,
                     nThreads = minOf(nThreads, 4),
                 )
-                if (zenzHandle == 0L) return@withLock null
+                if (zenzHandle == 0L) return@withLock emptyList()
             }
 
             val prompt = buildZenzPrompt(hiraganaReading, leftContext)
             val maxTokens = (hiraganaReading.length * 2 + 12).coerceIn(16, 64)
+            val rawJoined = if (maxCandidates <= 1) {
+                LlamaNative.nativeComplete(
+                    handle = zenzHandle,
+                    prompt = prompt,
+                    maxTokens = maxTokens,
+                    temperature = 0.0f,
+                    stopSeq = "\n",
+                )
+            } else {
+                LlamaNative.nativeCompleteNBest(
+                    handle = zenzHandle,
+                    prompt = prompt,
+                    maxTokens = maxTokens,
+                    stopSeq = "\n",
+                    maxCandidates = maxCandidates.coerceIn(1, 5),
+                )
+            }
+            parseNBestOutputs(rawJoined)
+        }
+    }
+
+    /**
+     * 選択範囲のテキストと前後文脈から、LFM / Qwen を用いて変換・同音異義語再変換候補を複数生成する。
+     */
+    suspend fun reconvertSelectionWithLlm(
+        selectedText: String,
+        leftContext: String,
+        rightContext: String,
+        model: ModelId,
+        maxCandidates: Int = 4,
+    ): List<String> = withContext(Dispatchers.Default) {
+        val trimmed = selectedText.trim()
+        if (!isPolishLlmAvailable(model) || trimmed.isEmpty() || trimmed.length > 80) {
+            return@withContext emptyList()
+        }
+
+        polishMutex.withLock {
+            if (polishHandle != 0L && loadedPolishModel != model) {
+                LlamaNative.nativeFreeModel(polishHandle)
+                polishHandle = 0L
+            }
+            if (polishHandle == 0L) {
+                loadedPolishModel = model
+                val modelFile = modelManager.resolveSingleModelFile(model)
+                    ?: return@withLock emptyList()
+                polishHandle = LlamaNative.nativeLoadModel(
+                    modelPath = modelFile.absolutePath,
+                    nCtx = 768,
+                    nThreads = nThreads,
+                )
+                if (polishHandle == 0L) return@withLock emptyList()
+            }
+
+            val prompt = buildSelectionReconvertPrompt(trimmed, leftContext, rightContext)
+            val maxTokens = (trimmed.length * 6 + 48).coerceIn(64, 192)
             val raw = LlamaNative.nativeComplete(
-                handle = zenzHandle,
+                handle = polishHandle,
                 prompt = prompt,
                 maxTokens = maxTokens,
-                temperature = 0.0f,
-                stopSeq = "\n",
+                temperature = 0.25f,
+                stopSeq = "<|im_end|>",
             )
-            cleanZenzOutput(raw)
+            parseReconvertCandidates(raw, original = trimmed, maxCandidates = maxCandidates)
         }
     }
 
@@ -154,6 +219,54 @@ class LocalLlmEngine(
                 ?.trim()
                 .orEmpty()
             return cleaned.takeIf { it.isNotEmpty() }
+        }
+
+        fun parseNBestOutputs(rawJoined: String): List<String> {
+            if (rawJoined.isBlank()) return emptyList()
+            return rawJoined
+                .split('\u001E')
+                .mapNotNull(::cleanZenzOutput)
+                .distinct()
+        }
+
+        fun buildSelectionReconvertPrompt(
+            selectedText: String,
+            leftContext: String,
+            rightContext: String,
+        ): String = buildString {
+            val left = leftContext.takeLast(32)
+            val right = rightContext.take(32)
+            append("<|im_start|>system\n")
+            append("あなたは日本語IMEの変換・再変換候補エンジンです。")
+            append("前後文脈を踏まえ、【対象】の自然な表記候補（漢字変換・同音異義語修正・カタカナ/英字表記）を確度順に最大4個、1行に1候補だけ出力してください。")
+            append("説明・番号・記号・括弧は一切出力しないでください。<|im_end|>\n")
+            append("<|im_start|>user\n前: それ\n対象: 意外\n後: の方法も検討したい\n候補:<|im_end|>\n")
+            append("<|im_start|>assistant\n以外\nいがい\nイガイ<|im_end|>\n")
+            append("<|im_start|>user\n前: 先ほど送った\n対象: きょうのかいぎのしりょう\n後: を確認しました\n候補:<|im_end|>\n")
+            append("<|im_start|>assistant\n今日の会議の資料\n今日の会議資料\n京の会議の資料<|im_end|>\n")
+            append("<|im_start|>user\n前: $left\n対象: $selectedText\n後: $right\n候補:<|im_end>\n")
+            append("<|im_start|>assistant\n")
+        }
+
+        fun parseReconvertCandidates(
+            raw: String,
+            original: String,
+            maxCandidates: Int = 4,
+        ): List<String> {
+            if (raw.isBlank()) return emptyList()
+            val maxAllowedLen = (original.length * 3 + 12).coerceAtLeast(16)
+            return raw.lineSequence()
+                .map { line ->
+                    line.trim()
+                        .removePrefix("- ")
+                        .removePrefix("・")
+                        .replace(Regex("^[1-9][.)．、\\s]+"), "")
+                        .trim('「', '」', '"', '\'', ' ')
+                }
+                .filter { it.isNotEmpty() && it.length <= maxAllowedLen && '\n' !in it && !it.startsWith("候補") }
+                .distinct()
+                .take(maxCandidates)
+                .toList()
         }
 
         private const val POLISH_EXAMPLE = "明日は会議があります。資料を持ってきてください。"

@@ -40,5 +40,13 @@ object LlamaNative {
         grammar: String,
     ): String
 
+    external fun nativeCompleteNBest(
+        handle: Long,
+        prompt: String,
+        maxTokens: Int,
+        stopSeq: String,
+        maxCandidates: Int,
+    ): String
+
     external fun nativeFreeModel(handle: Long)
 }

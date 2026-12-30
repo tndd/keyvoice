@@ -75,8 +75,8 @@ class KeyVoiceImeService :
             converter = app.converter,
             scope = serviceScope,
             englishSwipeDecoder = app.englishSwipeDecoder,
-            zenzConvert = { reading, leftCtx ->
-                app.llmEngine.convertWithZenz(reading, leftCtx)
+            zenzConvertCandidates = { reading, leftCtx ->
+                app.llmEngine.convertWithZenzCandidates(reading, leftCtx, maxCandidates = 4)
             },
             onPersistHistory = {
                 app.settingsRepository.saveUserHistory(app.converter.dictionary.exportUserHistory())
