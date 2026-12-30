@@ -62,6 +62,7 @@ class KeyVoiceImeService :
     private lateinit var app: KeyVoiceApp
     private lateinit var controller: ImeController
     private var voiceSettings = KeyVoiceSettings()
+    private lateinit var edits: CorrectionSession
     private lateinit var voiceController: VoiceSessionController
     private var hapticEnabled: Boolean = true
     private var isDarkTheme by mutableStateOf(false)
@@ -81,18 +82,21 @@ class KeyVoiceImeService :
                 app.llmEngine.convertWithZenzCandidates(reading, leftCtx, maxCandidates = 4)
             },
             polishVoice = { raw ->
-                app.polishVoiceOnDemand(raw)
+                app.polishVoiceOnDemand(raw, edits.context(raw, ""))
             },
             reconvertSelectionLlm = { selected, left, right ->
                 app.reconvertSelectionWithLlm(selected, left, right)
             },
             onPersistHistory = {
-                app.settingsRepository.saveUserHistory(app.converter.dictionary.exportUserHistory())
+                app.persistWords()
             },
         )
         controller.editorBridge = createEditorBridge()
 
-        voiceController = app.voiceController(autoPolishByDefault = false)
+        edits = CorrectionSession(controller, app.converter, serviceScope,
+            app::reconvertSelectionWithLlm, app::editByVoice, app::persistWords, app::chooseCandidate)
+        voiceController = app.voiceController(autoPolishByDefault = false, context = edits::context)
+        edits.record = { voiceController.startListening() }
 
         serviceScope.launch {
             app.settingsRepository.settingsFlow.collect { settings ->
@@ -115,11 +119,20 @@ class KeyVoiceImeService :
             voiceController.state.collect { voiceState ->
                 if (voiceState is VoiceSessionState.Ready) {
                     performHaptic()
+                    if (edits.action != null) {
+                        edits.receive(voiceState.rawText)
+                        voiceController.resetToIdle()
+                        return@collect
+                    }
                     controller.onVoiceInstantCommitted(
                         rawText = voiceState.rawText,
                         polishedText = voiceState.polishedText,
                         alreadyPolished = voiceState.wasPolished,
                         statusMessage = voiceState.status,
+                    )
+                    edits.openVoice(
+                        if (voiceState.wasPolished) voiceState.polishedText else voiceState.rawText,
+                        voiceState.alternative,
                     )
                     voiceController.resetToIdle()
                 } else {
@@ -147,45 +160,61 @@ class KeyVoiceImeService :
                 val state by controller.uiState.collectAsState()
                 KeyVoiceImeRoot(
                     state = state,
+                    edits = edits,
                     darkTheme = isDarkTheme,
                     onFlickChar = { ch ->
                         performHaptic()
-                        controller.onFlickChar(ch)
+                        if (!edits.filterInput(ch)) {
+                            edits.clear()
+                            controller.onFlickChar(ch)
+                        }
                     },
                     onJapaneseSwipe = { path, centers ->
                         performHaptic()
+                        edits.clear()
                         controller.onJapaneseSwipe(path, centers)
                     },
                     onCycleModifier = {
                         performHaptic()
-                        controller.onCycleModifier()
+                        if (!edits.cycleModifier()) controller.onCycleModifier()
                     },
                     onQwertyChar = { ch ->
                         performHaptic()
-                        controller.onQwertyChar(ch)
+                        if (!edits.filterInput(ch)) {
+                            edits.clear()
+                            controller.onQwertyChar(ch)
+                        }
                     },
                     onEnglishSwipe = { path, centers ->
                         performHaptic()
+                        edits.clear()
                         controller.onEnglishSwipe(path, centers)
                     },
                     onDirectText = { text ->
                         performHaptic()
+                        edits.clear()
                         controller.onDirectText(text)
                     },
                     onBackspace = {
                         performHaptic()
-                        controller.onBackspace()
+                        if (!edits.backspace()) {
+                            edits.clear()
+                            controller.onBackspace()
+                        }
                     },
                     onMoveCursor = { delta ->
                         performHaptic()
+                        edits.clear()
                         controller.onMoveCursor(delta)
                     },
                     onSpace = {
                         performHaptic()
+                        edits.clear()
                         controller.onSpace()
                     },
                     onEnter = {
                         performHaptic()
+                        edits.clear()
                         controller.onEnter()
                     },
                     onShift = {
@@ -194,10 +223,12 @@ class KeyVoiceImeService :
                     },
                     onSelectCandidate = { cand ->
                         performHaptic()
+                        edits.clear()
                         controller.onSelectCandidate(cand)
                     },
                     onSelectReconvertCandidate = { cand ->
                         performHaptic()
+                        edits.clear()
                         controller.onSelectReconvertCandidate(cand)
                     },
                     onTriggerSelectionLlmReconvert = {
@@ -224,6 +255,7 @@ class KeyVoiceImeService :
                         controller.cycleLayoutMode()
                     },
                     onToggleVoiceMode = {
+                        if (state.isPasswordField) return@KeyVoiceImeRoot
                         performHaptic()
                         val next = if (state.inputMode == InputMode.VOICE) InputMode.KEYBOARD else InputMode.VOICE
                         controller.setInputMode(next)
@@ -235,10 +267,12 @@ class KeyVoiceImeService :
                                 voiceController.resetToIdle()
                             }
                         } else {
+                            edits.cancelRecording()
                             voiceController.cancelSession()
                         }
                     },
                     onStartVoice = {
+                        if (state.isPasswordField) return@KeyVoiceImeRoot
                         performHaptic()
                         refreshCapabilitiesAndScreen()
                         voiceController.startListening()
@@ -246,21 +280,24 @@ class KeyVoiceImeService :
                     onStopVoice = {
                         performHaptic()
                         // 設定の整形モード（LFM / Qwen / ルール / RAW）に従って確定する
-                        voiceController.stopListening(withPolish = null)
+                        voiceController.stopListening(withPolish = if (edits.action == null) null else false)
                     },
                     onStopVoiceAndPolish = {
                         performHaptic()
-                        voiceController.stopListening(withPolish = true)
+                        voiceController.stopListening(withPolish = edits.action == null)
                     },
                     onCancelVoice = {
                         performHaptic()
+                        edits.cancelRecording()
                         voiceController.cancelSession()
                     },
                     onTogglePolishLastVoice = {
                         performHaptic()
+                        edits.clear()
                         controller.togglePolishLastVoiceInsert()
                     },
                     onDismissLastVoice = {
+                        edits.clear()
                         controller.dismissLastVoiceInsert()
                     },
                     onSwitchToNextIme = {
@@ -300,10 +337,10 @@ class KeyVoiceImeService :
         val variation = inputType and InputType.TYPE_MASK_VARIATION
         val inputClass = inputType and InputType.TYPE_MASK_CLASS
 
-        val isPassword = variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
+        val isPassword = (inputClass == InputType.TYPE_CLASS_TEXT && (variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
             variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
-            variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD ||
-            variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD)) ||
+            (inputClass == InputType.TYPE_CLASS_NUMBER && variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD)
 
         val isNumericOnly = inputClass == InputType.TYPE_CLASS_NUMBER ||
             inputClass == InputType.TYPE_CLASS_PHONE
@@ -312,7 +349,10 @@ class KeyVoiceImeService :
             variation == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS ||
             variation == InputType.TYPE_TEXT_VARIATION_URI
 
+        edits.clear()
+        voiceController.cancelSession()
         controller.onStartInput(
+            allowLearning = (info?.imeOptions ?: 0) and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING == 0,
             isPassword = isPassword,
             isNumericOrAscii = isNumericOrAscii,
             isNumericOnly = isNumericOnly,
@@ -321,6 +361,8 @@ class KeyVoiceImeService :
 
     override fun onFinishInputView(finishingInput: Boolean) {
         super.onFinishInputView(finishingInput)
+        edits.clear()
+        controller.dismissLastVoiceInsert()
         voiceController.cancelSession()
         controller.clearSelectionReconvert()
     }
@@ -335,6 +377,7 @@ class KeyVoiceImeService :
     ) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
         val ic = currentInputConnection ?: return
+        if (controller.uiState.value.isPasswordField) return
         if (newSelStart >= 0 && newSelEnd >= 0 && newSelStart != newSelEnd) {
             val selected = ic.getSelectedText(0)?.toString().orEmpty()
             if (selected.isNotBlank()) {
@@ -404,6 +447,10 @@ class KeyVoiceImeService :
     }
 
     private fun createEditorBridge(): ImeEditorBridge = object : ImeEditorBridge {
+        override fun selectionMatches(expected: String) = selected() == expected
+        override fun selected() = currentInputConnection?.getSelectedText(0)?.toString().orEmpty()
+        override fun following() = currentInputConnection?.getTextAfterCursor(32, 0)?.toString().orEmpty()
+
         override fun setComposingText(text: String) {
             currentInputConnection?.setComposingText(text, 1)
         }

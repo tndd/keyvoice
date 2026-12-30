@@ -11,6 +11,7 @@ class SpeechTextPostProcessor(
         rawText: String,
         model: ModelId?,
         style: SpeechPolishStyle = SpeechPolishStyle.SMART_EDIT,
+        context: SpeechContext = SpeechContext(),
     ): PolishResult {
         val cleaned = cleanByRules(rawText)
         if (cleaned.isEmpty()) return PolishResult("", "空入力")
@@ -29,9 +30,11 @@ class SpeechTextPostProcessor(
         var modifiedAny = false
 
         for (chunk in chunks) {
-            val candidate = engine.polishSpeechWithLlm(chunk, model, style)
+            val candidate = engine.polishSpeechWithLlm(chunk, model, style, context)
             val safe = when (style) {
                 SpeechPolishStyle.SMART_EDIT -> candidate?.let { acceptSmartEdit(chunk, it) }
+                    ?: engine.polishSpeechWithLlm(chunk, model, SpeechPolishStyle.PUNCTUATION_ONLY)
+                        ?.let { acceptPunctuation(chunk, it) }
                 SpeechPolishStyle.PUNCTUATION_ONLY -> candidate?.let { acceptPunctuation(chunk, it) }
             }
             if (safe != null) {
@@ -117,6 +120,20 @@ class SpeechTextPostProcessor(
          * 誤字修正・同音異義語補正・漢字変換・句読点追加を許可しつつ、
          * 会話応答化・大幅要約・ハルシネーション・意味の全面逸脱だけを弾く。
          */
+        fun preservesFacts(source: String, candidate: String): Boolean {
+            fun tokens(text: String) = protectedPattern.findAll(normalizeDigits(text)
+                .replace(Regex("(?<=[0-9])じ(?!ゅ)"), "時")
+                .replace(Regex("(?<=[0-9])にち"), "日")
+                .replace(Regex("(?<=[0-9])えん"), "円")
+                .replace(Regex("(?<=[0-9])[ふぷ]ん"), "分"))
+                .map { it.value }.toList()
+            return tokens(source) == tokens(candidate)
+        }
+
+        private val protectedPattern = Regex(
+            """https?://[a-zA-Z0-9./?=%_&+#:~@-]+|`[^`]+`|[a-zA-Z_][a-zA-Z0-9_.:/@+-]*|[0-9]+(?:[.,:/-][0-9]+)*(?:時間|万円|[年月日時分秒円個人件倍回歳割%％])?|[〇零一二三四五六七八九十百千万億]+(?=[年月日時分秒円個人])|ない|ません|なかった|禁止|不要|不可"""
+        )
+
         fun acceptSmartEdit(source: String, candidate: String): String? {
             val cleaned = candidate
                 .trim()
@@ -147,11 +164,7 @@ class SpeechTextPostProcessor(
             if (candCoreLen !in minLen..maxLen) return null
 
             // 原文中の数字（時刻・日付・金額など）が勝手に別数字へ改ざんされていないか確認
-            val srcDigits = Regex("[0-9０-９]+").findAll(source).map { normalizeDigits(it.value) }.toList()
-            if (srcDigits.isNotEmpty()) {
-                val candNorm = normalizeDigits(cleaned)
-                if (srcDigits.any { it !in candNorm }) return null
-            }
+            if (!preservesFacts(source, cleaned)) return null
 
             // 原文が既に漢字を多く含む場合、無関係な文章への全面書き換えを防ぐ
             val srcKanji = source.filter { isKanji(it) }.toSet()

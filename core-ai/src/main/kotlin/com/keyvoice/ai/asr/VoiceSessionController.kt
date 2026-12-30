@@ -31,8 +31,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 data class VoiceConfiguration(
     val plan: RecognitionPlan,
+    val explicitPolish: (suspend (String, String) -> PolishResult)? = null,
     val autoPolish: Boolean = false,
-    val polish: suspend (String) -> PolishResult,
+    val polish: suspend (String, String) -> PolishResult,
 )
 
 sealed interface VoiceSessionState {
@@ -50,6 +51,8 @@ sealed interface VoiceSessionState {
         val rawText: String,
         val polishedText: String,
         val status: String = "認識完了",
+        val alternative: String = "",
+        val processingMillis: Long = 0,
         val wasPolished: Boolean = false,
     ) : VoiceSessionState
     data class Error(val message: String) : VoiceSessionState
@@ -97,12 +100,16 @@ class VoiceSessionController(
         stop = signal
         polishOnStopOverride = null
         recordJob = scope.launch {
+            var alternative = ""
+            var started = System.nanoTime()
             _state.value = VoiceSessionState.LoadingModel
             try {
                 val config = configuration()
                 val raw = if (replay == null) {
                     val saved = if (allowReplay) mutableListOf<FloatArray>() else null
-                    val result = capture(config.plan, signal, saved)
+                    val result = capture(config.plan, signal, saved, { started = System.nanoTime() }) {
+                        if (config.plan.preview) alternative = it
+                    }
                     ensureActive()
                     previous = saved
                     result
@@ -115,11 +122,15 @@ class VoiceSessionController(
                 }
                 ensureActive()
                 check(raw.any { it.isLetterOrDigit() }) { "音声を聞き取れませんでした。もう一度お試しください。" }
-                val shouldPolish = replay != null || (polishOnStopOverride ?: (autoPolishByDefault || config.autoPolish))
+                val shouldPolish = polishOnStopOverride ?: (replay != null || autoPolishByDefault || config.autoPolish)
                 val result = if (shouldPolish) {
                     _state.value = VoiceSessionState.Processing(raw)
                     try {
-                        config.polish(raw)
+                        if (polishOnStopOverride == true && config.explicitPolish != null) {
+                            config.explicitPolish.invoke(raw, alternative)
+                        } else {
+                            config.polish(raw, alternative)
+                        }
                     } catch (e: Exception) {
                         ensureActive()
                         PolishResult(raw, "整形失敗・原文")
@@ -139,6 +150,8 @@ class VoiceSessionController(
                     rawText = raw,
                     polishedText = result.text,
                     status = label,
+                    alternative = alternative.takeUnless { it == raw }.orEmpty(),
+                    processingMillis = (System.nanoTime() - started) / 1_000_000,
                     wasPolished = shouldPolish && result.text != raw,
                 )
             } catch (e: CancellationException) {
@@ -152,7 +165,7 @@ class VoiceSessionController(
         }
     }
 
-    private suspend fun capture(config: RecognitionPlan, signal: AtomicBoolean, saved: MutableList<FloatArray>?) = coroutineScope {
+    private suspend fun capture(config: RecognitionPlan, signal: AtomicBoolean, saved: MutableList<FloatArray>?, onRecorded: () -> Unit, onAlternate: (String) -> Unit) = coroutineScope {
         val loaded = CompletableDeferred<Unit>()
         // 最大60秒（約3.84 MB）。推論が遅くても録音側をブロックせず、停止後に残りを処理する。
         val chunks = Channel<FloatArray>(Channel.UNLIMITED)
@@ -160,6 +173,7 @@ class VoiceSessionController(
             loaded.await()
             try {
                 record(signal, chunks, saved)
+                onRecorded()
                 currentCoroutineContext().ensureActive()
                 _state.update { if (signal === stop) VoiceSessionState.Processing("") else it }
             } finally {
@@ -167,6 +181,7 @@ class VoiceSessionController(
             }
         }
         asrEngine.recognize(config, chunks, onLoaded = { loaded.complete(Unit) }) { text ->
+            onAlternate(text)
             _state.update { old ->
                 if (signal === stop && old is VoiceSessionState.Listening) old.copy(partialText = text) else old
             }

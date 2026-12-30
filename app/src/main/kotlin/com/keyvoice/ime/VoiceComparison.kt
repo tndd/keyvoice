@@ -58,9 +58,13 @@ fun VoiceComparison(policy: MemoryPolicy) {
     val session = remember(app) { app.voiceController(allowReplay = true, autoPolishByDefault = false) }
     val state by session.state.collectAsState()
     val results = remember { mutableStateListOf<VoiceSessionState.Ready>() }
+    var reference by remember { mutableStateOf("") }
+    var terms by remember { mutableStateOf("") }
     var permissionDenied by remember { mutableStateOf(false) }
     val owner = LocalLifecycleOwner.current
     fun clear() {
+        reference = ""
+        terms = ""
         session.cancelSession()
         results.clear()
         permissionDenied = false
@@ -86,6 +90,8 @@ fun VoiceComparison(policy: MemoryPolicy) {
         if (granted) {
             permissionDenied = false
             results.clear()
+            reference = ""
+            terms = ""
             session.startListening()
         } else {
             permissionDenied = true
@@ -215,6 +221,14 @@ fun VoiceComparison(policy: MemoryPolicy) {
                 }
             }
 
+            if (results.isNotEmpty()) {
+                androidx.compose.material3.OutlinedTextField(
+                    reference, { reference = it.take(512) }, label = { Text("正解文（任意）") },
+                )
+                androidx.compose.material3.OutlinedTextField(
+                    terms, { terms = it.take(160) }, label = { Text("固有名詞（読点区切り）") },
+                )
+            }
             results.forEachIndexed { idx, result ->
                 if (idx > 0) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -239,6 +253,12 @@ fun VoiceComparison(policy: MemoryPolicy) {
                         color = MaterialTheme.colorScheme.onSurface,
                         lineHeight = 20.sp,
                     )
+                    val score = remember(reference, terms, result) {
+                        VoiceScore.compare(reference, terms, result.rawText, result.polishedText)
+                    }
+                    Text("処理 ${result.processingMillis} ms$score", fontSize = 12.sp)
+                    androidx.compose.runtime.key(result) { CorrectionTrial(result.polishedText) }
+                    if (result.alternative.isNotBlank()) Text("逐次認識: ${result.alternative}", fontSize = 12.sp)
                     if (result.polishedText != result.rawText) {
                         Text(
                             text = "原文: ${result.rawText}",
@@ -249,5 +269,33 @@ fun VoiceComparison(policy: MemoryPolicy) {
                 }
             }
         }
+    }
+}
+
+/** 元の録音・認識結果に触れず、修正の負担を同じ画面で比較する。 */
+@Composable
+private fun CorrectionTrial(original: String) {
+    var draft by remember { mutableStateOf(original) }
+    var updates by remember { mutableStateOf(0) }
+    var start by remember { mutableStateOf<Long?>(null) }
+    var elapsed by remember { mutableStateOf<Long?>(null) }
+    if (start == null) {
+        TextButton(onClick = {
+            draft = original
+            updates = 0
+            elapsed = null
+            start = android.os.SystemClock.elapsedRealtime()
+        }) { Text("修正を計測") }
+    } else {
+        androidx.compose.material3.OutlinedTextField(
+            draft, { if (draft != it) { updates++; draft = it } }, label = { Text("修正用コピー") },
+        )
+        TextButton(onClick = {
+            elapsed = android.os.SystemClock.elapsedRealtime() - (start ?: 0L)
+            start = null
+        }) { Text("修正完了") }
+    }
+    elapsed?.let {
+        Text("修正 ${it}ms • 本文更新 ${updates}回 • 変更距離 ${VoiceScore.distance(original, draft)}", fontSize = 12.sp)
     }
 }

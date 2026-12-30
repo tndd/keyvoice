@@ -93,6 +93,7 @@ fun QwertyKeyboard(
     onDirectText: (String) -> Unit,
     onBackspace: () -> Unit,
     onSpace: () -> Unit,
+    edits: com.keyvoice.ime.ime.CorrectionSession,
     onEnter: () -> Unit,
     onShift: () -> Unit,
     onCycleLayout: () -> Unit,
@@ -264,6 +265,7 @@ fun QwertyKeyboard(
                                     .width(56.dp)
                                     .fillMaxHeight(),
                                 onClick = onToggleVoice,
+                                onHold = { edits.start(com.keyvoice.ime.ime.VoiceAction.COMMAND) },
                             ) {
                                 Icon(
                                     imageVector = KeyVoiceIcons.VoiceWave,
@@ -455,6 +457,7 @@ fun QwertyKeyboard(
                     .fillMaxHeight(),
                 shape = RoundedCornerShape(9.dp),
                 onClick = onToggleVoice,
+                onHold = { edits.start(com.keyvoice.ime.ime.VoiceAction.COMMAND) },
             ) {
                 Icon(
                     imageVector = KeyVoiceIcons.VoiceWave,
@@ -472,6 +475,7 @@ fun QwertyKeyboard(
                 background = if (hasComposing) colors.primaryContainer else colors.keyBackground,
                 pressedBackground = colors.keyPressed,
                 onClick = onSpace,
+                editing = edits,
             ) {
                 Text(
                     text = when {

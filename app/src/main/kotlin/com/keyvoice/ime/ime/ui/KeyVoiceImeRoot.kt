@@ -73,6 +73,7 @@ import kotlin.math.roundToInt
 @Composable
 fun KeyVoiceImeRoot(
     state: ImeUiState,
+    edits: com.keyvoice.ime.ime.CorrectionSession,
     darkTheme: Boolean,
     onFlickChar: (Char) -> Unit,
     onJapaneseSwipe: (path: List<SwipePoint>, keyCenters: Map<Int, SwipePoint>) -> Unit,
@@ -134,7 +135,13 @@ fun KeyVoiceImeRoot(
                 HorizontalDivider(color = colors.divider, thickness = 1.dp)
 
                 // キーボード表示時は上部ストリップを常に固定高（42dp）で確保し、打鍵による高さジャンプを防止
-                if (state.inputMode == InputMode.KEYBOARD) {
+                if (edits.action == null && edits.state != null) {
+                    CorrectionBar(edits)
+                } else if (edits.action != null) {
+                    Text(if (edits.action == com.keyvoice.ime.ime.VoiceAction.COMMAND) "編集指示を話してください" else "選んだ部分を話し直してください",
+                        color = colors.textPrimary, modifier = Modifier.padding(8.dp))
+                }
+                if (state.inputMode == InputMode.KEYBOARD && (edits.state == null || state.lastVoiceInsert != null)) {
                     val showCandidateStrip = state.candidates.isNotEmpty() || state.isLlmThinking
                     val selectionReconvert = state.selectionReconvert
                     val showSelectionStrip = !showCandidateStrip && selectionReconvert?.isVisible == true
@@ -220,7 +227,7 @@ fun KeyVoiceImeRoot(
                         )
                     }
 
-                    // Z Fold ワイド画面: 左 12キー ＋ 右 常時音声ドック
+                    // ワイド画面: 左 12キー ＋ 右 常時音声ドック
                     state.isWideScreen &&
                         state.wideLayoutMode == WideLayoutMode.FLICK_WITH_VOICE_DOCK &&
                         state.layoutMode == KeyboardLayoutMode.FLICK_12KEY -> {
@@ -241,6 +248,7 @@ fun KeyVoiceImeRoot(
                                 onBackspace = onBackspace,
                                 onMoveCursor = onMoveCursor,
                                 onSpace = onSpace,
+                                edits = edits,
                                 onEnter = onEnter,
                                 onCycleLayout = onCycleLayout,
                                 onSwitchNumpad = { onSwitchLayout(KeyboardLayoutMode.NUMPAD) },
@@ -294,6 +302,7 @@ fun KeyVoiceImeRoot(
                             onBackspace = onBackspace,
                             onMoveCursor = onMoveCursor,
                             onSpace = onSpace,
+                            edits = edits,
                             onEnter = onEnter,
                             onCycleLayout = onCycleLayout,
                             onSwitchNumpad = { onSwitchLayout(KeyboardLayoutMode.NUMPAD) },
@@ -333,6 +342,7 @@ fun KeyVoiceImeRoot(
                             onDirectText = onDirectText,
                             onBackspace = onBackspace,
                             onSpace = onSpace,
+                            edits = edits,
                             onEnter = onEnter,
                             onShift = onShift,
                             onCycleLayout = onCycleLayout,

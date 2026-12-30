@@ -44,7 +44,7 @@ class KanaKanjiConverter(
 
             // 2. 品詞接続コスト付き Viterbi による複合文節変換（2文字以上）
             if (reading.length >= 2) {
-                for (path in viterbiConvert(reading, nBest = 5)) {
+                for (path in viterbiConvert(reading, nBest = 5, fuzzy = request.enableFuzzy)) {
                     putCandidate(path)
                 }
             }
@@ -118,7 +118,10 @@ class KanaKanjiConverter(
         }
 
         return resultMap.values
-            .sortedBy { it.score }
+            .sortedBy {
+                val contextual = it.text.length >= 2 && request.precedingContext.contains(it.text)
+                it.score - (if (contextual) 1200 else 0)
+            }
             .take(request.maxCandidates)
     }
 
@@ -161,7 +164,7 @@ class KanaKanjiConverter(
      * 長文でも文節数ペナルティが青天井にならないよう上限を設け、
      * 予測変換や曖昧候補・リテラルに通常の文節変換が負ける現象を防ぐ。
      */
-    private fun viterbiConvert(reading: String, nBest: Int): List<Candidate> {
+    private fun viterbiConvert(reading: String, nBest: Int, fuzzy: Boolean): List<Candidate> {
         data class BeamNode(
             val text: String,
             val cost: Int,
@@ -179,10 +182,30 @@ class KanaKanjiConverter(
 
         for (i in 0 until n) {
             if (dp[i].isEmpty()) continue
-            val matches = dictionary.commonPrefixSearch(reading, i)
+            val matches = dictionary.commonPrefixSearch(reading, i).toMutableList()
+            // 読み全体が辞書にない場合も、文中の濁点・小書き・隣接フリックを拾う。
+            if (fuzzy && n in 4..36) {
+                val exactEnds = matches.map { it.first }
+                for (end in (i + 2)..minOf(n, i + 8)) {
+                    if (end in exactEnds) continue
+                    val part = reading.substring(i, end)
+                    val variants = dictionary.findReadingsByBaseKana(KanaUtils.toBaseKana(part))
+                    val alternatives = variants.asSequence().flatMap { dictionary.exactMatch(it).asSequence() }
+                        .sortedBy { it.cost }.take(2).map { it.copy(cost = it.cost + 2100) }.toList()
+                    if (alternatives.isNotEmpty()) matches.add(end to alternatives)
+                }
+                if (exactEnds.none { it >= i + 2 } && n - i >= 3) {
+                    val part = reading.substring(i, minOf(i + 4, n))
+                    val near = fuzzyMatcher.findFuzzyCandidates(part, "", 2)
+                        .mapNotNull { it.matchedReading }.distinct()
+                        .flatMap { dictionary.exactMatch(it).take(1) }
+                        .map { it.copy(cost = it.cost + 3600) }
+                    if (near.isNotEmpty()) matches.add(i + part.length to near)
+                }
+            }
 
             for ((end, entries) in matches) {
-                val topEntries = entries.take(3)
+                val topEntries = entries.sortedBy { it.cost - dictionary.userBoost(it.reading, it.surface) }.take(3)
                 for (entry in topEntries) {
                     val boost = dictionary.userBoost(entry.reading, entry.surface)
                     val baseWordCost = maxOf(600, entry.cost - boost)

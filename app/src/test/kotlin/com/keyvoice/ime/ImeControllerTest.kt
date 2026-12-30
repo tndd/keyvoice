@@ -429,4 +429,52 @@ class ImeControllerTest {
             controller.uiState.value.candidates.any { it.reading == "ありがとう" || it.text == "ありがとう" },
         )
     }
+
+    private fun kotlinx.coroutines.test.TestScope.setup(live: Boolean): Pair<ImeController, FakeBridge> {
+        val bridge = FakeBridge()
+        val controller = ImeController(
+            converter = KanaKanjiConverter(TrieDictionary.loadBundled()),
+            scope = this,
+            zenzConvert = { _, _ -> "日本" },
+        )
+        controller.editorBridge = bridge
+        controller.applySettings(KeyVoiceSettings(enableLiveConversion = live))
+        controller.updateCapabilities(asrReady = true, zenzReady = true)
+        controller.setLayoutMode(KeyboardLayoutMode.QWERTY_JP)
+        return controller to bridge
+    }
+
+    @Test
+    fun rejectsChangedTime() {
+        assertEquals(null, com.keyvoice.ai.llm.SpeechTextPostProcessor.acceptSmartEdit("明日3時に集合", "明日13時に集合"))
+    }
+
+    @Test
+    fun trailingNIsRenderedOnce() = runTest {
+        val (controller, bridge) = setup(true)
+        "nihon".forEach(controller::onQwertyChar)
+        advanceTimeBy(200)
+        val shown = bridge.composing
+        controller.onEnter()
+        assertEquals(bridge.committed.toString(), shown)
+    }
+
+    @Test
+    fun latePredictionKeepsSelection() = runTest {
+        val (controller, bridge) = setup(false)
+        "nihongo".forEach(controller::onQwertyChar)
+        controller.onSpace()
+        advanceTimeBy(200)
+        val state = controller.uiState.value
+        assertEquals(bridge.composing, state.candidates[state.selectedCandidateIndex].text)
+    }
+
+    @Test
+    fun candidateKeepsPendingConsonant() = runTest {
+        val (controller, bridge) = setup(false)
+        "nihong".forEach(controller::onQwertyChar)
+        val candidate = controller.uiState.value.candidates.first()
+        controller.onSelectCandidate(candidate)
+        assertEquals(candidate.text + "g", bridge.committed.toString() + bridge.composing)
+    }
 }

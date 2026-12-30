@@ -50,6 +50,7 @@ data class ImeUiState(
     val rawRomajiBuffer: String = "",
     val candidates: List<Candidate> = emptyList(),
     val isLlmThinking: Boolean = false,
+    val allowLearning: Boolean = true,
     val isPasswordField: Boolean = false,
     val shiftActive: Boolean = false,
     val voiceState: VoiceSessionState = VoiceSessionState.Idle,
@@ -59,10 +60,16 @@ data class ImeUiState(
     val zenzReady: Boolean = false,
     val asrReady: Boolean = false,
 ) {
+    val trailing: String get() = pendingRomaji.takeUnless { it == "n" }.orEmpty()
+    val lookupReading: String get() = composingKana + if (pendingRomaji == "n") "ん" else ""
+    val committedText: String get() = when {
+        (isCandidateCycling || isLiveConversionEnabled) && liveConvertedText.isNotEmpty() -> liveConvertedText + trailing
+        else -> lookupReading + trailing
+    }
     val displayComposing: String
         get() = when {
-            isCandidateCycling && liveConvertedText.isNotEmpty() -> liveConvertedText + pendingRomaji
-            isLiveConversionEnabled && liveConvertedText.isNotEmpty() -> liveConvertedText + pendingRomaji
+            isCandidateCycling && liveConvertedText.isNotEmpty() -> liveConvertedText + trailing
+            isLiveConversionEnabled && liveConvertedText.isNotEmpty() -> liveConvertedText + trailing
             else -> composingKana + pendingRomaji
         }
 
