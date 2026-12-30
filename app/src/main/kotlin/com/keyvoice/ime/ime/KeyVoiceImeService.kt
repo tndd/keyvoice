@@ -92,6 +92,12 @@ class KeyVoiceImeService :
     private val clipboard by lazy { getSystemService(android.content.ClipboardManager::class.java) }
     private var dropReleaseHaptic = false
     private var previewCursor: Int? = null
+    private val screenOnReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: android.content.Context?, intent: Intent?) {
+            clips.prune()
+            scheduleExpiry()
+        }
+    }
     private val clipListener = android.content.ClipboardManager.OnPrimaryClipChangedListener {
         if (isInputViewShown && voiceSettings.clipMinutes >= 0 && !controller.uiState.value.isPasswordField) {
             runCatching {
@@ -116,6 +122,12 @@ class KeyVoiceImeService :
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
 
         app = application as KeyVoiceApp
+        androidx.core.content.ContextCompat.registerReceiver(
+            this,
+            screenOnReceiver,
+            android.content.IntentFilter(Intent.ACTION_SCREEN_ON),
+            androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
         controller = ImeController(
             converter = app.converter,
             scope = serviceScope,
@@ -414,6 +426,7 @@ class KeyVoiceImeService :
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         clips.prune()
+        scheduleExpiry()
         clipboard.removePrimaryClipChangedListener(clipListener)
         clipboard.addPrimaryClipChangedListener(clipListener)
         refreshCapabilitiesAndScreen()
@@ -530,6 +543,7 @@ class KeyVoiceImeService :
     }
 
     override fun onDestroy() {
+        runCatching { unregisterReceiver(screenOnReceiver) }
         clipboard.removePrimaryClipChangedListener(clipListener)
         clips.clear()
         voiceController.close()
