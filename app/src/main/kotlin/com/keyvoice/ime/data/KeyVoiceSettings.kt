@@ -38,6 +38,7 @@ data class KeyVoiceSettings(
     val enableLiveConversion: Boolean = true,
     val enableFuzzyTyping: Boolean = true,
     val enableZenzLlm: Boolean = true,
+    val enableEnglishSwipe: Boolean = true,
     val asr: ModelId? = null,
     val preview: Boolean = false,
     val useVad: Boolean = true,

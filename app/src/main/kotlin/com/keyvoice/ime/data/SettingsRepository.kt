@@ -20,6 +20,7 @@ class SettingsRepository(private val context: Context) {
         val ENABLE_LIVE_CONVERSION = booleanPreferencesKey("enable_live_conversion")
         val ENABLE_FUZZY = booleanPreferencesKey("enable_fuzzy")
         val ENABLE_ZENZ_LLM = booleanPreferencesKey("enable_zenz_llm")
+        val ENABLE_ENGLISH_SWIPE = booleanPreferencesKey("enable_english_swipe")
         val ASR = stringPreferencesKey("asr")
         val POLISH = stringPreferencesKey("polish")
         val VAD = booleanPreferencesKey("voice_vad")
@@ -40,6 +41,7 @@ class SettingsRepository(private val context: Context) {
             enableLiveConversion = prefs[Keys.ENABLE_LIVE_CONVERSION] ?: true,
             enableFuzzyTyping = prefs[Keys.ENABLE_FUZZY] ?: true,
             enableZenzLlm = prefs[Keys.ENABLE_ZENZ_LLM] ?: true,
+            enableEnglishSwipe = prefs[Keys.ENABLE_ENGLISH_SWIPE] ?: true,
             asr = ModelId.entries.find { it.isAsr && it.id == prefs[Keys.ASR] },
             polish = PolishMode.entries.find { it.name == prefs[Keys.POLISH] } ?: PolishMode.RAW,
             useVad = prefs[Keys.VAD] ?: true,
@@ -66,6 +68,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.ENABLE_LIVE_CONVERSION] = updated.enableLiveConversion
             prefs[Keys.ENABLE_FUZZY] = updated.enableFuzzyTyping
             prefs[Keys.ENABLE_ZENZ_LLM] = updated.enableZenzLlm
+            prefs[Keys.ENABLE_ENGLISH_SWIPE] = updated.enableEnglishSwipe
             prefs[Keys.ASR] = updated.asr?.id.orEmpty()
             prefs[Keys.POLISH] = updated.polish.name
             prefs[Keys.VAD] = updated.useVad

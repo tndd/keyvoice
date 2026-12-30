@@ -1,7 +1,9 @@
 package com.keyvoice.ime
 
 import com.keyvoice.converter.CandidateSource
+import com.keyvoice.converter.EnglishSwipeDecoder
 import com.keyvoice.converter.KanaKanjiConverter
+import com.keyvoice.converter.SwipePoint
 import com.keyvoice.converter.TrieDictionary
 import com.keyvoice.ime.data.KeyVoiceSettings
 import com.keyvoice.ime.data.KeyboardLayoutMode
@@ -175,5 +177,54 @@ class ImeControllerTest {
 
         assertEquals("abc", bridge.committed.toString())
         assertTrue("LLM must not be called in password field", !llmCalled)
+    }
+
+    @Test
+    fun englishSwipeCommitsWordAutoSpacesAndReplacesOnCandidateSelection() = runTest {
+        val converter = KanaKanjiConverter(TrieDictionary.loadBundled())
+        val bridge = FakeBridge()
+        val controller = ImeController(converter = converter, scope = this)
+        controller.editorBridge = bridge
+        controller.applySettings(KeyVoiceSettings(enableEnglishSwipe = true))
+        controller.setLayoutMode(KeyboardLayoutMode.QWERTY_EN)
+
+        fun pathFor(word: String): List<SwipePoint> {
+            val centers = EnglishSwipeDecoder.DEFAULT_KEY_CENTERS
+            val out = mutableListOf<SwipePoint>()
+            for (ch in word) {
+                val target = centers.getValue(ch)
+                if (out.isNotEmpty()) {
+                    val prev = out.last()
+                    for (k in 1..3) {
+                        val t = k / 3f
+                        out.add(SwipePoint(prev.x + (target.x - prev.x) * t, prev.y + (target.y - prev.y) * t))
+                    }
+                } else {
+                    out.add(target)
+                }
+            }
+            return out
+        }
+
+        // Shift オンで先頭大文字化
+        controller.toggleShift()
+        controller.onEnglishSwipe(pathFor("hello"))
+        assertEquals("Hello", bridge.committed.toString())
+        assertTrue(controller.uiState.value.candidates.isNotEmpty())
+
+        // 2語目は自動でスペース挿入
+        controller.onEnglishSwipe(pathFor("world"))
+        assertEquals("Hello world", bridge.committed.toString())
+
+        // 代替候補タップで直前のスワイプ単語を差し替え
+        val alt = controller.uiState.value.candidates.getOrNull(1)
+        if (alt != null) {
+            controller.onSelectCandidate(alt)
+            assertEquals("Hello ${alt.text}", bridge.committed.toString())
+        }
+
+        // スワイプ直後の Backspace は直前のスワイプ単語＋自動スペースをまとめて戻す
+        controller.onBackspace()
+        assertEquals("Hello", bridge.committed.toString())
     }
 }

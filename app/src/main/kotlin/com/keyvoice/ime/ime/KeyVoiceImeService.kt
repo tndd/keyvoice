@@ -71,6 +71,7 @@ class KeyVoiceImeService :
         controller = ImeController(
             converter = app.converter,
             scope = serviceScope,
+            englishSwipeDecoder = app.englishSwipeDecoder,
             zenzConvert = { reading, leftCtx ->
                 app.llmEngine.convertWithZenz(reading, leftCtx)
             },

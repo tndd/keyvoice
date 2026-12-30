@@ -4,9 +4,11 @@ import com.keyvoice.ai.asr.VoiceSessionState
 import com.keyvoice.converter.Candidate
 import com.keyvoice.converter.CandidateSource
 import com.keyvoice.converter.ConversionRequest
+import com.keyvoice.converter.EnglishSwipeDecoder
 import com.keyvoice.converter.KanaKanjiConverter
 import com.keyvoice.converter.KanaUtils
 import com.keyvoice.converter.RomajiConverter
+import com.keyvoice.converter.SwipePoint
 import com.keyvoice.ime.data.KeyVoiceSettings
 import com.keyvoice.ime.data.KeyboardLayoutMode
 import kotlinx.coroutines.CoroutineScope
@@ -35,6 +37,7 @@ interface ImeEditorBridge {
 class ImeController(
     private val converter: KanaKanjiConverter,
     private val scope: CoroutineScope,
+    private val englishSwipeDecoder: EnglishSwipeDecoder = EnglishSwipeDecoder.loadBundled(),
     private val zenzConvert: suspend (reading: String, leftContext: String) -> String? = { _, _ -> null },
     private val onPersistHistory: suspend () -> Unit = {},
 ) {
@@ -44,6 +47,8 @@ class ImeController(
     var editorBridge: ImeEditorBridge? = null
     private var currentSettings: KeyVoiceSettings = KeyVoiceSettings()
     private var llmJob: Job? = null
+    private var lastSwipeInsertedLength: Int = 0
+    private var lastSwipePrependedSpace: Boolean = false
 
     fun applySettings(settings: KeyVoiceSettings) {
         currentSettings = settings
@@ -51,6 +56,7 @@ class ImeController(
             state.copy(
                 wideLayoutMode = settings.wideLayout,
                 isLiveConversionEnabled = settings.enableLiveConversion,
+                isEnglishSwipeEnabled = settings.enableEnglishSwipe && !state.isPasswordField,
             )
         }
     }
@@ -89,6 +95,7 @@ class ImeController(
                 layoutMode = initialLayout,
                 isPasswordField = isPassword,
                 isLiveConversionEnabled = currentSettings.enableLiveConversion && !isPassword,
+                isEnglishSwipeEnabled = currentSettings.enableEnglishSwipe && !isPassword,
                 shiftActive = false,
             )
         }
@@ -159,6 +166,7 @@ class ImeController(
      * QWERTY（ローマ字日本語 / 英数）からの文字入力。
      */
     fun onQwertyChar(ch: Char) {
+        clearSwipeState()
         val state = _uiState.value
         if (state.isPasswordField || state.layoutMode == KeyboardLayoutMode.QWERTY_EN || state.layoutMode == KeyboardLayoutMode.SYMBOLS) {
             val out = if (state.shiftActive && ch.isLetter()) ch.uppercaseChar() else ch
@@ -189,9 +197,56 @@ class ImeController(
     }
 
     /**
+     * QWERTY 英字モードでのスワイプ（グライド）入力を確定し、代替候補を候補バーへ表示する。
+     */
+    fun onEnglishSwipe(
+        path: List<SwipePoint>,
+        keyCenters: Map<Char, SwipePoint> = EnglishSwipeDecoder.DEFAULT_KEY_CENTERS,
+    ) {
+        val state = _uiState.value
+        if (state.isPasswordField || !currentSettings.enableEnglishSwipe || state.layoutMode != KeyboardLayoutMode.QWERTY_EN) {
+            return
+        }
+        val decoded = englishSwipeDecoder.decode(path, keyCenters, maxCandidates = 6)
+        if (decoded.isEmpty()) return
+
+        val capitalize = state.shiftActive
+        val formattedCandidates = decoded.map { cand ->
+            val word = if (capitalize) cand.text.replaceFirstChar { it.uppercaseChar() } else cand.text
+            cand.copy(text = word)
+        }
+        val topWord = formattedCandidates.first().text
+        val preceding = editorBridge?.getPrecedingContext(1).orEmpty()
+        val needSpace = preceding.isNotEmpty() && !preceding.last().isWhitespace() && preceding.last() !in "([{\"'"
+        val commitStr = if (needSpace) " $topWord" else topWord
+        editorBridge?.commitText(commitStr)
+        lastSwipeInsertedLength = topWord.length
+        lastSwipePrependedSpace = needSpace
+
+        _uiState.update {
+            it.copy(
+                shiftActive = false,
+                candidates = formattedCandidates,
+                selectedCandidateIndex = 0,
+            )
+        }
+    }
+
+    private fun clearSwipeState() {
+        if (lastSwipeInsertedLength > 0 || _uiState.value.candidates.any { it.reading == EnglishSwipeDecoder.SWIPE_READING_TAG }) {
+            lastSwipeInsertedLength = 0
+            lastSwipePrependedSpace = false
+            if (!_uiState.value.hasComposing) {
+                _uiState.update { it.copy(candidates = emptyList(), selectedCandidateIndex = 0) }
+            }
+        }
+    }
+
+    /**
      * 記号や句読点の直接入力。未確定文字列があればライブ変換結果ごと先に確定する。
      */
     fun onDirectText(text: String) {
+        clearSwipeState()
         if (_uiState.value.hasComposing) {
             commitCurrentComposing()
         }
@@ -201,6 +256,12 @@ class ImeController(
     fun onBackspace() {
         val state = _uiState.value
         if (!state.hasComposing) {
+            if (lastSwipeInsertedLength > 0) {
+                val deleteCount = lastSwipeInsertedLength + if (lastSwipePrependedSpace) 1 else 0
+                repeat(deleteCount) { editorBridge?.deleteBackward() }
+                clearSwipeState()
+                return
+            }
             editorBridge?.deleteBackward()
             return
         }
@@ -254,12 +315,14 @@ class ImeController(
                 }
             }
         } else {
+            clearSwipeState()
             val spaceChar = if (state.layoutMode == KeyboardLayoutMode.QWERTY_EN) " " else "　"
             editorBridge?.commitText(spaceChar)
         }
     }
 
     fun onEnter() {
+        clearSwipeState()
         if (_uiState.value.hasComposing) {
             commitCurrentComposing()
         } else {
@@ -289,6 +352,16 @@ class ImeController(
 
     fun onSelectCandidate(candidate: Candidate) {
         val state = _uiState.value
+        if (candidate.reading == EnglishSwipeDecoder.SWIPE_READING_TAG) {
+            if (lastSwipeInsertedLength > 0) {
+                repeat(lastSwipeInsertedLength) { editorBridge?.deleteBackward() }
+                editorBridge?.commitText(candidate.text)
+                lastSwipeInsertedLength = candidate.text.length
+            }
+            val selectedIdx = state.candidates.indexOfFirst { it.text == candidate.text }.coerceAtLeast(0)
+            _uiState.update { it.copy(selectedCandidateIndex = selectedIdx) }
+            return
+        }
         llmJob?.cancel()
         editorBridge?.commitText(candidate.text)
         if (!state.isPasswordField && candidate.reading.isNotEmpty()) {
@@ -299,6 +372,7 @@ class ImeController(
     }
 
     fun commitVoiceResult(text: String) {
+        clearSwipeState()
         if (text.isBlank()) return
         if (_uiState.value.hasComposing) {
             commitCurrentComposing()
@@ -330,6 +404,8 @@ class ImeController(
 
     private fun clearComposingInternal(commitToEditor: Boolean) {
         llmJob?.cancel()
+        lastSwipeInsertedLength = 0
+        lastSwipePrependedSpace = false
         if (!commitToEditor) {
             editorBridge?.setComposingText("")
         }
