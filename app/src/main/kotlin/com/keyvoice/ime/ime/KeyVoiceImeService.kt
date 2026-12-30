@@ -659,12 +659,22 @@ class KeyVoiceImeService :
             return anchor?.visualTarget(text, start, offset, direction)
         }
 
-        // 確定済みなら入力先のレイアウトに上下移動を委ねる。
+        // 確定済みなら入力先のレイアウトに上下移動を委ねる。単一行や先頭・末尾ではフォーカス外れを防ぐ。
         override fun moveLine(direction: Int) {
             val ic = editor ?: return
+            val inputType = currentInputEditorInfo?.inputType ?: 0
+            if (direction == 0 || ((inputType and InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_TEXT &&
+                    (inputType and InputType.TYPE_TEXT_FLAG_MULTI_LINE) == 0)) return
+            val boundary = if (controller.uiState.value.isPasswordField) null else ic.snapshot(1, 1)
+            if (!shouldSendVerticalMove(inputType, direction, boundary?.cursor, boundary?.let { it.after(1).isEmpty() })) return
             val key = if (direction < 0) KeyEvent.KEYCODE_DPAD_UP else KeyEvent.KEYCODE_DPAD_DOWN
-            if (ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, key))) {
-                ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, key))
+            val now = android.os.SystemClock.uptimeMillis()
+            val down = KeyEvent(now, now, KeyEvent.ACTION_DOWN, key, 0, 0,
+                android.view.KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, android.view.InputDevice.SOURCE_DPAD)
+            if (ic.sendKeyEvent(down)) {
+                val up = KeyEvent(now, now, KeyEvent.ACTION_UP, key, 0, 0,
+                    android.view.KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, android.view.InputDevice.SOURCE_DPAD)
+                ic.sendKeyEvent(up)
             } else relocate(direction, true)
         }
         override fun moveCursor(delta: Int) = relocate(delta, false)

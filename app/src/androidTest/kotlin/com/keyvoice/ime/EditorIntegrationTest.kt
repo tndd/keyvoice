@@ -52,6 +52,14 @@ class EditorIntegrationTest {
             .build()
         assertEquals(1, mixed.visualTarget("あいうえ", 0, 3, -1))
         assertEquals(null, mixed.visualTarget("あいうえ", 0, 3, 1))
+
+        val single = android.text.InputType.TYPE_CLASS_TEXT
+        val multi = single or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+        assertEquals(false, com.keyvoice.ime.ime.shouldSendVerticalMove(single, -1, 3, false))
+        assertEquals(false, com.keyvoice.ime.ime.shouldSendVerticalMove(multi, -1, 0, false))
+        assertEquals(false, com.keyvoice.ime.ime.shouldSendVerticalMove(multi, 1, 10, true))
+        assertEquals(true, com.keyvoice.ime.ime.shouldSendVerticalMove(multi, -1, 3, false))
+        assertEquals(true, com.keyvoice.ime.ime.shouldSendVerticalMove(multi, 1, 3, false))
     }
 
     @Test fun migrationAndPanelSwitches() = runBlocking {

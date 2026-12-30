@@ -46,3 +46,13 @@ internal fun CursorAnchorInfo.visualTarget(text: String, start: Int, offset: Int
     }
     return best.takeIf { it >= 0 }
 }
+
+/** 単一行や文書端で DPAD 上下を送ると入力欄外へフォーカスが外れるため抑止する。 */
+internal fun shouldSendVerticalMove(inputType: Int, direction: Int, cursor: Int?, atEnd: Boolean?): Boolean {
+    if (direction == 0) return false
+    val isTextClass = (inputType and android.text.InputType.TYPE_MASK_CLASS) == android.text.InputType.TYPE_CLASS_TEXT
+    if (isTextClass && (inputType and android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE) == 0) return false
+    if (direction < 0 && cursor == 0) return false
+    if (direction > 0 && atEnd == true) return false
+    return true
+}
