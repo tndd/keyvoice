@@ -43,8 +43,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.lerp
@@ -585,22 +585,7 @@ private fun FlickKeyButton(
         when {
             direction != null -> {
                 if (direction != FlickDirection.CENTER) {
-                    Canvas(Modifier.matchParentSize()) {
-                        // 指で中央が隠れてもキーの縁に方向を残す。
-                        val horizontal = direction.x != 0
-                        val band = (if (horizontal) size.width else size.height) * 0.16f
-                        drawRect(
-                            colors.primaryAccent,
-                            topLeft = Offset(
-                                if (direction.x > 0) size.width - band else 0f,
-                                if (direction.y > 0) size.height - band else 0f,
-                            ),
-                            size = Size(
-                                if (horizontal) band else size.width,
-                                if (horizontal) size.height else band,
-                            ),
-                        )
-                    }
+                    FlickTriangle(direction, Modifier.matchParentSize())
                 }
                 Text(
                     text = spec.charFor(direction).toString(),
@@ -619,6 +604,41 @@ private fun FlickKeyButton(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun FlickTriangle(direction: FlickDirection, modifier: Modifier) {
+    val colors = KeyVoiceColors
+    val fill = if (colors.isDark) colors.primaryAccent else lerp(colors.primaryAccent, colors.keyPressed, 0.25f)
+    val path = remember { Path() }
+    Canvas(modifier) {
+        // 選択方向の辺を底辺にし、直線を残して三つの頂点だけを丸める。
+        val inset = 3.dp.toPx()
+        val halfWidth = center.x - inset
+        val halfHeight = center.y - inset
+        val base = center + Offset(direction.x * halfWidth, direction.y * halfHeight)
+        val side = Offset(direction.y * halfWidth, -direction.x * halfHeight)
+        val a = base - side
+        val b = base + side
+        val cut = 4.dp.toPx()
+        fun toward(from: Offset, to: Offset): Offset {
+            val delta = to - from
+            return from + delta * (cut / delta.getDistance())
+        }
+        fun corner(previous: Offset, point: Offset, next: Offset) {
+            val start = toward(point, previous)
+            val end = toward(point, next)
+            path.lineTo(start.x, start.y)
+            path.quadraticTo(point.x, point.y, end.x, end.y)
+        }
+        path.reset()
+        path.moveTo(base.x, base.y)
+        corner(base, b, center)
+        corner(b, center, a)
+        corner(center, a, base)
+        path.close()
+        drawPath(path, fill)
     }
 }
 
