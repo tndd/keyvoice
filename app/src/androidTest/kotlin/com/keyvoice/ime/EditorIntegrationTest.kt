@@ -11,6 +11,7 @@ import com.keyvoice.ime.ime.EditorHistory
 import com.keyvoice.ime.ime.EditorConnection
 import android.view.inputmethod.*
 import com.keyvoice.ime.ime.step
+import com.keyvoice.ime.ime.visualTarget
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -24,6 +25,22 @@ import java.io.File
 
 class EditorIntegrationTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
+
+    @Test fun visualRowsRejectStaleOrMissingBounds() {
+        val builder = CursorAnchorInfo.Builder().setMatrix(android.graphics.Matrix())
+            .setComposingText(10, "あいうえ").setSelectionRange(13, 13)
+            .setInsertionMarkerLocation(20f, 30f, 52f, 60f, 1)
+        assertEquals(null, builder.build().visualTarget("あいうえ", 10, 3, -1))
+        repeat(4) {
+            val x = it % 2 * 20f
+            val y = it / 2 * 30f
+            builder.addCharacterBounds(10 + it, x, y, x + 20, y + 30, 1)
+        }
+        val info = builder.build()
+        assertEquals(1, info.visualTarget("あいうえ", 10, 3, -1))
+        assertEquals(null, info.visualTarget("あいうえ", 10, 2, -1))
+        assertEquals(null, info.visualTarget("別の文字", 10, 3, -1))
+    }
 
     @Test fun migrationAndPanelSwitches() = runBlocking {
         val context = instrumentation.targetContext
