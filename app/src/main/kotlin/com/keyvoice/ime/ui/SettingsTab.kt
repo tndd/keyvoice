@@ -227,6 +227,9 @@ fun SettingsTab(
                         color = MaterialTheme.colorScheme.secondary,
                     )
                 }
+                androidx.compose.material3.TextButton(onClick = {
+                    onUpdate { it.copy(repeatDelayMs = 800) }
+                }) { Text("反復開始を標準に戻す") }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 SubsectionLabel("フリックガイド")
                 DialAdjuster("表示まで", settings.guideDelayMs, 0..1500, "ms", step = 50) { n -> onUpdate { it.copy(guideDelayMs = n) } }

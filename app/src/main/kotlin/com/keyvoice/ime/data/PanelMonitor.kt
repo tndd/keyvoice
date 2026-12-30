@@ -1,7 +1,13 @@
 package com.keyvoice.ime.data
 
 import android.content.Context
+import android.hardware.display.DisplayManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.view.Display
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 
 // ウィンドウ幅は分割表示でも変化する。対応端末の物理パネルの縦横比のみ使用する。
 internal fun panel(model: String, width: Int, height: Int): String {
@@ -14,21 +20,28 @@ internal fun panel(model: String, width: Int, height: Int): String {
     }
 }
 
-// Application と同じ寿命で既定ディスプレイだけを監視する。
-internal class PanelMonitor(context: Context) {
+// 既定ディスプレイだけを監視する。不要時は close() で解除できる。
+internal class PanelMonitor(context: Context) : AutoCloseable {
+    private val manager = context.getSystemService(DisplayManager::class.java)
     private val detectedPanel = MutableStateFlow("")
-    val currentPanel: kotlinx.coroutines.flow.StateFlow<String> = detectedPanel
+    val currentPanel: StateFlow<String> = detectedPanel
+    private val listener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(id: Int) { if (id == Display.DEFAULT_DISPLAY) refresh() }
+        override fun onDisplayRemoved(id: Int) { if (id == Display.DEFAULT_DISPLAY) refresh() }
+        override fun onDisplayChanged(id: Int) { if (id == Display.DEFAULT_DISPLAY) refresh() }
+    }
+
     init {
-        val manager = context.getSystemService(android.hardware.display.DisplayManager::class.java)
-        fun refresh() {
-            val mode = manager.getDisplay(android.view.Display.DEFAULT_DISPLAY)?.mode
-            detectedPanel.value = if (mode == null) "" else panel(android.os.Build.MODEL, mode.physicalWidth, mode.physicalHeight)
-        }
         refresh()
-        manager.registerDisplayListener(object : android.hardware.display.DisplayManager.DisplayListener {
-            override fun onDisplayAdded(id: Int) = refresh()
-            override fun onDisplayRemoved(id: Int) = refresh()
-            override fun onDisplayChanged(id: Int) = refresh()
-        }, android.os.Handler(android.os.Looper.getMainLooper()))
+        manager.registerDisplayListener(listener, Handler(Looper.getMainLooper()))
+    }
+
+    private fun refresh() {
+        val mode = manager.getDisplay(Display.DEFAULT_DISPLAY)?.mode
+        detectedPanel.value = if (mode == null) "" else panel(Build.MODEL, mode.physicalWidth, mode.physicalHeight)
+    }
+
+    override fun close() {
+        manager.unregisterDisplayListener(listener)
     }
 }

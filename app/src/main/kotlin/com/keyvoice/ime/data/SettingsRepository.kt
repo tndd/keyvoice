@@ -23,7 +23,7 @@ private val Context.keyVoiceDataStore by preferencesDataStore(name = "keyvoice_s
 class SettingsRepository(
     context: Context,
     private val store: androidx.datastore.core.DataStore<androidx.datastore.preferences.core.Preferences> = context.keyVoiceDataStore,
-    private val currentPanel: kotlinx.coroutines.flow.StateFlow<String> = PanelMonitor(context).currentPanel,
+    private val currentPanel: kotlinx.coroutines.flow.StateFlow<String> = kotlinx.coroutines.flow.MutableStateFlow(""),
 ) {
 
     private object Keys {
