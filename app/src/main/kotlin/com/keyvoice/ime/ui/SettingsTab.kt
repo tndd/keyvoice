@@ -327,15 +327,14 @@ private fun KeyboardHeightAdjuster(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (displayPercent != KeyboardHeightLevel.DEFAULT_PERCENT) {
-                TextButton(
-                    onClick = {
-                        draftPercent = KeyboardHeightLevel.DEFAULT_PERCENT.toFloat()
-                        onCommitPercent(KeyboardHeightLevel.DEFAULT_PERCENT)
-                    },
-                ) {
-                    Text("標準に戻す", fontSize = 12.sp)
-                }
+            TextButton(
+                enabled = displayPercent != KeyboardHeightLevel.DEFAULT_PERCENT,
+                onClick = {
+                    draftPercent = KeyboardHeightLevel.DEFAULT_PERCENT.toFloat()
+                    onCommitPercent(KeyboardHeightLevel.DEFAULT_PERCENT)
+                },
+            ) {
+                Text("標準に戻す", fontSize = 12.sp)
             }
         }
 
