@@ -32,17 +32,22 @@ internal fun panel(model: String, width: Int, height: Int): String {
 
 private val Context.keyVoiceDataStore by preferencesDataStore(name = "keyvoice_settings")
 
-class SettingsRepository(private val context: Context) {
+class SettingsRepository(
+    private val context: Context,
+    private val store: androidx.datastore.core.DataStore<androidx.datastore.preferences.core.Preferences> = context.keyVoiceDataStore,
+    private val panelOverride: kotlinx.coroutines.flow.StateFlow<String>? = null,
+) {
 
-    private val currentPanel = MutableStateFlow("")
+    private val detectedPanel = MutableStateFlow("")
+    private val currentPanel = panelOverride ?: detectedPanel
     init {
         val manager = context.getSystemService(android.hardware.display.DisplayManager::class.java)
         fun refresh() {
             val mode = manager.getDisplay(android.view.Display.DEFAULT_DISPLAY)?.mode
-            currentPanel.value = if (mode == null) "" else panel(android.os.Build.MODEL, mode.physicalWidth, mode.physicalHeight)
+            detectedPanel.value = if (mode == null) "" else panel(android.os.Build.MODEL, mode.physicalWidth, mode.physicalHeight)
         }
         refresh()
-        manager.registerDisplayListener(object : android.hardware.display.DisplayManager.DisplayListener {
+        if (panelOverride == null) manager.registerDisplayListener(object : android.hardware.display.DisplayManager.DisplayListener {
             override fun onDisplayAdded(id: Int) = refresh()
             override fun onDisplayRemoved(id: Int) = refresh()
             override fun onDisplayChanged(id: Int) = refresh()
@@ -74,7 +79,7 @@ class SettingsRepository(private val context: Context) {
         val USER_HISTORY = stringPreferencesKey("user_history_tsv")
     }
 
-    val settingsFlow: Flow<KeyVoiceSettings> = context.keyVoiceDataStore.data.combine(currentPanel) { prefs, screen -> readSettings(prefs, screen) }
+    val settingsFlow: Flow<KeyVoiceSettings> = store.data.combine(currentPanel) { prefs, screen -> readSettings(prefs, screen) }
 
     private fun readSettings(prefs: androidx.datastore.preferences.core.Preferences, screen: String): KeyVoiceSettings {
         val migrated = prefs[Keys.NEW_SCALE] == true
@@ -127,7 +132,7 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun update(transform: (KeyVoiceSettings) -> KeyVoiceSettings) {
         val screen = currentPanel.value
-        context.keyVoiceDataStore.edit { prefs ->
+        store.edit { prefs ->
             val previous = readSettings(prefs, screen)
             val updated = transform(previous)
             fun save(prefix: String, value: KeyVoiceSettings) {
@@ -168,7 +173,7 @@ class SettingsRepository(private val context: Context) {
     }
 
     suspend fun loadUserHistory(): List<Triple<String, String, Int>> {
-        val raw = context.keyVoiceDataStore.data.first()[Keys.USER_HISTORY].orEmpty()
+        val raw = store.data.first()[Keys.USER_HISTORY].orEmpty()
         if (raw.isBlank()) return emptyList()
         return raw.lineSequence().mapNotNull { line ->
             val parts = line.split('\t')
@@ -186,7 +191,7 @@ class SettingsRepository(private val context: Context) {
             .sortedByDescending { it.third }
             .take(500)
             .joinToString("\n") { (r, s, c) -> "$r\t$s\t$c" }
-        context.keyVoiceDataStore.edit { prefs ->
+        store.edit { prefs ->
             prefs[Keys.USER_HISTORY] = serialized
         }
     }
