@@ -70,6 +70,10 @@ class VoiceModelsTest {
     fun voiceCommandAndContext() = runBlocking {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as KeyVoiceApp
         assumeTrue(app.modelManager.isInstalled(ModelId.LFM_JP))
+        val choices = listOf("試料", "資料")
+        val chosen = app.llmEngine.chooseCandidate(choices, "会議の", "を送って", ModelId.LFM_JP)
+        Log.i("VoiceTest", "文脈選択 $chosen")
+        assertTrue(chosen in choices)
         val revised = app.llmEngine.editByVoice("資料を送って", "丁寧にして", ModelId.LFM_JP)
         Log.i("VoiceTest", "敬語の提案 $revised")
         assertTrue(!revised.isNullOrBlank())

@@ -32,6 +32,7 @@ interface ImeEditorBridge {
     fun deleteBackward()
     fun sendEnterAction()
     fun getPrecedingContext(maxChars: Int = 32): String
+    fun selectionMatches(expected: String): Boolean = true
     fun selected(): String = ""
     fun following(): String = ""
     fun moveCursor(delta: Int) {}
@@ -65,7 +66,10 @@ class ImeController(
     private var currentSettings: KeyVoiceSettings = KeyVoiceSettings()
     private var llmJob: Job? = null
     private var voicePolishJob: Job? = null
-    private var selectionJob: Job? = null
+    private val selection = SelectionReconverter(
+        _uiState, scope, converter, { editorBridge }, { currentSettings },
+        zenzConvertCandidates, reconvertSelectionLlm, ::replacePrecedingExact, onPersistHistory,
+    )
     private var lastSwipeInsertedLength: Int = 0
     private var lastSwipePrependedSpace: Boolean = false
 
@@ -167,7 +171,6 @@ class ImeController(
     fun finishCompositionForEdit() {
         val current = _uiState.value
         if (!current.hasComposing) return
-        if (!current.isCandidateCycling && !current.isLiveConversionEnabled && current.candidates.isNotEmpty()) onSpace()
         commitCurrentComposing(explicitCommit = false)
     }
 
@@ -642,177 +645,13 @@ class ImeController(
         }
     }
 
-    /**
-     * 任意アプリ上でユーザーがテキストを範囲選択した際に呼び出される。
-     * コピペ目的の選択だけで巨大な LFM モデルが勝手に起動しないよう、
-     * ここでは軽量な辞書候補のみ即表示し、LLM 再変換はユーザーの明示タップ（triggerSelectionLlmReconvert）で実行する。
-     */
-    fun onEditorSelectionChanged(
-        selectedText: String,
-        leftContext: String = "",
-        rightContext: String = "",
-    ) {
-        val state = _uiState.value
-        if (state.isPasswordField || state.hasComposing) {
-            clearSelectionReconvert()
-            return
-        }
+    fun onEditorSelectionChanged(selectedText: String, leftContext: String = "", rightContext: String = "") =
+        selection.onEditorSelectionChanged(selectedText, leftContext, rightContext)
 
-        val trimmed = selectedText.trim()
-        if (trimmed.isEmpty() || trimmed.length > 80) {
-            selectionJob?.cancel()
-            _uiState.update { cur ->
-                val prev = cur.selectionReconvert
-                if (prev?.undoOriginal != null) {
-                    cur.copy(
-                        selectionReconvert = SelectionReconvertState(
-                            undoOriginal = prev.undoOriginal,
-                            undoReplaced = prev.undoReplaced,
-                        )
-                    )
-                } else {
-                    cur.copy(selectionReconvert = null)
-                }
-            }
-            return
-        }
-
-        state.selectionReconvert?.let { if (it.selectedText == selectedText && it.leftContext == leftContext && it.rightContext == rightContext) return }
-
-        selectionJob?.cancel()
-        val isPureKana = isPureJapaneseKana(trimmed)
-        val reading = if (isPureKana) KanaUtils.katakanaToHiragana(trimmed) else ""
-
-        val immediateCandidates = if (isPureKana && reading.isNotEmpty()) {
-            converter.convert(
-                ConversionRequest(
-                    reading = reading,
-                    enableFuzzy = currentSettings.enableFuzzyTyping,
-                    maxCandidates = 10,
-                )
-            ).filter { it.text != trimmed }
-        } else {
-            emptyList()
-        }
-
-        _uiState.update {
-            it.copy(
-                selectionReconvert = SelectionReconvertState(
-                    selectedText = selectedText,
-                    leftContext = leftContext,
-                    rightContext = rightContext,
-                    candidates = immediateCandidates,
-                    isThinking = false,
-                    hasTriggeredLlm = false,
-                )
-            )
-        }
-    }
-
-    /**
-     * 選択再変換ストリップ上の「AI再変換」ボタン押下時に、zenz / LFM で文脈候補を生成する。
-     */
-    fun triggerSelectionLlmReconvert() {
-        val active = _uiState.value.selectionReconvert ?: return
-        val trimmed = active.selectedText.trim()
-        if (trimmed.isEmpty() || active.isThinking) return
-
-        val isPureKana = isPureJapaneseKana(trimmed)
-        val reading = if (isPureKana) KanaUtils.katakanaToHiragana(trimmed) else ""
-
-        selectionJob?.cancel()
-        _uiState.update { cur ->
-            val currentActive = cur.selectionReconvert ?: return@update cur
-            cur.copy(
-                selectionReconvert = currentActive.copy(
-                    isThinking = true,
-                    hasTriggeredLlm = true,
-                )
-            )
-        }
-
-        selectionJob = scope.launch {
-            val llmTexts = mutableListOf<String>()
-            if (isPureKana && reading.isNotEmpty() && _uiState.value.zenzReady && currentSettings.enableZenzLlm) {
-                val zenzList = runCatching { zenzConvertCandidates(reading, active.leftContext) }
-                    .getOrDefault(emptyList())
-                llmTexts.addAll(zenzList)
-            }
-            if (!isPureKana || llmTexts.isEmpty()) {
-                val ctxList = runCatching {
-                    reconvertSelectionLlm(trimmed, active.leftContext, active.rightContext)
-                }.getOrDefault(emptyList())
-                llmTexts.addAll(ctxList)
-            }
-
-            val llmCandidates = llmTexts
-                .map { it.trim() }
-                .filter { it.isNotEmpty() && it != trimmed }
-                .distinct()
-                .mapIndexed { idx, text ->
-                    Candidate(
-                        text = text,
-                        reading = reading,
-                        score = 100 + idx * 10,
-                        source = CandidateSource.LOCAL_LLM,
-                    )
-                }
-
-            _uiState.update { cur ->
-                val latest = cur.selectionReconvert
-                if (latest?.selectedText != active.selectedText || latest.leftContext != active.leftContext || latest.rightContext != active.rightContext) {
-                    cur
-                } else {
-                    val merged = converter.mergeExternalCandidates(latest.candidates, llmCandidates, maxCandidates = 12)
-                    cur.copy(
-                        selectionReconvert = latest.copy(
-                            candidates = merged,
-                            isThinking = false,
-                        )
-                    )
-                }
-            }
-        }
-    }
-
-    /**
-     * 選択範囲に対する変換候補をタップして選択箇所だけを差し替える。
-     */
-    fun onSelectReconvertCandidate(candidate: Candidate) {
-        val active = _uiState.value.selectionReconvert ?: return
-        val original = active.selectedText
-        if (original.isEmpty()) return
-        selectionJob?.cancel()
-        val replacement = original.takeWhile(Char::isWhitespace) + candidate.text + original.takeLastWhile(Char::isWhitespace)
-        editorBridge?.commitText(replacement)
-        if (_uiState.value.allowLearning && candidate.reading.isNotEmpty() && candidate.source != CandidateSource.LITERAL) {
-            converter.learnSelection(candidate.reading, candidate.text)
-            scope.launch { onPersistHistory() }
-        }
-        _uiState.update {
-            it.copy(
-                selectionReconvert = SelectionReconvertState(
-                    undoOriginal = original,
-                    undoReplaced = replacement,
-                )
-            )
-        }
-    }
-
-    fun undoLastSelectionReconvert() {
-        val active = _uiState.value.selectionReconvert ?: return
-        val original = active.undoOriginal ?: return
-        val replaced = active.undoReplaced ?: return
-        replacePrecedingExact(replaced, original)
-        _uiState.update { it.copy(selectionReconvert = null) }
-    }
-
-    fun clearSelectionReconvert() {
-        if (_uiState.value.selectionReconvert != null) {
-            selectionJob?.cancel()
-            _uiState.update { it.copy(selectionReconvert = null) }
-        }
-    }
+    fun triggerSelectionLlmReconvert() = selection.triggerSelectionLlmReconvert()
+    fun onSelectReconvertCandidate(candidate: Candidate) = selection.onSelectReconvertCandidate(candidate)
+    fun undoLastSelectionReconvert() = selection.undoLastSelectionReconvert()
+    fun clearSelectionReconvert() = selection.clearSelectionReconvert()
 
     private fun replacePrecedingExact(expectedSuffix: String, replacement: String): Boolean {
         val bridge = editorBridge ?: return false
@@ -986,12 +825,6 @@ class ImeController(
 
     private fun isLiveModeActive(state: ImeUiState): Boolean {
         return currentSettings.enableLiveConversion && !state.isPasswordField
-    }
-
-    private fun isPureJapaneseKana(text: String): Boolean {
-        return text.isNotEmpty() && text.all { ch ->
-            ch in '\u3041'..'\u3096' || ch in '\u30A1'..'\u30F6' || ch == 'ー'
-        }
     }
 
     /**

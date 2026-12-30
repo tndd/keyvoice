@@ -125,6 +125,11 @@ class KeyVoiceApp : Application() {
     /**
      * 範囲選択した文字列＋前後文脈から、導入済み LFM / Qwen で変換・同音異義語再変換候補を複数生成する。
      */
+    suspend fun chooseCandidate(items: List<String>, before: String, after: String): String? {
+        val model = resolveOnDemandPolishModel(settingsRepository.settingsFlow.first().polish) ?: return null
+        return llmEngine.chooseCandidate(items, before, after, model)
+    }
+
     suspend fun editByVoice(source: String, command: String): String? {
         val model = resolveOnDemandPolishModel(settingsRepository.settingsFlow.first().polish) ?: return null
         return llmEngine.editByVoice(source, command, model)

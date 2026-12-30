@@ -43,6 +43,7 @@ class CorrectionSession(
     private val reconvert: suspend (String, String, String) -> List<String>,
     private val rewrite: suspend (String, String) -> String?,
     private val persist: () -> Unit,
+    private val choose: suspend (List<String>, String, String) -> String? = { _, _, _ -> null },
 ) {
     private val words = CorrectionText(converter.dictionary)
     private val bridge get() = ime.editorBridge
@@ -79,12 +80,13 @@ class CorrectionSession(
     private fun open(voice: String? = null): Boolean {
         if (ime.uiState.value.isPasswordField) return false
         val ic = bridge ?: return false
-        val composing = ime.uiState.value.hasComposing
+        val original = ime.uiState.value
+        val composing = original.hasComposing
         if (composing) ime.finishCompositionForEdit()
         val selected = ic.selected()
         val preceding = ic.getPrecedingContext(maxOf(360, voice?.length ?: 0))
         val text = selected.ifEmpty {
-            voice ?: preceding.substringAfterLast('\n').takeLast(240)
+            voice ?: (if (composing) original.displayComposing.takeIf { preceding.endsWith(it) } else null) ?: preceding.substringAfterLast('\n').takeLast(240)
         }
         if (text.isBlank() || (selected.isEmpty() && !preceding.endsWith(text))) return false
         val prefix = ic.getPrecedingContext(text.length + 32)
@@ -92,6 +94,9 @@ class CorrectionSession(
             parts = words.split(text), selected = selected.isNotEmpty(),
             before = (if (selected.isEmpty()) prefix.dropLast(text.length) else prefix).takeLast(32),
             after = ic.following(), alternate = preview,
+            options = if (composing && text == original.displayComposing && original.trailing.isEmpty()) {
+                (listOf(text) + original.candidates.map { it.text }).distinct()
+            } else emptyList(),
         )
         return true
     }
@@ -164,7 +169,12 @@ class CorrectionSession(
         if (state == null && !open()) return
         val s = state ?: return
         suggest(s) {
-            reconvert(s.target, (s.before + s.left).takeLast(32), (s.right + s.after).take(32))
+            val before = (s.before + s.left).takeLast(32)
+            val after = (s.right + s.after).take(32)
+            val options = s.options.ifEmpty { listOf(s.target) }
+            val best = if (options.size > 1) choose(options, before, after) else null
+            if (best != null) (listOf(best) + options).distinct()
+            else reconvert(s.target, before, after)
         }
     }
 
@@ -204,7 +214,7 @@ class CorrectionSession(
             if (state != pending) return@launch
             if (!valid(s)) return@launch clear()
             state = s.copy(
-                busy = false, choice = 0,
+                busy = false, choice = if (items.isNotEmpty()) 1 else 0,
                 options = (listOf(s.target) + items + s.options).distinct(),
                 message = if (items.isEmpty()) "候補なし・モデル設定を確認" else "タップで適用",
             )

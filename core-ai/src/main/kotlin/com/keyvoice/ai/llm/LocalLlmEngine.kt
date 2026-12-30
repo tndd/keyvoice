@@ -153,6 +153,27 @@ class LocalLlmEngine(
      * - SMART_EDIT: 誤認識修正・同音異義語補正・自然な漢字変換・フィラー除去・句読点補完
      * - PUNCTUATION_ONLY: GBNF 文法制約で原文を 1 文字も変えず「、」「。」のみ補完
      */
+    /** 候補番号だけを生成可能にし、自由生成で文の内容を変えない。 */
+    suspend fun chooseCandidate(
+        items: List<String>, before: String, after: String, model: ModelId,
+    ): String? = withContext(Dispatchers.Default) {
+        val choices = items.distinct().filter { it.length in 1..80 && "<|" !in it }.take(6)
+        if (choices.size < 2 || !isPolishLlmAvailable(model)) return@withContext null
+        val prompt = buildString {
+            append("<|im_start|>system\n文脈と読みから空欄に最適な表記を選び、番号だけ出力してください。<|im_end|>\n")
+            append("<|im_start|>user\n文脈: ${before.takeLast(48)}【 】${after.take(48)}\n")
+            choices.forEachIndexed { index, text -> append("$index: $text\n") }
+            append("<|im_end|>\n<|im_start|>assistant\n")
+        }
+        polishMutex.withLock {
+            val handle = ensurePolishModelLoadedLocked(model) ?: return@withLock null
+            val index = LlamaNative.nativeCompleteWithGrammar(
+                handle, prompt, 3, 0f, "\n", "root ::= [0-${choices.lastIndex}]",
+            ).trim().toIntOrNull()
+            index?.let { choices.getOrNull(it) }
+        }
+    }
+
     suspend fun editByVoice(source: String, command: String, model: ModelId): String? =
         withContext(Dispatchers.Default) {
             if (source.isBlank() || source.length > 360 || command.length !in 1..120 ||

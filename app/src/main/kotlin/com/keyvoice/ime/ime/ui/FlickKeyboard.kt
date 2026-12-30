@@ -175,7 +175,7 @@ fun FlickKeyboard(
                         0 -> ActionKeyBox(
                             modifier = Modifier.weight(0.92f).fillMaxHeight(),
                             onClick = onToggleVoice,
-                    onHold = { edits.start(com.keyvoice.ime.ime.VoiceAction.COMMAND) },
+                            onHold = { edits.start(com.keyvoice.ime.ime.VoiceAction.COMMAND) },
                         ) {
                             Icon(
                                 imageVector = KeyVoiceIcons.VoiceWave,
@@ -258,7 +258,7 @@ fun FlickKeyboard(
                         2 -> ActionKeyBox(
                             modifier = Modifier.weight(0.92f).fillMaxHeight(),
                             onClick = onSpace,
-                    editing = edits,
+                            editing = edits,
                             background = if (hasComposing) colors.primaryContainer else colors.actionKey,
                         ) {
                             if (hasComposing) {

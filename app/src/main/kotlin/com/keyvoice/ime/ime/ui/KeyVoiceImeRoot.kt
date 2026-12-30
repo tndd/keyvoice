@@ -248,7 +248,7 @@ fun KeyVoiceImeRoot(
                                 onBackspace = onBackspace,
                                 onMoveCursor = onMoveCursor,
                                 onSpace = onSpace,
-                            edits = edits,
+                                edits = edits,
                                 onEnter = onEnter,
                                 onCycleLayout = onCycleLayout,
                                 onSwitchNumpad = { onSwitchLayout(KeyboardLayoutMode.NUMPAD) },

@@ -94,7 +94,7 @@ class KeyVoiceImeService :
         controller.editorBridge = createEditorBridge()
 
         edits = CorrectionSession(controller, app.converter, serviceScope,
-            app::reconvertSelectionWithLlm, app::editByVoice, app::persistWords)
+            app::reconvertSelectionWithLlm, app::editByVoice, app::persistWords, app::chooseCandidate)
         voiceController = app.voiceController(autoPolishByDefault = false, context = edits::context)
         edits.record = { voiceController.startListening() }
 
@@ -252,6 +252,7 @@ class KeyVoiceImeService :
                         controller.cycleLayoutMode()
                     },
                     onToggleVoiceMode = {
+                        if (state.isPasswordField) return@KeyVoiceImeRoot
                         performHaptic()
                         val next = if (state.inputMode == InputMode.VOICE) InputMode.KEYBOARD else InputMode.VOICE
                         controller.setInputMode(next)
@@ -264,10 +265,11 @@ class KeyVoiceImeService :
                             }
                         } else {
                             edits.cancelRecording()
-                        voiceController.cancelSession()
+                            voiceController.cancelSession()
                         }
                     },
                     onStartVoice = {
+                        if (state.isPasswordField) return@KeyVoiceImeRoot
                         performHaptic()
                         refreshCapabilitiesAndScreen()
                         voiceController.startListening()
@@ -442,6 +444,7 @@ class KeyVoiceImeService :
     }
 
     private fun createEditorBridge(): ImeEditorBridge = object : ImeEditorBridge {
+        override fun selectionMatches(expected: String) = selected() == expected
         override fun selected() = currentInputConnection?.getSelectedText(0)?.toString().orEmpty()
         override fun following() = currentInputConnection?.getTextAfterCursor(32, 0)?.toString().orEmpty()
 
