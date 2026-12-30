@@ -306,7 +306,7 @@ fun KeyVoiceImeRoot(
                         },
                         modifier = Modifier
                             .align(Alignment.BottomStart)
-                            .padding(start = 10.dp, bottom = 58.dp),
+                            .padding(start = 8.dp, bottom = 8.dp),
                     )
                 }
             }
@@ -613,13 +613,13 @@ private fun QuickLayoutMenuPopover(
     val shape = RoundedCornerShape(14.dp)
     Column(
         modifier = modifier
-            .width(168.dp)
+            .width(172.dp)
             .shadow(10.dp, shape, clip = false)
             .clip(shape)
             .background(colors.popupSurface)
             .border(1.dp, colors.popupBorder, shape)
-            .padding(6.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+            .padding(5.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         listOf(
             Triple(KeyboardLayoutMode.FLICK_12KEY, "かな", "12キー"),
@@ -630,10 +630,10 @@ private fun QuickLayoutMenuPopover(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(9.dp))
+                    .clip(RoundedCornerShape(8.dp))
                     .background(if (active) colors.primaryContainer else Color.Transparent)
                     .clickable { onSelectLayout(layout) }
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -654,9 +654,9 @@ private fun QuickLayoutMenuPopover(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(9.dp))
+                .clip(RoundedCornerShape(8.dp))
                 .clickable(onClick = onSwitchToNextIme)
-                .padding(horizontal = 10.dp, vertical = 7.dp),
+                .padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
@@ -671,9 +671,9 @@ private fun QuickLayoutMenuPopover(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(9.dp))
+                .clip(RoundedCornerShape(8.dp))
                 .clickable(onClick = onOpenSettings)
-                .padding(horizontal = 10.dp, vertical = 7.dp),
+                .padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(

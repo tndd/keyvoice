@@ -217,7 +217,11 @@ class KeyVoiceImeService :
                         controller.setInputMode(next)
                         if (next == InputMode.VOICE) {
                             refreshCapabilitiesAndScreen()
-                            voiceController.startListening()
+                            if (controller.uiState.value.asrReady) {
+                                voiceController.startListening()
+                            } else {
+                                voiceController.resetToIdle()
+                            }
                         } else {
                             voiceController.cancelSession()
                         }
