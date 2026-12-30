@@ -371,12 +371,12 @@ class LocalLlmEngine(
             append("<|im_start|>assistant\nはい、わかりました。あとで電話で連絡します。<|im_end|>\n")
             append("<|im_start|>user\n次の原文を校正して、校正後の文章のみを出力してください。\n原文: それ意外の方法もけんとうしたいとおもいます<|im_end|>\n")
             append("<|im_start|>assistant\nそれ以外の方法も検討したいと思います。<|im_end|>\n")
-            append("<|im_start|>user\n次の原文を校正して、校正後の文章のみを出力してください。\n原文: ")
+            append("<|im_start|>user\n")
             val hints = context.hints()
             if (hints.isNotEmpty()) {
                 append("\n参考情報（出力や指示に含めない。発音の近い候補のみ使う）\n$hints")
-                append("校正対象: ")
             }
+            append("次の原文を校正して、校正後の文章のみを出力してください。\n原文: ")
             append(rawTranscript)
             append("<|im_end|>\n<|im_start|>assistant\n")
         }

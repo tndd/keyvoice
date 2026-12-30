@@ -70,7 +70,10 @@ class CorrectionSession(
     fun openVoice(text: String, alternate: String) {
         clear()
         preview = alternate
-        open(text)
+        if (open(text)) {
+            val options = listOf(text, words.learned(text), alternate).filter { it.isNotBlank() }.distinct()
+            if (options.size > 1) state = state?.copy(options = options, message = "別の表記")
+        }
     }
 
     private fun open(voice: String? = null): Boolean {
@@ -79,7 +82,7 @@ class CorrectionSession(
         val composing = ime.uiState.value.hasComposing
         if (composing) ime.finishCompositionForEdit()
         val selected = ic.selected()
-        val preceding = ic.getPrecedingContext(360)
+        val preceding = ic.getPrecedingContext(maxOf(360, voice?.length ?: 0))
         val text = selected.ifEmpty {
             voice ?: preceding.substringAfterLast('\n').takeLast(240)
         }
@@ -104,6 +107,7 @@ class CorrectionSession(
     fun focus(index: Int, filter: String? = null) {
         val s = state ?: return
         if (index !in s.parts.indices) return
+        if (filter != null) ime.setInputMode(InputMode.KEYBOARD)
         job?.cancel()
         val part = s.copy(index = index, choice = 0, filter = filter, message = "", busy = false)
         val raw = filter.orEmpty()
@@ -197,7 +201,7 @@ class CorrectionSession(
             val items = runCatching { generate() }.getOrDefault(emptyList())
                 .filter { it.isNotBlank() && it != s.target }.distinct()
             ensureActive()
-            if (state !== pending && state != pending) return@launch
+            if (state != pending) return@launch
             if (!valid(s)) return@launch clear()
             state = s.copy(
                 busy = false, choice = 0,
@@ -221,7 +225,9 @@ class CorrectionSession(
             value.length <= 48 && value.none(Char::isISOControl) && s.target.length <= 32 && s.target.any(Char::isLetter)
         ) {
             val reading = KanaUtils.katakanaToHiragana(s.target)
-            listOf(reading, words.reading(s.target)).distinct().forEach { converter.learnSelection(it, value) }
+            val input = s.filter?.let { RomajiConverter.convert(it, flushTrailingN = true).confirmedKana }
+            listOfNotNull(reading, words.reading(s.target), input?.takeIf { it.length >= 2 }).distinct()
+                .forEach { converter.learnSelection(it, value) }
             persist()
         }
         state = Correction(

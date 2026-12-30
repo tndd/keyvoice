@@ -58,9 +58,13 @@ fun VoiceComparison(policy: MemoryPolicy) {
     val session = remember(app) { app.voiceController(allowReplay = true, autoPolishByDefault = false) }
     val state by session.state.collectAsState()
     val results = remember { mutableStateListOf<VoiceSessionState.Ready>() }
+    var reference by remember { mutableStateOf("") }
+    var terms by remember { mutableStateOf("") }
     var permissionDenied by remember { mutableStateOf(false) }
     val owner = LocalLifecycleOwner.current
     fun clear() {
+        reference = ""
+        terms = ""
         session.cancelSession()
         results.clear()
         permissionDenied = false
@@ -215,6 +219,14 @@ fun VoiceComparison(policy: MemoryPolicy) {
                 }
             }
 
+            if (results.isNotEmpty()) {
+                androidx.compose.material3.OutlinedTextField(
+                    reference, { reference = it.take(512) }, label = { Text("正解文（任意）") },
+                )
+                androidx.compose.material3.OutlinedTextField(
+                    terms, { terms = it.take(160) }, label = { Text("固有名詞（読点区切り）") },
+                )
+            }
             results.forEachIndexed { idx, result ->
                 if (idx > 0) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -239,6 +251,10 @@ fun VoiceComparison(policy: MemoryPolicy) {
                         color = MaterialTheme.colorScheme.onSurface,
                         lineHeight = 20.sp,
                     )
+                    Text("処理 ${result.processingMillis} ms" + VoiceScore.compare(
+                        reference, terms, result.rawText, result.polishedText,
+                    ), fontSize = 12.sp)
+                    if (result.alternative.isNotBlank()) Text("逐次認識: ${result.alternative}", fontSize = 12.sp)
                     if (result.polishedText != result.rawText) {
                         Text(
                             text = "原文: ${result.rawText}",

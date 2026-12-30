@@ -43,7 +43,7 @@ internal fun CorrectionBar(edits: CorrectionSession) {
                     edits.focus(s.index, if (s.filter == null) "" else null)
                 } }
                 item { EditItem("話し直す") { edits.start(VoiceAction.REPLACE) } }
-            } else item { Text("語をタップして修正", color = KeyVoiceColors.textPrimary, fontSize = 12.sp) }
+            } else if (s.message.isEmpty() && !s.busy) item { Text("語をタップして修正", color = KeyVoiceColors.textPrimary, fontSize = 12.sp) }
             item { EditItem("AI候補") { edits.propose() } }
             item { EditItem("音声指示") { edits.start(VoiceAction.COMMAND) } }
         }

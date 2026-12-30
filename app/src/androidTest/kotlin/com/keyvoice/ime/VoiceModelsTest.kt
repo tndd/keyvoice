@@ -21,6 +21,7 @@ class VoiceModelsTest {
         assumeTrue(pcm.isFile)
         val manager = app.modelManager
         for (id in listOf(ModelId.PARAKEET, ModelId.NEMOTRON, ModelId.LFM_JP)) {
+            if (manager.isInstalled(id)) continue
             val name = if (id.isArchiveTarBz2) id.downloadUrl.substringAfterLast('/') else "lfm.gguf"
             Log.i("VoiceTest", "導入 " + id)
             manager.downloadModel(id) { app.filesDir.resolve(name).inputStream() }.getOrThrow()
@@ -63,6 +64,20 @@ class VoiceModelsTest {
             assertTrue(app.asrEngine.recognize(gated, tone).isEmpty())
         }
         app.asrEngine.release()
+    }
+
+    @Test
+    fun voiceCommandAndContext() = runBlocking {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as KeyVoiceApp
+        assumeTrue(app.modelManager.isInstalled(ModelId.LFM_JP))
+        val revised = app.llmEngine.editByVoice("資料を送って", "丁寧にして", ModelId.LFM_JP)
+        Log.i("VoiceTest", "敬語の提案 $revised")
+        assertTrue(!revised.isNullOrBlank())
+        val context = com.keyvoice.ai.llm.SpeechContext("明日の", "をお願いします", "会議の資料")
+        val edited = app.speechPostProcessor.process("かいぎのしりょう", ModelId.LFM_JP, context = context)
+        Log.i("VoiceTest", "文脈補正 ${edited.text} ${edited.status}")
+        assertTrue(edited.text.isNotBlank())
+        app.llmEngine.unloadPolishLlm()
     }
 
     @Test

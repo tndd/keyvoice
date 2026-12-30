@@ -33,6 +33,8 @@ class SpeechTextPostProcessor(
             val candidate = engine.polishSpeechWithLlm(chunk, model, style, context)
             val safe = when (style) {
                 SpeechPolishStyle.SMART_EDIT -> candidate?.let { acceptSmartEdit(chunk, it) }
+                    ?: engine.polishSpeechWithLlm(chunk, model, SpeechPolishStyle.PUNCTUATION_ONLY)
+                        ?.let { acceptPunctuation(chunk, it) }
                 SpeechPolishStyle.PUNCTUATION_ONLY -> candidate?.let { acceptPunctuation(chunk, it) }
             }
             if (safe != null) {
@@ -119,13 +121,17 @@ class SpeechTextPostProcessor(
          * 会話応答化・大幅要約・ハルシネーション・意味の全面逸脱だけを弾く。
          */
         fun preservesFacts(source: String, candidate: String): Boolean {
-            fun tokens(text: String) = protectedPattern.findAll(normalizeDigits(text))
+            fun tokens(text: String) = protectedPattern.findAll(normalizeDigits(text)
+                .replace(Regex("(?<=[0-9])じ(?!ゅ)"), "時")
+                .replace(Regex("(?<=[0-9])にち"), "日")
+                .replace(Regex("(?<=[0-9])えん"), "円")
+                .replace(Regex("(?<=[0-9])[ふぷ]ん"), "分"))
                 .map { it.value }.toList()
             return tokens(source) == tokens(candidate)
         }
 
         private val protectedPattern = Regex(
-            """https?://[a-zA-Z0-9./?=%_&+#:~@-]+|`[^`]+`|[a-zA-Z_][a-zA-Z0-9_.:/@+-]*|[0-9]+(?:[.,:/-][0-9]+)*|[〇零一二三四五六七八九十百千万億]+(?=[年月日時分秒円個人])|ない|ません|なかった|禁止|不要|不可"""
+            """https?://[a-zA-Z0-9./?=%_&+#:~@-]+|`[^`]+`|[a-zA-Z_][a-zA-Z0-9_.:/@+-]*|[0-9]+(?:[.,:/-][0-9]+)*(?:時間|万円|[年月日時分秒円個人件倍回歳割%％])?|[〇零一二三四五六七八九十百千万億]+(?=[年月日時分秒円個人])|ない|ません|なかった|禁止|不要|不可"""
         )
 
         fun acceptSmartEdit(source: String, candidate: String): String? {

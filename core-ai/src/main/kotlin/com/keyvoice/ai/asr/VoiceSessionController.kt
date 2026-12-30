@@ -126,8 +126,11 @@ class VoiceSessionController(
                 val result = if (shouldPolish) {
                     _state.value = VoiceSessionState.Processing(raw)
                     try {
-                        if (polishOnStopOverride == true && config.explicitPolish != null) config.explicitPolish.invoke(raw, alternative)
-                    else config.polish(raw, alternative)
+                        if (polishOnStopOverride == true && config.explicitPolish != null) {
+                            config.explicitPolish.invoke(raw, alternative)
+                        } else {
+                            config.polish(raw, alternative)
+                        }
                     } catch (e: Exception) {
                         ensureActive()
                         PolishResult(raw, "整形失敗・原文")

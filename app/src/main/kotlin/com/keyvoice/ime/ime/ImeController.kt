@@ -16,6 +16,7 @@ import com.keyvoice.ime.data.KeyboardLayoutMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -575,7 +576,7 @@ class ImeController(
 
         if (current.isPolishedApplied) {
             val from = current.polishedText ?: return
-            replacePrecedingExact(from, current.rawText)
+            if (!replacePrecedingExact(from, current.rawText)) return dismissLastVoiceInsert()
             _uiState.update {
                 it.copy(lastVoiceInsert = current.copy(isPolishedApplied = false, statusMessage = "原文へ戻しました"))
             }
@@ -584,7 +585,7 @@ class ImeController(
 
         val cached = current.polishedText
         if (cached != null) {
-            replacePrecedingExact(current.rawText, cached)
+            if (!replacePrecedingExact(current.rawText, cached)) return dismissLastVoiceInsert()
             _uiState.update {
                 it.copy(lastVoiceInsert = current.copy(isPolishedApplied = true, statusMessage = "整形を適用しました"))
             }
@@ -599,7 +600,8 @@ class ImeController(
             val status = result?.status.orEmpty()
             val valid = polished?.takeIf { it.isNotEmpty() && it != current.rawText }
             if (valid != null) {
-                replacePrecedingExact(current.rawText, valid)
+                kotlin.coroutines.coroutineContext.ensureActive()
+                if (!replacePrecedingExact(current.rawText, valid)) return@launch dismissLastVoiceInsert()
                 _uiState.update { st ->
                     val latest = st.lastVoiceInsert
                     if (latest?.rawText == current.rawText) {
@@ -814,6 +816,7 @@ class ImeController(
 
     private fun replacePrecedingExact(expectedSuffix: String, replacement: String): Boolean {
         val bridge = editorBridge ?: return false
+        if (bridge.selected().isNotEmpty()) return false
         val preceding = bridge.getPrecedingContext(expectedSuffix.length)
         if (preceding != expectedSuffix) return false
         bridge.replacePrecedingText(expectedSuffix.length, replacement)
@@ -971,7 +974,7 @@ class ImeController(
                 .filter { it.isNotBlank() && it != reading }
                 .distinct()
 
-            if (!kotlin.coroutines.coroutineContext[kotlinx.coroutines.Job]!!.isActive) return@launch
+            kotlin.coroutines.coroutineContext.ensureActive()
             val current = _uiState.value
             val next = CandidateCoordinator.merge(converter, current, reading, generatedList)
             if (next.displayComposing != current.displayComposing) {
