@@ -29,6 +29,7 @@ interface ImeEditorBridge {
     fun deleteBackward()
     fun sendEnterAction()
     fun getPrecedingContext(maxChars: Int = 32): String
+    fun moveCursor(delta: Int) {}
 }
 
 /**
@@ -58,8 +59,10 @@ class ImeController(
         _uiState.update { state ->
             state.copy(
                 wideLayoutMode = settings.wideLayout,
+                keyboardHeightScale = settings.keyboardHeight.scale,
                 isLiveConversionEnabled = settings.enableLiveConversion,
                 isEnglishSwipeEnabled = settings.enableEnglishSwipe && !state.isPasswordField,
+                isJapaneseSwipeEnabled = settings.enableJapaneseSwipe && !state.isPasswordField,
             )
         }
     }
@@ -81,9 +84,14 @@ class ImeController(
         _uiState.update { it.copy(voiceState = voiceState) }
     }
 
-    fun onStartInput(isPassword: Boolean, isNumericOrAscii: Boolean) {
+    fun onStartInput(
+        isPassword: Boolean,
+        isNumericOrAscii: Boolean,
+        isNumericOnly: Boolean = false,
+    ) {
         clearComposingInternal(commitToEditor = false)
         val initialLayout = when {
+            isNumericOnly && !isPassword -> KeyboardLayoutMode.NUMPAD
             isPassword || isNumericOrAscii -> KeyboardLayoutMode.QWERTY_EN
             else -> currentSettings.defaultLayout
         }
@@ -99,6 +107,7 @@ class ImeController(
                 isPasswordField = isPassword,
                 isLiveConversionEnabled = currentSettings.enableLiveConversion && !isPassword,
                 isEnglishSwipeEnabled = currentSettings.enableEnglishSwipe && !isPassword,
+                isJapaneseSwipeEnabled = currentSettings.enableJapaneseSwipe && !isPassword,
                 shiftActive = false,
             )
         }
@@ -120,12 +129,23 @@ class ImeController(
 
     fun cycleLayoutMode() {
         val next = when (_uiState.value.layoutMode) {
-            KeyboardLayoutMode.FLICK_12KEY -> KeyboardLayoutMode.QWERTY_JP
-            KeyboardLayoutMode.QWERTY_JP -> KeyboardLayoutMode.QWERTY_EN
+            KeyboardLayoutMode.FLICK_12KEY -> KeyboardLayoutMode.QWERTY_EN
             KeyboardLayoutMode.QWERTY_EN -> KeyboardLayoutMode.FLICK_12KEY
-            KeyboardLayoutMode.SYMBOLS -> currentSettings.defaultLayout
+            KeyboardLayoutMode.QWERTY_JP -> KeyboardLayoutMode.QWERTY_EN
+            KeyboardLayoutMode.NUMPAD,
+            KeyboardLayoutMode.SYMBOLS,
+            -> KeyboardLayoutMode.FLICK_12KEY
         }
         setLayoutMode(next)
+    }
+
+    fun onMoveCursor(delta: Int) {
+        if (delta == 0) return
+        clearSwipeState()
+        if (_uiState.value.hasComposing) {
+            commitCurrentComposing()
+        }
+        editorBridge?.moveCursor(delta)
     }
 
     fun toggleShift() {

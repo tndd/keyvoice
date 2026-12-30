@@ -122,6 +122,7 @@ import com.keyvoice.ai.model.ModelCategory
 import com.keyvoice.ai.model.ModelDownloadState
 import com.keyvoice.ai.model.ModelId
 import com.keyvoice.ime.data.KeyVoiceSettings
+import com.keyvoice.ime.data.KeyboardHeightLevel
 import com.keyvoice.ime.data.KeyboardLayoutMode
 import com.keyvoice.ime.data.PolishMode
 import com.keyvoice.ime.data.WideLayoutMode
@@ -1191,7 +1192,14 @@ private fun SettingsTab(
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 SwitchRow(
-                    title = "英字スワイプ入力（Glide Typing）",
+                    title = "12キー日本語スワイプ入力",
+                    subtitle = "3キー以上を連続でなぞって単語を一括入力（通常の5方向フリックと併用可能）",
+                    checked = settings.enableJapaneseSwipe,
+                    onCheckedChange = { v -> onUpdate { it.copy(enableJapaneseSwipe = v) } },
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                SwitchRow(
+                    title = "英字スワイプ入力（英語 QWERTY 限定）",
                     subtitle = "ABC モードでキー上をなぞって英単語を連続入力・候補バーから差し替え可能",
                     checked = settings.enableEnglishSwipe,
                     onCheckedChange = { v -> onUpdate { it.copy(enableEnglishSwipe = v) } },
@@ -1266,11 +1274,25 @@ private fun SettingsTab(
                     onCheckedChange = { v -> onUpdate { it.copy(hapticFeedback = v) } },
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                SubsectionLabel("キーボードの縦幅（高さ）")
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    KeyboardHeightLevel.entries.forEach { level ->
+                        ChoiceChipPill(
+                            label = "${level.label} (${level.percent}%)",
+                            selected = settings.keyboardHeight == level,
+                            onClick = { onUpdate { it.copy(keyboardHeight = level) } },
+                        )
+                    }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 SubsectionLabel("デフォルトキーボード配列")
                 listOf(
                     KeyboardLayoutMode.FLICK_12KEY,
-                    KeyboardLayoutMode.QWERTY_JP,
                     KeyboardLayoutMode.QWERTY_EN,
+                    KeyboardLayoutMode.QWERTY_JP,
                 ).forEach { layout ->
                     RadioOptionRow(
                         title = layout.label,

@@ -146,6 +146,10 @@ class KeyVoiceImeService :
                         performHaptic()
                         controller.onBackspace()
                     },
+                    onMoveCursor = { delta ->
+                        performHaptic()
+                        controller.onMoveCursor(delta)
+                    },
                     onSpace = {
                         performHaptic()
                         controller.onSpace()
@@ -231,12 +235,18 @@ class KeyVoiceImeService :
             variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD ||
             variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD
 
-        val isNumericOrAscii = inputClass == InputType.TYPE_CLASS_NUMBER ||
-            inputClass == InputType.TYPE_CLASS_PHONE ||
+        val isNumericOnly = inputClass == InputType.TYPE_CLASS_NUMBER ||
+            inputClass == InputType.TYPE_CLASS_PHONE
+
+        val isNumericOrAscii = isNumericOnly ||
             variation == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS ||
             variation == InputType.TYPE_TEXT_VARIATION_URI
 
-        controller.onStartInput(isPassword = isPassword, isNumericOrAscii = isNumericOrAscii)
+        controller.onStartInput(
+            isPassword = isPassword,
+            isNumericOrAscii = isNumericOrAscii,
+            isNumericOnly = isNumericOnly,
+        )
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
@@ -337,6 +347,15 @@ class KeyVoiceImeService :
 
         override fun getPrecedingContext(maxChars: Int): String {
             return currentInputConnection?.getTextBeforeCursor(maxChars, 0)?.toString().orEmpty()
+        }
+
+        override fun moveCursor(delta: Int) {
+            val ic = currentInputConnection ?: return
+            val keyCode = if (delta < 0) KeyEvent.KEYCODE_DPAD_LEFT else KeyEvent.KEYCODE_DPAD_RIGHT
+            repeat(kotlin.math.abs(delta)) {
+                ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+                ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
+            }
         }
     }
 }
