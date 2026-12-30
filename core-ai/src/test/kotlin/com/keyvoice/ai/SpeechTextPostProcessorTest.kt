@@ -78,4 +78,67 @@ class SpeechTextPostProcessorTest {
         assert(grammar.contains(""""15""""))
         assert(grammar.endsWith("endp?"))
     }
+
+    @Test
+    fun acceptsSmartEditCorrectionsAndRejectsHallucinations() {
+        // ひらがな→漢字・誤変換修正・句読点追加を受け入れる
+        assertEquals(
+            "明日の会議の資料を確認お願いします。",
+            SpeechTextPostProcessor.acceptSmartEdit(
+                "あしたのかいぎのしりょうをかくにんおねがいします",
+                "明日の会議の資料を確認お願いします。",
+            ),
+        )
+        assertEquals(
+            "それ以外の方法も検討したい。",
+            SpeechTextPostProcessor.acceptSmartEdit(
+                "それ意外の方法も検討したい",
+                "それ以外の方法も検討したい。",
+            ),
+        )
+
+        // 会話応答化・数字改ざん・無関係な書き換えは弾く
+        assertEquals(
+            null,
+            SpeechTextPostProcessor.acceptSmartEdit(
+                "明日は15時に会議があります",
+                "承知しました。明日は15時に会議があります。",
+            ),
+        )
+        assertEquals(
+            null,
+            SpeechTextPostProcessor.acceptSmartEdit(
+                "明日は15時に会議があります",
+                "明日は16時に会議があります。",
+            ),
+        )
+        assertEquals(
+            null,
+            SpeechTextPostProcessor.acceptSmartEdit(
+                "東京都新宿区の本社で定例会議を実施します",
+                "昨日公園で犬と散歩しました。",
+            ),
+        )
+    }
+
+    @Test
+    fun splitsLongTranscriptIntoNaturalChunks() {
+        val longText = "今日はとても良い天気です。明日は会議があるので資料を確認します。夕方には電車で帰る予定です。"
+        val chunks = SpeechTextPostProcessor.splitIntoChunks(longText, maxChunkChars = 30)
+        assert(chunks.size >= 2)
+        assertEquals(longText, chunks.joinToString(""))
+        assert(chunks.first().endsWith("。"))
+    }
+
+    @Test
+    fun sanitizesZenzPromptAndOutput() {
+        assertEquals(
+            "\uEE02今日は\u3000晴れ\uEE00テンキ\uEE01",
+            LocalLlmEngine.buildZenzPrompt("てんき", leftContext = "今日は 晴れ\n"),
+        )
+        assertEquals(
+            "日本語",
+            LocalLlmEngine.cleanZenzOutput("<s>日本語</s>\n余計な行"),
+        )
+    }
 }

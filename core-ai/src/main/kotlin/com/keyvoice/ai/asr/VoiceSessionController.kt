@@ -21,6 +21,7 @@ import kotlin.math.sqrt
 import com.keyvoice.ai.llm.PolishResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -30,6 +31,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 data class VoiceConfiguration(
     val plan: RecognitionPlan,
+    val autoPolish: Boolean = false,
     val polish: suspend (String) -> PolishResult,
 )
 
@@ -72,7 +74,7 @@ class VoiceSessionController(
     private var idleUnloadJob: Job? = null
     private var memoryPolicy = MemoryPolicy.KEEP_WARM_FOLD
     @Volatile private var stop = AtomicBoolean(false)
-    @Volatile private var polishOnStop = AtomicBoolean(autoPolishByDefault)
+    @Volatile private var polishOnStopOverride: Boolean? = null
 
     fun setMemoryPolicy(policy: MemoryPolicy) { memoryPolicy = policy }
 
@@ -93,7 +95,7 @@ class VoiceSessionController(
         idleUnloadJob?.cancel()
         val signal = AtomicBoolean(false)
         stop = signal
-        polishOnStop = AtomicBoolean(autoPolishByDefault)
+        polishOnStopOverride = null
         recordJob = scope.launch {
             _state.value = VoiceSessionState.LoadingModel
             try {
@@ -113,7 +115,7 @@ class VoiceSessionController(
                 }
                 ensureActive()
                 check(raw.any { it.isLetterOrDigit() }) { "音声を聞き取れませんでした。もう一度お試しください。" }
-                val shouldPolish = replay != null || polishOnStop.get()
+                val shouldPolish = replay != null || (polishOnStopOverride ?: (autoPolishByDefault || config.autoPolish))
                 val result = if (shouldPolish) {
                     _state.value = VoiceSessionState.Processing(raw)
                     try {
@@ -123,7 +125,7 @@ class VoiceSessionController(
                         PolishResult(raw, "整形失敗・原文")
                     }
                 } else {
-                    PolishResult(raw, "即入力")
+                    PolishResult(raw, "そのまま入力")
                 }
                 ensureActive()
                 val label = buildString {
@@ -210,18 +212,28 @@ class VoiceSessionController(
         }
     }
 
-    fun stopListening(withPolish: Boolean = autoPolishByDefault) {
-        polishOnStop.set(withPolish)
+    fun stopListening(withPolish: Boolean? = null) {
+        polishOnStopOverride = withPolish
         stop.set(true)
     }
 
     fun cancelSession() {
+        val wasActive = recordJob?.isActive == true || _state.value != VoiceSessionState.Idle
         previous = null
         stop.set(true)
         stop = AtomicBoolean(true)
         recordJob?.cancel()
         recordJob = null
-        resetToIdle()
+        if (wasActive) {
+            resetToIdle()
+        }
+    }
+
+    fun close() {
+        cancelSession()
+        idleUnloadJob?.cancel()
+        idleUnloadJob = null
+        scope.cancel()
     }
 
     fun resetToIdle() {
