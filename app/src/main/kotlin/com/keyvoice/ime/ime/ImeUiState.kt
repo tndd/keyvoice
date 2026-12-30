@@ -36,12 +36,17 @@ data class ImeUiState(
     val inputMode: InputMode = InputMode.KEYBOARD,
     val layoutMode: KeyboardLayoutMode = KeyboardLayoutMode.FLICK_12KEY,
     val wideLayoutMode: WideLayoutMode = WideLayoutMode.FLICK_WITH_VOICE_DOCK,
-    val flickDistanceDp: Int = 26,
+    val flickDistanceDp: Int = 20,
+    val dialDiameter: Int = 114,
+    val dialOpacity: Int = 100,
+    val dialDistance: Int = 100,
+    val haptics: Boolean = true,
     val keyboardHeightScale: Float = 1.0f,
     val isWideScreen: Boolean = false,
     val isLiveConversionEnabled: Boolean = false,
     val isEnglishSwipeEnabled: Boolean = true,
     val isJapaneseSwipeEnabled: Boolean = true,
+    val hasSegments: Boolean = false,
     val composingKana: String = "",
     val liveConvertedText: String = "",
     val selectedCandidateIndex: Int = 0,
@@ -75,5 +80,5 @@ data class ImeUiState(
         }
 
     val hasComposing: Boolean
-        get() = composingKana.isNotEmpty() || pendingRomaji.isNotEmpty()
+        get() = hasSegments || composingKana.isNotEmpty() || pendingRomaji.isNotEmpty()
 }

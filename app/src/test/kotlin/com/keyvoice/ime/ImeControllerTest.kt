@@ -23,6 +23,9 @@ class ImeControllerTest {
 
     private class FakeBridge : ImeEditorBridge {
         var composing: String = ""
+        private val deletions = ArrayDeque<() -> Unit>()
+        override fun recordDeletion(restore: () -> Unit) { deletions.addLast(restore) }
+        override fun undoEditor() { deletions.removeLastOrNull()?.invoke() }
         val committed = StringBuilder()
 
         override fun setComposingText(text: String) {
@@ -495,6 +498,148 @@ class ImeControllerTest {
         val candidate = controller.uiState.value.candidates.first()
         controller.onSelectCandidate(candidate)
         assertEquals(candidate.text + "g", bridge.committed.toString() + bridge.composing)
+    }
+
+    @Test
+    fun compositionUndoRetainsOtherSegmentsAndSelection() = runTest {
+        val (c,b) = setup(false)
+        "かな".forEach(c::onFlickChar)
+        c.onDirectText("、")
+        c.onMoveCursor(-1)
+        c.onFlickChar('た')
+        c.onFlickChar('い')
+        c.undoComposition()
+        assertEquals("かなた、", b.composing)
+        c.undoComposition()
+        assertEquals("かな、", b.composing)
+        assertEquals(2, c.composingRegion().second)
+        assertTrue(b.committed.isEmpty())
+    }
+
+    @Test
+    fun undoAllDeletionRestoresPreeditBeforeEarlierCommit() = runTest {
+        for (range in listOf(false, true)) {
+            val (c,b) = setup(false)
+            c.onFlickChar('か')
+            c.onEnter()
+            c.onFlickChar('な')
+            if (range) {
+                c.onFlickChar('た')
+                c.deleteRange(c.previewDelete(2))
+            } else c.onBackspace()
+            assertTrue(!c.uiState.value.hasComposing)
+            c.undo()
+            assertEquals("か", b.committed.toString())
+            assertEquals(if (range) "なた" else "な", b.composing)
+            if (range) {
+                c.undo()
+                assertEquals("な", b.composing)
+            }
+        }
+    }
+
+    @Test
+    fun cursorRoundTripPreservesWholeReading() = runTest {
+        val (c,b) = setup(false)
+        "にほんご".forEach(c::onFlickChar)
+        c.onSpace()
+        assertEquals("日本語", b.composing)
+        c.onMoveCursor(1)
+        assertEquals("にほんご", c.uiState.value.lookupReading)
+        for (delta in listOf(-1, -1, 1, 1)) c.onMoveCursor(delta)
+        assertEquals("日本語" to 3, c.composingRegion())
+        c.onSpace()
+        assertEquals("にほんご", c.uiState.value.lookupReading)
+        assertTrue(c.uiState.value.candidates.any { it.text == "日本後" })
+        assertTrue(b.committed.isEmpty())
+    }
+
+    @Test
+    fun rangeDeletionUsesVisibleRomajiAndRejectsStalePreview() = runTest {
+        for (live in listOf(false, true)) {
+            val (c,b) = setup(live)
+            c.onQwertyChar('n')
+            assertEquals("n", c.previewDelete(1))
+            c.deleteRange("ん")
+            assertEquals("n" to 1, c.composingRegion())
+            c.deleteRange("n")
+            assertEquals("" to 0, c.composingRegion())
+            assertEquals("", b.composing)
+            c.undo()
+            assertEquals("n", b.composing)
+            c.onQwertyChar('a')
+            assertEquals("な", b.composing)
+        }
+    }
+
+    @Test
+    fun manualSurfaceAndInteriorEdits() = runTest {
+        for (live in listOf(false, true)) {
+            val (c,b) = setup(live)
+            c.setLayoutMode(KeyboardLayoutMode.FLICK_12KEY)
+            "かな".forEach(c::onFlickChar)
+            for (j in 0..c.uiState.value.candidates.size) {
+                if (b.composing == "カナ") break
+                c.onSpace()
+            }
+            assertEquals("カナ", b.composing)
+            c.onDirectText("、")
+            assertEquals("カナ、", b.composing)
+            c.onBackspace()
+            assertEquals("カナ", b.composing)
+            c.onDirectText("、")
+            c.onMoveCursor(-1)
+            c.onFlickChar('だ')
+            assertEquals("カナだ、", b.composing)
+            assertTrue(b.committed.isEmpty())
+            c.onEnter()
+            assertEquals("カナだ、", b.committed.toString())
+        }
+    }
+
+    @Test
+    fun swipeAppendsAndBackspaceRemovesOnlyWord() = runTest {
+        val (c,b) = setup(false)
+        c.setLayoutMode(KeyboardLayoutMode.FLICK_12KEY)
+        "かな".forEach(c::onFlickChar)
+        val centers = Japanese12KeySwipeDecoder.DEFAULT_KEY_CENTERS
+        val path = listOf(0, 8, 1, 3, 0).map { centers.getValue(it) }
+        c.onJapaneseSwipe(path, centers)
+        assertTrue(b.composing.startsWith("かな") && b.composing.length > 2)
+        assertTrue(b.committed.isEmpty())
+        c.onBackspace()
+        assertEquals("かな", b.composing)
+        c.onJapaneseSwipe(path, centers)
+        c.onEnter()
+        c.onBackspace()
+        assertEquals("かな", b.committed.toString())
+    }
+
+    @Test
+    fun conversionBackspaceRestoresReadingOnce() = runTest {
+        val (c,b) = setup(false)
+        "にほんご".forEach(c::onFlickChar)
+        c.onSelectCandidate(c.uiState.value.candidates.first { it.text == "日本語" })
+        assertEquals("日本語", b.committed.toString())
+        c.onBackspace()
+        assertEquals("にほんご", b.composing)
+        assertTrue(b.committed.isEmpty())
+        c.onBackspace()
+        assertEquals("にほん", b.composing)
+    }
+
+    @Test
+    fun deleteRangeKeepsUncommittedSuffix() = runTest {
+        val (c,b) = setup(false)
+        "おはようございます。".forEach(c::onFlickChar)
+        c.onMoveCursor(-1)
+        assertEquals("ございます", c.previewDelete(5))
+        c.deleteRange("ございます")
+        assertEquals("おはよう。", b.composing)
+        c.onMoveCursor(-50)
+        c.onBackspace()
+        assertEquals("おはよう。", b.composing)
+        assertTrue(b.committed.isEmpty())
     }
 
     @Test

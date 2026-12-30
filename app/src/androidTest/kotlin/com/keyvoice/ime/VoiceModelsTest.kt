@@ -115,6 +115,26 @@ class VoiceModelsTest {
         val cands2 = app.llmEngine.convertWithZenzCandidates("かいぎのしりょう", leftContext = "明日の", maxCandidates = 3)
         Log.i("VoiceTest", "zenz かいぎのしりょう -> $cands2")
         assertTrue("Expected 会議 in $cands2", cands2.any { it.contains("会議") })
+        for (length in listOf(35, 36, 37, 80, 160, 320)) {
+            for (left in listOf("", "12月30日、午後の予定です。")) {
+                val reading = "あ".repeat(length - 5) + "９じです。"
+                val start = android.os.SystemClock.elapsedRealtime()
+                val candidates = app.llmEngine.convertWithZenzCandidates(reading, left, 3)
+                Log.i("VoiceTest", "zenz length=$length context=${left.length} count=${candidates.size} ms=${android.os.SystemClock.elapsedRealtime()-start}")
+                assertTrue(candidates.all { it.endsWith("。") })
+            }
+        }
         app.llmEngine.unloadZenz()
+        val file = app.modelManager.resolveSingleModelFile(ModelId.ZENZ_V31_XSMALL)!!
+        val native = com.keyvoice.ai.llm.LlamaNative
+        val handle = native.nativeLoadModel(file.absolutePath, 256, 2)
+        assertTrue(handle != 0L)
+        try {
+            for (prompt in listOf("\uEE00ニホンゴ\uEE01", "にほんご".repeat(500))) {
+                for (count in listOf(1, 3)) {
+                    assertTrue(native.nativeCompleteNBest(handle, prompt, 1, "\n", count).isEmpty())
+                }
+            }
+        } finally { native.nativeFreeModel(handle) }
     }
 }

@@ -95,24 +95,14 @@ class LocalLlmEngine(
 
             val prompt = buildZenzPrompt(hiraganaReading, leftContext)
             val maxTokens = (hiraganaReading.length * 2 + 12).coerceIn(16, 64)
-            val rawJoined = if (maxCandidates <= 1) {
-                LlamaNative.nativeComplete(
-                    handle = zenzHandle,
-                    prompt = prompt,
-                    maxTokens = maxTokens,
-                    temperature = 0.0f,
-                    repeatPenalty = 1.0f,
-                    stopSeq = "\n",
-                )
-            } else {
-                LlamaNative.nativeCompleteNBest(
-                    handle = zenzHandle,
-                    prompt = prompt,
-                    maxTokens = maxTokens,
-                    stopSeq = "\n",
-                    maxCandidates = maxCandidates.coerceIn(1, 5),
-                )
-            }
+            // 単一候補も終了理由を確認する同じ経路に通す。
+            val rawJoined = LlamaNative.nativeCompleteNBest(
+                handle = zenzHandle,
+                prompt = prompt,
+                maxTokens = maxTokens,
+                stopSeq = "\n",
+                maxCandidates = maxCandidates.coerceIn(1, 5),
+            )
             parseNBestOutputs(rawJoined)
         }
     }

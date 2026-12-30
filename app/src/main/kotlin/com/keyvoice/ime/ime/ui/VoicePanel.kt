@@ -187,7 +187,7 @@ fun VoicePanel(
                                 label = "もう一度",
                                 icon = KeyVoiceIcons.VoiceWave,
                                 background = colors.primaryContainer,
-                                contentColor = colors.primaryAccent,
+                                contentColor = colors.secondaryAccent,
                                 onClick = onStartVoice,
                             )
                         }
@@ -276,7 +276,7 @@ fun VoicePanel(
                     .height(46.dp)
                     .defaultMinSize(minWidth = if (isDockMode) 96.dp else 136.dp)
                     .clip(CircleShape)
-                    .background(colors.primaryAccent)
+                    .background(colors.secondaryAccent)
                     .clickable(enabled = !isBusy) {
                         if (isListening) onStopVoice() else onEnter()
                     }
@@ -411,7 +411,7 @@ private fun ListeningWaveformHero(
                         .clip(CircleShape)
                         .background(
                             Brush.verticalGradient(
-                                listOf(colors.secondaryAccent, colors.primaryAccent)
+                                listOf(androidx.compose.ui.graphics.Color(0xFFA8A5F8), colors.secondaryAccent)
                             )
                         )
                 )
@@ -469,7 +469,7 @@ private fun IdleMicOrbHero(
                         .size(66.dp)
                         .scale(haloScale)
                         .clip(CircleShape)
-                        .background(colors.primaryAccent.copy(alpha = 0.22f))
+                        .background(colors.secondaryAccent.copy(alpha = 0.22f))
                 )
             }
             Box(
@@ -478,7 +478,7 @@ private fun IdleMicOrbHero(
                     .clip(CircleShape)
                     .background(
                         if (asrReady) {
-                            Brush.linearGradient(listOf(colors.primaryAccent, colors.secondaryAccent))
+                            Brush.linearGradient(listOf(androidx.compose.ui.graphics.Color(0xFFA8A5F8), colors.secondaryAccent))
                         } else {
                             Brush.linearGradient(listOf(colors.actionKey, colors.actionKey))
                         }

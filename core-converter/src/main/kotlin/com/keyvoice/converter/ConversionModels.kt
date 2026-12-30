@@ -31,6 +31,7 @@ data class Candidate(
     val score: Int,
     val source: CandidateSource,
     val matchedReading: String? = null,
+    val segments: List<Pair<String, String>> = emptyList(),
 ) {
     val badge: String?
         get() = when (source) {

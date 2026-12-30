@@ -43,15 +43,27 @@ class VoiceSettingsTest {
     fun keyboardHeightPercentClampsAndMapsToScale() {
         assertEquals(1.0f, KeyVoiceSettings().keyboardHeightScale, 0.001f)
         assertEquals(1.13f, KeyVoiceSettings(keyboardHeightPercent = 113).keyboardHeightScale, 0.001f)
-        assertEquals(0.75f, KeyVoiceSettings(keyboardHeightPercent = 10).keyboardHeightScale, 0.001f)
+        assertEquals(0.62f, KeyVoiceSettings(keyboardHeightPercent = 10).keyboardHeightScale, 0.001f)
         assertEquals(1.35f, KeyVoiceSettings(keyboardHeightPercent = 200).keyboardHeightScale, 0.001f)
     }
 
     @Test
     fun totalKeyboardHeightScalesOnlyKeyRowsAndKeepsFixedInsets() {
-        assertEquals(288, calculateTotalKeyboardHeightDp(1.0f))
-        assertEquals(353, calculateTotalKeyboardHeightDp(1.3f))
-        assertEquals(234, calculateTotalKeyboardHeightDp(0.75f))
+        assertEquals(331, calculateTotalKeyboardHeightDp(1.0f))
+        assertEquals(409, calculateTotalKeyboardHeightDp(1.3f))
+        assertEquals(266, calculateTotalKeyboardHeightDp(0.75f))
+    }
+
+    @Test
+    fun heightMigrationAndFoldPanels() {
+        assertEquals(100, com.keyvoice.ime.data.migrateHeight(100, false))
+        assertEquals(100, com.keyvoice.ime.data.migrateHeight(120, false))
+        assertEquals(75, com.keyvoice.ime.data.migrateHeight(90, false))
+        assertEquals(90, com.keyvoice.ime.data.migrateHeight(90, true))
+        assertEquals(20, KeyVoiceSettings().flickDistanceDp)
+        assertEquals("inner", com.keyvoice.ime.data.panel("SM-F966Q", 1968, 2184))
+        assertEquals("cover", com.keyvoice.ime.data.panel("SM-F966Q", 2520, 1080))
+        assertEquals("", com.keyvoice.ime.data.panel("Pixel", 1080, 2520))
     }
 
     @Test

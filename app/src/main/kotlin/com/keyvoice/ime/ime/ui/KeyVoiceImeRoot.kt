@@ -80,6 +80,10 @@ import kotlin.math.roundToInt
  */
 @Composable
 fun KeyVoiceImeRoot(
+    clips: List<String>,
+    clearClips: () -> Unit,
+    paste: (String) -> Unit,
+    undo: () -> Unit,
     state: ImeUiState,
     edits: com.keyvoice.ime.ime.CorrectionSession,
     darkTheme: Boolean,
@@ -90,7 +94,7 @@ fun KeyVoiceImeRoot(
     onEnglishSwipe: (path: List<SwipePoint>, keyCenters: Map<Char, SwipePoint>) -> Unit,
     onDirectText: (String) -> Unit,
     onBackspace: () -> Unit,
-    onMoveCursor: (Int) -> Unit,
+    onMoveCursor: (Int, Boolean) -> Unit,
     onSpace: () -> Unit,
     onEnter: () -> Unit,
     onShift: () -> Unit,
@@ -130,7 +134,7 @@ fun KeyVoiceImeRoot(
         } else {
             KeyboardHeightLevel.clampPercent((state.keyboardHeightScale * 100f).roundToInt())
         }
-        val activeHeightScale = activeHeightPercent / 100f
+        val activeHeightScale = activeHeightPercent * 1.2f / 100f
         val expandable = state.inputMode == InputMode.KEYBOARD && state.candidates.isNotEmpty() &&
             !showHeightAdjustBar && (edits.state == null || state.lastVoiceInsert != null)
         var expanded by remember(expandable, state.composingKana, state.layoutMode) { mutableStateOf(false) }
@@ -192,6 +196,7 @@ fun KeyVoiceImeRoot(
                         }
                         showCandidateStrip -> {
                             OnDemandCandidateStrip(
+                                undo = undo,
                                 state = state,
                                 expanded = expanded,
                                 onToggle = { expanded = !expanded },
@@ -216,7 +221,7 @@ fun KeyVoiceImeRoot(
                             )
                         }
                         else -> {
-                            IdleTopStrip(state = state)
+                            IdleTopStrip(state, clips, clearClips, paste, undo, onOpenSettings)
                         }
                     }
                     HorizontalDivider(color = colors.divider, thickness = 1.dp)
@@ -464,7 +469,7 @@ private fun ImeHeightAdjustStrip(
                     onVerticalDrag = { change, dragAmountPx ->
                         change.consume()
                         val dragDp = with(density) { dragAmountPx.toDp().value }
-                        onDragDeltaPercent((-dragDp / 246f) * 100f)
+                        onDragDeltaPercent((-dragDp / 295.2f) * 100f)
                     },
                 )
             }
@@ -519,35 +524,29 @@ private fun ImeHeightAdjustStrip(
 }
 
 @Composable
-private fun IdleTopStrip(state: ImeUiState) {
+private fun IdleTopStrip(
+    state: ImeUiState, clips: List<String>, clearClips: () -> Unit,
+    paste: (String) -> Unit, undo: () -> Unit, settings: () -> Unit,
+) {
     val colors = KeyVoiceColors
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(42.dp)
-            .background(colors.surfaceBar)
-            .padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Text(
-            text = when {
-                state.isPasswordField -> "パスワード入力（学習・AI停止）"
-                state.isLiveConversionEnabled -> "ライブ変換"
-                else -> state.layoutMode.label
-            },
-            color = colors.hintText,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Medium,
-        )
-        if (state.zenzReady && !state.isPasswordField) {
-            Text(
-                text = "zenz AI",
-                color = colors.secondaryAccent.copy(alpha = 0.75f),
-                fontSize = 10.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
+    var open by remember(state.isPasswordField) { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().height(42.dp).background(colors.surfaceBar),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceEvenly) {
+        if (state.isPasswordField) Text("パスワード入力", color = colors.hintText)
+        else {
+            Box {
+                Text("履歴（${clips.size}）", Modifier.clickable { open = true }.padding(10.dp), color = colors.textPrimary)
+                androidx.compose.material3.DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                    if (clips.isEmpty()) Text("表示中にコピーしたテキストがここに入ります", Modifier.padding(12.dp))
+                    for (clip in clips) androidx.compose.material3.DropdownMenuItem(
+                        text = { Text(clip.take(60), maxLines = 2) }, onClick = { open = false; paste(clip) })
+                    androidx.compose.material3.DropdownMenuItem(text = { Text("すべて消去") },
+                        onClick = { open = false; clearClips() })
+                }
+            }
+            Text("↶ 元に戻す", Modifier.clickable(onClick = undo).padding(10.dp), color = colors.textPrimary)
         }
+        Text("設定", Modifier.clickable(onClick = settings).padding(10.dp), color = colors.textPrimary)
     }
 }
 
@@ -721,6 +720,7 @@ private fun PostVoicePolishStrip(
 
 @Composable
 private fun OnDemandCandidateStrip(
+    undo: () -> Unit,
     expanded: Boolean,
     onToggle: () -> Unit,
     state: ImeUiState,
@@ -803,6 +803,11 @@ private fun OnDemandCandidateStrip(
             }
         }
         if (state.candidates.isNotEmpty()) {
+            if (state.hasComposing) {
+                Box(Modifier.size(42.dp).clickable(onClick = undo), contentAlignment = Alignment.Center) {
+                    Text("↶", fontSize = 22.sp, color = KeyVoiceColors.textPrimary)
+                }
+            }
             Box(Modifier.size(42.dp).clickable(onClick = onToggle), contentAlignment = Alignment.Center) {
                 Icon(
                     if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
