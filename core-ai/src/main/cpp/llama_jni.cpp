@@ -289,7 +289,8 @@ std::string runNBestCompletion(
         return "";
     }
     if (n_tokens > n_prompt_max) {
-        n_tokens = n_prompt_max;
+        LOGI("N-best: prompt too long");
+        return "";
     }
     tokens.resize(static_cast<size_t>(n_tokens));
     if (n_tokens >= 4) {
@@ -370,15 +371,18 @@ std::string runNBestCompletion(
 
         std::string output;
         llama_token tok = branchStarts[b];
+        bool completed = false;
 
         for (int step = 0; step < limit; ++step) {
             if (step > 0) {
                 tok = llama_sampler_sample(greedy, session->ctx, -1);
-                if (llama_vocab_is_eog(session->vocab, tok) || tok == padTok) {
+                if (llama_vocab_is_eog(session->vocab, tok)) {
+                    completed = true;
                     break;
                 }
             }
 
+            if (tok == padTok) break;
             int pieceLen = llama_token_to_piece(
                     session->vocab,
                     tok,
@@ -386,12 +390,14 @@ std::string runNBestCompletion(
                     sizeof(pieceBuf) - 1,
                     0,
                     false);
+            if (pieceLen < 0) break;
             if (pieceLen > 0) {
                 output.append(pieceBuf, static_cast<size_t>(pieceLen));
                 if (!stopSeq.empty()) {
                     auto pos = output.find(stopSeq);
                     if (pos != std::string::npos) {
                         output.erase(pos);
+                        completed = true;
                         break;
                     }
                 }
@@ -406,6 +412,10 @@ std::string runNBestCompletion(
             }
         }
 
+        if (!completed) {
+            LOGI("N-best: incomplete branch discarded");
+            continue;
+        }
         std::string clean = sanitizeUtf8(output);
         if (!clean.empty() &&
             std::find(results.begin(), results.end(), clean) == results.end()) {
