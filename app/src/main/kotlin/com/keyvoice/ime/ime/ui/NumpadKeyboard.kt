@@ -15,7 +15,7 @@ import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.automirrored.rounded.KeyboardReturn
 import androidx.compose.material.icons.rounded.ArrowLeft
 import androidx.compose.material.icons.rounded.ArrowRight
-import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.SpaceBar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -85,10 +85,10 @@ fun NumpadKeyboard(
                         onClick = onToggleVoice,
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Mic,
+                            imageVector = Icons.Rounded.GraphicEq,
                             contentDescription = "音声入力",
                             tint = colors.textPrimary,
-                            modifier = Modifier.size(21.dp),
+                            modifier = Modifier.size(22.dp),
                         )
                     }
 

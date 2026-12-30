@@ -27,6 +27,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardReturn
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Settings
@@ -487,7 +488,7 @@ private fun IdleMicOrbHero(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Mic,
+                    imageVector = Icons.Rounded.GraphicEq,
                     contentDescription = "録音開始",
                     tint = if (asrReady) colors.onPrimaryAccent else colors.textSecondary,
                     modifier = Modifier.size(28.dp),

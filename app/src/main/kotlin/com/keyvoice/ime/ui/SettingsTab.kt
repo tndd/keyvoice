@@ -21,10 +21,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Backspace
+import androidx.compose.material.icons.automirrored.rounded.KeyboardReturn
+import androidx.compose.material.icons.rounded.ArrowLeft
+import androidx.compose.material.icons.rounded.ArrowRight
 import androidx.compose.material.icons.rounded.DragHandle
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.SpaceBar
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -360,10 +366,10 @@ private fun KeyboardHeightAdjuster(
 
             // 12キーフリック風ミニプレビュー（実際の rowHeight * scale と連動）
             val previewRows = listOf(
-                listOf("🎤", "あ", "か", "さ", "⌫"),
-                listOf("◀", "た", "な", "は", "▶"),
-                listOf("123", "ま", "や", "ら", "␣"),
-                listOf("あ/A", "゛゜", "わ", "、。", "↵"),
+                listOf("voice", "あ", "か", "さ", "bs"),
+                listOf("left", "た", "な", "は", "right"),
+                listOf("123", "ま", "や", "ら", "space"),
+                listOf("あ/A", "゛゜", "わ", "、。", "enter"),
             )
             Column(
                 modifier = Modifier
@@ -381,6 +387,11 @@ private fun KeyboardHeightAdjuster(
                         row.forEachIndexed { cIdx, label ->
                             val isEdge = cIdx == 0 || cIdx == row.lastIndex
                             val isEnter = rIdx == previewRows.lastIndex && cIdx == row.lastIndex
+                            val tint = if (isEnter) {
+                                MaterialTheme.colorScheme.onPrimary
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            }
                             Box(
                                 modifier = Modifier
                                     .weight(if (isEdge) 0.92f else 1f)
@@ -395,16 +406,20 @@ private fun KeyboardHeightAdjuster(
                                     ),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Text(
-                                    text = label,
-                                    fontSize = if (isEdge) 11.sp else 14.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = if (isEnter) {
-                                        MaterialTheme.colorScheme.onPrimary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface
-                                    },
-                                )
+                                when (label) {
+                                    "voice" -> Icon(Icons.Rounded.GraphicEq, contentDescription = "音声", tint = tint, modifier = Modifier.size(16.dp))
+                                    "bs" -> Icon(Icons.AutoMirrored.Rounded.Backspace, contentDescription = "削除", tint = tint, modifier = Modifier.size(15.dp))
+                                    "left" -> Icon(Icons.Rounded.ArrowLeft, contentDescription = "左", tint = tint, modifier = Modifier.size(19.dp))
+                                    "right" -> Icon(Icons.Rounded.ArrowRight, contentDescription = "右", tint = tint, modifier = Modifier.size(19.dp))
+                                    "space" -> Icon(Icons.Rounded.SpaceBar, contentDescription = "空白", tint = tint, modifier = Modifier.size(16.dp))
+                                    "enter" -> Icon(Icons.AutoMirrored.Rounded.KeyboardReturn, contentDescription = "改行", tint = tint, modifier = Modifier.size(16.dp))
+                                    else -> Text(
+                                        text = label,
+                                        fontSize = if (isEdge) 11.sp else 14.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = tint,
+                                    )
+                                }
                             }
                         }
                     }

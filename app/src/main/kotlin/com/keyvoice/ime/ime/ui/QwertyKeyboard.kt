@@ -24,7 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.automirrored.rounded.KeyboardReturn
 import androidx.compose.material.icons.rounded.KeyboardCapslock
-import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -266,10 +266,10 @@ fun QwertyKeyboard(
                                 onClick = onToggleVoice,
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Mic,
+                                    imageVector = Icons.Rounded.GraphicEq,
                                     contentDescription = "音声",
                                     tint = colors.textPrimary,
-                                    modifier = Modifier.size(21.dp),
+                                    modifier = Modifier.size(22.dp),
                                 )
                             }
                         }
@@ -457,10 +457,10 @@ fun QwertyKeyboard(
                 onClick = onToggleVoice,
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Mic,
+                    imageVector = Icons.Rounded.GraphicEq,
                     contentDescription = "音声入力",
                     tint = colors.textPrimary,
-                    modifier = Modifier.size(19.dp),
+                    modifier = Modifier.size(20.dp),
                 )
             }
 
