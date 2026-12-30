@@ -1,5 +1,7 @@
 #include <jni.h>
 #include <android/log.h>
+#include <algorithm>
+#include <cmath>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -148,6 +150,170 @@ std::string runCompletion(
     return output;
 }
 
+std::string runNBestCompletion(
+        LlamaSession *session,
+        const std::string &prompt,
+        jint maxTokens,
+        const std::string &stopSeq,
+        jint maxCandidates) {
+    if (prompt.empty() || maxCandidates <= 0) {
+        return "";
+    }
+    if (maxCandidates == 1) {
+        return runCompletion(session, prompt, maxTokens, 0.0f, stopSeq, "");
+    }
+
+    std::lock_guard<std::mutex> lock(session->mu);
+    llama_memory_t mem = llama_get_memory(session->ctx);
+    llama_memory_clear(mem, true);
+
+    const int n_prompt_max = session->n_ctx - 16;
+    std::vector<llama_token> tokens(static_cast<size_t>(n_prompt_max));
+    int n_tokens = llama_tokenize(
+            session->vocab,
+            prompt.c_str(),
+            static_cast<int32_t>(prompt.size()),
+            tokens.data(),
+            static_cast<int32_t>(tokens.size()),
+            true,
+            true);
+    if (n_tokens < 0) {
+        tokens.resize(static_cast<size_t>(-n_tokens));
+        n_tokens = llama_tokenize(
+                session->vocab,
+                prompt.c_str(),
+                static_cast<int32_t>(prompt.size()),
+                tokens.data(),
+                static_cast<int32_t>(tokens.size()),
+                true,
+                true);
+    }
+    if (n_tokens <= 0) {
+        return "";
+    }
+    if (n_tokens > n_prompt_max) {
+        n_tokens = n_prompt_max;
+    }
+    tokens.resize(static_cast<size_t>(n_tokens));
+
+    llama_batch promptBatch = llama_batch_get_one(tokens.data(), n_tokens);
+    if (llama_decode(session->ctx, promptBatch) != 0) {
+        LOGE("llama_decode failed for n-best prompt");
+        return "";
+    }
+
+    const int32_t n_vocab = llama_vocab_n_tokens(session->vocab);
+    const float *logits = llama_get_logits_ith(session->ctx, -1);
+    if (logits == nullptr || n_vocab <= 0) {
+        return "";
+    }
+
+    // 先頭トークン上位候補を抽出（最大 logp からの差が 3.0 以内）
+    const int k = std::min<int>(std::max<int>(maxCandidates, 1), 5);
+    std::vector<std::pair<float, llama_token>> topFirst;
+    topFirst.reserve(static_cast<size_t>(k + 1));
+
+    for (llama_token tok = 0; tok < n_vocab; ++tok) {
+        if (llama_vocab_is_eog(session->vocab, tok)) continue;
+        float val = logits[tok];
+        if (static_cast<int>(topFirst.size()) < k) {
+            topFirst.emplace_back(val, tok);
+            if (static_cast<int>(topFirst.size()) == k) {
+                std::sort(topFirst.begin(), topFirst.end(),
+                          [](const auto &a, const auto &b) { return a.first > b.first; });
+            }
+        } else if (val > topFirst.back().first) {
+            topFirst.back() = {val, tok};
+            for (int j = k - 1; j > 0 && topFirst[j].first > topFirst[j - 1].first; --j) {
+                std::swap(topFirst[j], topFirst[j - 1]);
+            }
+        }
+    }
+    std::sort(topFirst.begin(), topFirst.end(),
+              [](const auto &a, const auto &b) { return a.first > b.first; });
+    if (topFirst.empty()) {
+        return "";
+    }
+
+    const float bestLogit = topFirst.front().first;
+    std::vector<llama_token> branchStarts;
+    for (const auto &item : topFirst) {
+        if (branchStarts.empty() || (bestLogit - item.first) <= 3.0f) {
+            branchStarts.push_back(item.second);
+        }
+    }
+
+    const int limit = std::max(1, std::min(static_cast<int>(maxTokens), session->n_ctx - n_tokens - 2));
+    char pieceBuf[256];
+    std::vector<std::string> results;
+    results.reserve(branchStarts.size());
+
+    llama_sampler_chain_params sparams = llama_sampler_chain_default_params();
+    llama_sampler *greedy = llama_sampler_chain_init(sparams);
+    llama_sampler_chain_add(greedy, llama_sampler_init_greedy());
+
+    for (size_t b = 0; b < branchStarts.size(); ++b) {
+        if (b > 0) {
+            // プロンプト部分の KV キャッシュを維持したまま生成トークンだけ削除
+            if (!llama_memory_seq_rm(mem, 0, n_tokens, -1)) {
+                break;
+            }
+        }
+
+        std::string output;
+        llama_token tok = branchStarts[b];
+
+        for (int step = 0; step < limit; ++step) {
+            if (step > 0) {
+                tok = llama_sampler_sample(greedy, session->ctx, -1);
+                if (llama_vocab_is_eog(session->vocab, tok)) {
+                    break;
+                }
+            }
+
+            int pieceLen = llama_token_to_piece(
+                    session->vocab,
+                    tok,
+                    pieceBuf,
+                    sizeof(pieceBuf) - 1,
+                    0,
+                    false);
+            if (pieceLen > 0) {
+                output.append(pieceBuf, static_cast<size_t>(pieceLen));
+                if (!stopSeq.empty()) {
+                    auto pos = output.find(stopSeq);
+                    if (pos != std::string::npos) {
+                        output.erase(pos);
+                        break;
+                    }
+                }
+            }
+
+            if (step + 1 >= limit) {
+                break;
+            }
+            llama_batch nextBatch = llama_batch_get_one(&tok, 1);
+            if (llama_decode(session->ctx, nextBatch) != 0) {
+                break;
+            }
+        }
+
+        if (!output.empty() &&
+            std::find(results.begin(), results.end(), output) == results.end()) {
+            results.push_back(std::move(output));
+        }
+    }
+
+    llama_sampler_free(greedy);
+
+    std::string joined;
+    for (size_t i = 0; i < results.size(); ++i) {
+        if (i > 0) joined.push_back('\x1E');
+        joined.append(results[i]);
+    }
+    return joined;
+}
+
 } // namespace
 
 extern "C" {
@@ -249,6 +415,28 @@ Java_com_keyvoice_ai_llm_LlamaNative_nativeCompleteWithGrammar(
             temperature,
             jstringToStdString(env, jStopSeq),
             jstringToStdString(env, jGrammar));
+    return env->NewStringUTF(output.c_str());
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_keyvoice_ai_llm_LlamaNative_nativeCompleteNBest(
+        JNIEnv *env,
+        jobject,
+        jlong handle,
+        jstring jPrompt,
+        jint maxTokens,
+        jstring jStopSeq,
+        jint maxCandidates) {
+    if (handle == 0) {
+        return env->NewStringUTF("");
+    }
+    auto *session = reinterpret_cast<LlamaSession *>(handle);
+    const std::string output = runNBestCompletion(
+            session,
+            jstringToStdString(env, jPrompt),
+            maxTokens,
+            jstringToStdString(env, jStopSeq),
+            maxCandidates);
     return env->NewStringUTF(output.c_str());
 }
 

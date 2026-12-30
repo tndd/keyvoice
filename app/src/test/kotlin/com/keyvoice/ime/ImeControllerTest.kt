@@ -2,6 +2,7 @@ package com.keyvoice.ime
 
 import com.keyvoice.converter.CandidateSource
 import com.keyvoice.converter.EnglishSwipeDecoder
+import com.keyvoice.converter.Japanese12KeySwipeDecoder
 import com.keyvoice.converter.KanaKanjiConverter
 import com.keyvoice.converter.SwipePoint
 import com.keyvoice.converter.TrieDictionary
@@ -226,5 +227,143 @@ class ImeControllerTest {
         // スワイプ直後の Backspace は直前のスワイプ単語＋自動スペースをまとめて戻す
         controller.onBackspace()
         assertEquals("Hello", bridge.committed.toString())
+    }
+
+    @Test
+    fun zenzReceivesCleanPrecedingContextWithoutComposingTextAndMergesMultipleCandidates() = runTest {
+        val converter = KanaKanjiConverter(TrieDictionary.loadBundled())
+        val bridge = object : ImeEditorBridge {
+            var composing: String = ""
+            val committed = StringBuilder("明日の")
+            override fun setComposingText(text: String) { composing = text }
+            override fun commitText(text: String) { committed.append(text); composing = "" }
+            override fun deleteBackward() {}
+            override fun sendEnterAction() {}
+            // 実機 Android と同様に未確定テキストを末尾に含めて返す
+            override fun getPrecedingContext(maxChars: Int): String = (committed.toString() + composing).takeLast(maxChars)
+        }
+        var receivedLeftContext: String? = null
+        val controller = ImeController(
+            converter = converter,
+            scope = this,
+            zenzConvertCandidates = { reading, leftCtx ->
+                receivedLeftContext = leftCtx
+                if (reading == "かいぎ") listOf("会議", "懐疑", "開議") else emptyList()
+            },
+        )
+        controller.editorBridge = bridge
+        controller.applySettings(KeyVoiceSettings(enableLiveConversion = true))
+        controller.updateCapabilities(asrReady = true, zenzReady = true)
+
+        "かいぎ".forEach { controller.onFlickChar(it) }
+        advanceTimeBy(120)
+
+        assertEquals("明日の", receivedLeftContext)
+        val llmTexts = controller.uiState.value.candidates
+            .filter { it.source == CandidateSource.LOCAL_LLM }
+            .map { it.text }
+        assertTrue("Expected multiple LLM candidates, got $llmTexts", llmTexts.containsAll(listOf("会議", "懐疑", "開議")))
+    }
+
+    @Test
+    fun instantVoiceCommitSupportsOptionalPolishAndRevert() = runTest {
+        val converter = KanaKanjiConverter(TrieDictionary.loadBundled())
+        val bridge = FakeBridge()
+        val controller = ImeController(
+            converter = converter,
+            scope = this,
+            polishVoice = { raw ->
+                if (raw == "えーと明日の会議です") "明日の会議です。" else raw
+            },
+        )
+        controller.editorBridge = bridge
+
+        // 1. 録音停止で生テキストを即入力
+        controller.onVoiceInstantCommitted(rawText = "えーと明日の会議です")
+        assertEquals("えーと明日の会議です", bridge.committed.toString())
+        assertEquals(false, controller.uiState.value.lastVoiceInsert?.isPolishedApplied)
+
+        // 2. 任意で「整形」をタップ -> 整形済みへ差し替え
+        controller.togglePolishLastVoiceInsert()
+        advanceTimeBy(50)
+        assertEquals("明日の会議です。", bridge.committed.toString())
+        assertEquals(true, controller.uiState.value.lastVoiceInsert?.isPolishedApplied)
+
+        // 3. もう一度タップ（「戻す」）-> 原文へ復元
+        controller.togglePolishLastVoiceInsert()
+        assertEquals("えーと明日の会議です", bridge.committed.toString())
+        assertEquals(false, controller.uiState.value.lastVoiceInsert?.isPolishedApplied)
+    }
+
+    @Test
+    fun selectionReconvertGeneratesLlmCandidatesReplacesAndSupportsUndo() = runTest {
+        val converter = KanaKanjiConverter(TrieDictionary.loadBundled())
+        val bridge = FakeBridge()
+        val controller = ImeController(
+            converter = converter,
+            scope = this,
+            reconvertSelectionLlm = { selected, left, right ->
+                if (selected == "意外" && left.endsWith("それ") && right.startsWith("の方法")) {
+                    listOf("以外", "いがい")
+                } else {
+                    emptyList()
+                }
+            },
+        )
+        controller.editorBridge = bridge
+
+        // 漢字の誤変換箇所「意外」を選択 -> 前後文脈付きで LLM 再変換候補が返る
+        controller.onEditorSelectionChanged(
+            selectedText = "意外",
+            leftContext = "それ",
+            rightContext = "の方法も検討したい",
+        )
+        advanceTimeBy(200)
+
+        val reconvert = controller.uiState.value.selectionReconvert
+        assertTrue("Expected LLM reconversion candidates", reconvert != null && reconvert.candidates.any { it.text == "以外" && it.source == CandidateSource.LOCAL_LLM })
+
+        // 候補「以外」をタップして置換 -> Undo で元へ戻せる
+        val cand = reconvert!!.candidates.first { it.text == "以外" }
+        controller.onSelectReconvertCandidate(cand)
+        assertEquals("以外", bridge.committed.toString())
+        assertEquals("意外", controller.uiState.value.selectionReconvert?.undoOriginal)
+
+        controller.undoLastSelectionReconvert()
+        assertEquals("意外", bridge.committed.toString())
+        assertEquals(null, controller.uiState.value.selectionReconvert)
+    }
+
+    @Test
+    fun japanese12KeySwipeProducesCandidatesAndIntegratesLiveConversion() = runTest {
+        val converter = KanaKanjiConverter(TrieDictionary.loadBundled())
+        val bridge = FakeBridge()
+        val controller = ImeController(converter = converter, scope = this)
+        controller.editorBridge = bridge
+        controller.applySettings(KeyVoiceSettings(enableLiveConversion = true, enableJapaneseSwipe = true))
+
+        // ありがとう: あ(0) -> ら(8) -> か(1) -> た(3) -> あ(0)
+        val centers = Japanese12KeySwipeDecoder.DEFAULT_KEY_CENTERS
+        val keys = listOf(0, 8, 1, 3, 0)
+        val path = mutableListOf<SwipePoint>()
+        for (k in keys) {
+            val target = centers.getValue(k)
+            if (path.isNotEmpty()) {
+                val prev = path.last()
+                for (step in 1..4) {
+                    val t = step / 4f
+                    path.add(SwipePoint(prev.x + (target.x - prev.x) * t, prev.y + (target.y - prev.y) * t))
+                }
+            } else {
+                path.add(target)
+            }
+        }
+
+        controller.onJapaneseSwipe(path, centers)
+        assertTrue("Expected composing text from 12-key swipe", bridge.composing.isNotEmpty())
+        assertTrue(
+            "Expected ありがとう in candidates: ${controller.uiState.value.candidates}",
+            controller.uiState.value.candidates.any { it.reading == "ありがとう" || it.text == "ありがとう" },
+        )
     }
 }

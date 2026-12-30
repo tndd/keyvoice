@@ -13,10 +13,21 @@ enum class PolishMode(val label: String, val model: ModelId? = null) {
 }
 
 enum class KeyboardLayoutMode(val label: String) {
-    FLICK_12KEY("かな12"),
+    FLICK_12KEY("かな"),
     QWERTY_JP("ローマ字"),
     QWERTY_EN("ABC"),
+    NUMPAD("123"),
     SYMBOLS("記号"),
+}
+
+enum class KeyboardHeightLevel(val percent: Int, val label: String) {
+    COMPACT(80, "コンパクト"),
+    SHORT(90, "やや低め"),
+    STANDARD(100, "標準"),
+    TALL(110, "やや高め"),
+    EXTRA_TALL(125, "大きめ");
+
+    val scale: Float get() = percent / 100f
 }
 
 enum class WideLayoutMode(val label: String, val description: String) {
@@ -39,6 +50,7 @@ data class KeyVoiceSettings(
     val enableFuzzyTyping: Boolean = true,
     val enableZenzLlm: Boolean = true,
     val enableEnglishSwipe: Boolean = true,
+    val enableJapaneseSwipe: Boolean = true,
     val asr: ModelId? = null,
     val preview: Boolean = false,
     val useVad: Boolean = true,
@@ -47,6 +59,7 @@ data class KeyVoiceSettings(
     val memoryPolicy: MemoryPolicy = MemoryPolicy.KEEP_WARM_FOLD,
     val defaultLayout: KeyboardLayoutMode = KeyboardLayoutMode.FLICK_12KEY,
     val wideLayout: WideLayoutMode = WideLayoutMode.FLICK_WITH_VOICE_DOCK,
+    val keyboardHeight: KeyboardHeightLevel = KeyboardHeightLevel.STANDARD,
     val startInVoiceMode: Boolean = false,
     val hapticFeedback: Boolean = true,
 ) {

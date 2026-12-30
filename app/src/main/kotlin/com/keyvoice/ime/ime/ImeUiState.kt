@@ -10,13 +10,33 @@ enum class InputMode {
     VOICE,
 }
 
+data class LastVoiceInsert(
+    val rawText: String,
+    val polishedText: String? = null,
+    val isPolishedApplied: Boolean = false,
+    val isPolishing: Boolean = false,
+)
+
+data class SelectionReconvertState(
+    val selectedText: String = "",
+    val candidates: List<Candidate> = emptyList(),
+    val isThinking: Boolean = false,
+    val undoOriginal: String? = null,
+    val undoReplaced: String? = null,
+) {
+    val isVisible: Boolean
+        get() = selectedText.isNotEmpty() || undoOriginal != null
+}
+
 data class ImeUiState(
     val inputMode: InputMode = InputMode.KEYBOARD,
     val layoutMode: KeyboardLayoutMode = KeyboardLayoutMode.FLICK_12KEY,
     val wideLayoutMode: WideLayoutMode = WideLayoutMode.FLICK_WITH_VOICE_DOCK,
+    val keyboardHeightScale: Float = 1.0f,
     val isWideScreen: Boolean = false,
     val isLiveConversionEnabled: Boolean = true,
     val isEnglishSwipeEnabled: Boolean = true,
+    val isJapaneseSwipeEnabled: Boolean = true,
     val composingKana: String = "",
     val liveConvertedText: String = "",
     val selectedCandidateIndex: Int = 0,
@@ -28,6 +48,9 @@ data class ImeUiState(
     val isPasswordField: Boolean = false,
     val shiftActive: Boolean = false,
     val voiceState: VoiceSessionState = VoiceSessionState.Idle,
+    val lastVoiceInsert: LastVoiceInsert? = null,
+    val selectionReconvert: SelectionReconvertState? = null,
+    val activeAsrModelName: String = "",
     val zenzReady: Boolean = false,
     val asrReady: Boolean = false,
 ) {

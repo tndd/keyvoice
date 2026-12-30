@@ -21,6 +21,7 @@ class SettingsRepository(private val context: Context) {
         val ENABLE_FUZZY = booleanPreferencesKey("enable_fuzzy")
         val ENABLE_ZENZ_LLM = booleanPreferencesKey("enable_zenz_llm")
         val ENABLE_ENGLISH_SWIPE = booleanPreferencesKey("enable_english_swipe")
+        val ENABLE_JAPANESE_SWIPE = booleanPreferencesKey("enable_japanese_swipe")
         val ASR = stringPreferencesKey("asr")
         val POLISH = stringPreferencesKey("polish")
         val VAD = booleanPreferencesKey("voice_vad")
@@ -29,6 +30,7 @@ class SettingsRepository(private val context: Context) {
         val MEMORY_POLICY = stringPreferencesKey("memory_policy")
         val DEFAULT_LAYOUT = stringPreferencesKey("default_layout")
         val WIDE_LAYOUT = stringPreferencesKey("wide_layout")
+        val KEYBOARD_HEIGHT = stringPreferencesKey("keyboard_height")
         val START_IN_VOICE_MODE = booleanPreferencesKey("start_in_voice_mode")
         val HAPTIC_FEEDBACK = booleanPreferencesKey("haptic_feedback")
         val USER_HISTORY = stringPreferencesKey("user_history_tsv")
@@ -42,6 +44,7 @@ class SettingsRepository(private val context: Context) {
             enableFuzzyTyping = prefs[Keys.ENABLE_FUZZY] ?: true,
             enableZenzLlm = prefs[Keys.ENABLE_ZENZ_LLM] ?: true,
             enableEnglishSwipe = prefs[Keys.ENABLE_ENGLISH_SWIPE] ?: true,
+            enableJapaneseSwipe = prefs[Keys.ENABLE_JAPANESE_SWIPE] ?: true,
             asr = ModelId.entries.find { it.isAsr && it.id == prefs[Keys.ASR] },
             polish = PolishMode.entries.find { it.name == prefs[Keys.POLISH] } ?: PolishMode.RAW,
             useVad = prefs[Keys.VAD] ?: true,
@@ -58,6 +61,9 @@ class SettingsRepository(private val context: Context) {
             wideLayout = prefs[Keys.WIDE_LAYOUT]
                 ?.let { runCatching { WideLayoutMode.valueOf(it) }.getOrNull() }
                 ?: WideLayoutMode.FLICK_WITH_VOICE_DOCK,
+            keyboardHeight = prefs[Keys.KEYBOARD_HEIGHT]
+                ?.let { runCatching { KeyboardHeightLevel.valueOf(it) }.getOrNull() }
+                ?: KeyboardHeightLevel.STANDARD,
             startInVoiceMode = prefs[Keys.START_IN_VOICE_MODE] ?: false,
             hapticFeedback = prefs[Keys.HAPTIC_FEEDBACK] ?: true,
         )
@@ -69,6 +75,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.ENABLE_FUZZY] = updated.enableFuzzyTyping
             prefs[Keys.ENABLE_ZENZ_LLM] = updated.enableZenzLlm
             prefs[Keys.ENABLE_ENGLISH_SWIPE] = updated.enableEnglishSwipe
+            prefs[Keys.ENABLE_JAPANESE_SWIPE] = updated.enableJapaneseSwipe
             prefs[Keys.ASR] = updated.asr?.id.orEmpty()
             prefs[Keys.POLISH] = updated.polish.name
             prefs[Keys.VAD] = updated.useVad
@@ -77,6 +84,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.MEMORY_POLICY] = updated.memoryPolicy.name
             prefs[Keys.DEFAULT_LAYOUT] = updated.defaultLayout.name
             prefs[Keys.WIDE_LAYOUT] = updated.wideLayout.name
+            prefs[Keys.KEYBOARD_HEIGHT] = updated.keyboardHeight.name
             prefs[Keys.START_IN_VOICE_MODE] = updated.startInVoiceMode
             prefs[Keys.HAPTIC_FEEDBACK] = updated.hapticFeedback
         }

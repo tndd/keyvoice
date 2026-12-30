@@ -5,6 +5,7 @@ import com.keyvoice.converter.Candidate
 import com.keyvoice.converter.CandidateSource
 import com.keyvoice.converter.ConversionRequest
 import com.keyvoice.converter.EnglishSwipeDecoder
+import com.keyvoice.converter.Japanese12KeySwipeDecoder
 import com.keyvoice.converter.KanaKanjiConverter
 import com.keyvoice.converter.KanaUtils
 import com.keyvoice.converter.RomajiConverter
@@ -29,6 +30,7 @@ interface ImeEditorBridge {
     fun deleteBackward()
     fun sendEnterAction()
     fun getPrecedingContext(maxChars: Int = 32): String
+    fun moveCursor(delta: Int) {}
 }
 
 /**
@@ -38,7 +40,13 @@ class ImeController(
     private val converter: KanaKanjiConverter,
     private val scope: CoroutineScope,
     private val englishSwipeDecoder: EnglishSwipeDecoder = EnglishSwipeDecoder.loadBundled(),
+    private val japaneseSwipeDecoder: Japanese12KeySwipeDecoder = Japanese12KeySwipeDecoder.loadBundled(),
     private val zenzConvert: suspend (reading: String, leftContext: String) -> String? = { _, _ -> null },
+    private val zenzConvertCandidates: suspend (reading: String, leftContext: String) -> List<String> = { reading, leftCtx ->
+        listOfNotNull(zenzConvert(reading, leftCtx))
+    },
+    private val polishVoice: suspend (rawText: String) -> String? = { null },
+    private val reconvertSelectionLlm: suspend (selected: String, left: String, right: String) -> List<String> = { _, _, _ -> emptyList() },
     private val onPersistHistory: suspend () -> Unit = {},
 ) {
     private val _uiState = MutableStateFlow(ImeUiState())
@@ -47,6 +55,8 @@ class ImeController(
     var editorBridge: ImeEditorBridge? = null
     private var currentSettings: KeyVoiceSettings = KeyVoiceSettings()
     private var llmJob: Job? = null
+    private var voicePolishJob: Job? = null
+    private var selectionJob: Job? = null
     private var lastSwipeInsertedLength: Int = 0
     private var lastSwipePrependedSpace: Boolean = false
 
@@ -55,17 +65,24 @@ class ImeController(
         _uiState.update { state ->
             state.copy(
                 wideLayoutMode = settings.wideLayout,
+                keyboardHeightScale = settings.keyboardHeight.scale,
                 isLiveConversionEnabled = settings.enableLiveConversion,
                 isEnglishSwipeEnabled = settings.enableEnglishSwipe && !state.isPasswordField,
+                isJapaneseSwipeEnabled = settings.enableJapaneseSwipe && !state.isPasswordField,
             )
         }
     }
 
-    fun updateCapabilities(asrReady: Boolean, zenzReady: Boolean) {
+    fun updateCapabilities(
+        asrReady: Boolean,
+        zenzReady: Boolean,
+        asrModelName: String = "",
+    ) {
         _uiState.update {
             it.copy(
                 asrReady = asrReady,
                 zenzReady = zenzReady,
+                activeAsrModelName = asrModelName,
             )
         }
     }
@@ -78,9 +95,14 @@ class ImeController(
         _uiState.update { it.copy(voiceState = voiceState) }
     }
 
-    fun onStartInput(isPassword: Boolean, isNumericOrAscii: Boolean) {
+    fun onStartInput(
+        isPassword: Boolean,
+        isNumericOrAscii: Boolean,
+        isNumericOnly: Boolean = false,
+    ) {
         clearComposingInternal(commitToEditor = false)
         val initialLayout = when {
+            isNumericOnly && !isPassword -> KeyboardLayoutMode.NUMPAD
             isPassword || isNumericOrAscii -> KeyboardLayoutMode.QWERTY_EN
             else -> currentSettings.defaultLayout
         }
@@ -96,6 +118,7 @@ class ImeController(
                 isPasswordField = isPassword,
                 isLiveConversionEnabled = currentSettings.enableLiveConversion && !isPassword,
                 isEnglishSwipeEnabled = currentSettings.enableEnglishSwipe && !isPassword,
+                isJapaneseSwipeEnabled = currentSettings.enableJapaneseSwipe && !isPassword,
                 shiftActive = false,
             )
         }
@@ -117,12 +140,23 @@ class ImeController(
 
     fun cycleLayoutMode() {
         val next = when (_uiState.value.layoutMode) {
-            KeyboardLayoutMode.FLICK_12KEY -> KeyboardLayoutMode.QWERTY_JP
-            KeyboardLayoutMode.QWERTY_JP -> KeyboardLayoutMode.QWERTY_EN
+            KeyboardLayoutMode.FLICK_12KEY -> KeyboardLayoutMode.QWERTY_EN
             KeyboardLayoutMode.QWERTY_EN -> KeyboardLayoutMode.FLICK_12KEY
-            KeyboardLayoutMode.SYMBOLS -> currentSettings.defaultLayout
+            KeyboardLayoutMode.QWERTY_JP -> KeyboardLayoutMode.QWERTY_EN
+            KeyboardLayoutMode.NUMPAD,
+            KeyboardLayoutMode.SYMBOLS,
+            -> KeyboardLayoutMode.FLICK_12KEY
         }
         setLayoutMode(next)
+    }
+
+    fun onMoveCursor(delta: Int) {
+        if (delta == 0) return
+        clearSwipeState()
+        if (_uiState.value.hasComposing) {
+            commitCurrentComposing()
+        }
+        editorBridge?.moveCursor(delta)
     }
 
     fun toggleShift() {
@@ -133,6 +167,8 @@ class ImeController(
      * 12キーフリックからのかな文字入力。
      */
     fun onFlickChar(ch: Char) {
+        dismissLastVoiceInsert()
+        clearSelectionReconvert()
         val state = _uiState.value
         if (state.isPasswordField) {
             editorBridge?.commitText(ch.toString())
@@ -166,6 +202,8 @@ class ImeController(
      * QWERTY（ローマ字日本語 / 英数）からの文字入力。
      */
     fun onQwertyChar(ch: Char) {
+        dismissLastVoiceInsert()
+        clearSelectionReconvert()
         clearSwipeState()
         val state = _uiState.value
         if (state.isPasswordField || state.layoutMode == KeyboardLayoutMode.QWERTY_EN || state.layoutMode == KeyboardLayoutMode.SYMBOLS) {
@@ -194,6 +232,69 @@ class ImeController(
             pendingRomaji = converted.pendingRomaji,
             rawRomajiBuffer = newRaw,
         )
+    }
+
+    /**
+     * 12キー日本語グライド（3キー以上を連続でなぞるスワイプ入力）をデコードし、
+     * ライブ変換＋候補バー（および非同期 zenz 変換）へ統合する。
+     */
+    fun onJapaneseSwipe(
+        path: List<SwipePoint>,
+        keyCenters: Map<Int, SwipePoint> = Japanese12KeySwipeDecoder.DEFAULT_KEY_CENTERS,
+    ) {
+        dismissLastVoiceInsert()
+        clearSelectionReconvert()
+        val state = _uiState.value
+        if (state.isPasswordField || !currentSettings.enableJapaneseSwipe || state.layoutMode != KeyboardLayoutMode.FLICK_12KEY) {
+            return
+        }
+        val decoded = japaneseSwipeDecoder.decode(path, keyCenters, maxCandidates = 8)
+        if (decoded.isEmpty()) return
+
+        // 直前に未確定文字があれば自動確定してから新しいスワイプ語を入力
+        if (state.hasComposing) {
+            commitCurrentComposing()
+        }
+
+        val top = decoded.first()
+        val reading = top.reading
+        val liveEnabled = isLiveModeActive(_uiState.value)
+        val liveText = if (liveEnabled) top.text else reading
+        editorBridge?.setComposingText(liveText)
+
+        // スワイプ候補に加えて、最上位読みの従来候補も後ろへマージして選びやすくする
+        val convCandidates = converter.convert(
+            ConversionRequest(
+                reading = reading,
+                enableFuzzy = false,
+                maxCandidates = 10,
+            )
+        )
+        val merged = LinkedHashMap<String, Candidate>()
+        for (c in decoded) merged.putIfAbsent(c.text, c)
+        for (c in convCandidates) merged.putIfAbsent(c.text, c)
+        val finalCandidates = merged.values.take(14)
+
+        val selectedIdx = if (liveEnabled) {
+            finalCandidates.indexOfFirst { it.text == liveText }.coerceAtLeast(0)
+        } else {
+            0
+        }
+
+        _uiState.update {
+            it.copy(
+                composingKana = reading,
+                liveConvertedText = if (liveEnabled) liveText else "",
+                selectedCandidateIndex = selectedIdx,
+                userCycledCandidate = false,
+                pendingRomaji = "",
+                rawRomajiBuffer = "",
+                candidates = finalCandidates,
+                isLlmThinking = false,
+            )
+        }
+
+        scheduleLocalLlmConversion(reading)
     }
 
     /**
@@ -246,6 +347,8 @@ class ImeController(
      * 記号や句読点の直接入力。未確定文字列があればライブ変換結果ごと先に確定する。
      */
     fun onDirectText(text: String) {
+        dismissLastVoiceInsert()
+        clearSelectionReconvert()
         clearSwipeState()
         if (_uiState.value.hasComposing) {
             commitCurrentComposing()
@@ -380,6 +483,259 @@ class ImeController(
         editorBridge?.commitText(text)
     }
 
+    /**
+     * 音声認識完了と同時にテキスト欄へ即入力し、後から任意で「整形／戻す」できるよう履歴を保持する。
+     */
+    fun onVoiceInstantCommitted(
+        rawText: String,
+        polishedText: String? = null,
+        alreadyPolished: Boolean = false,
+    ) {
+        voicePolishJob?.cancel()
+        clearSwipeState()
+        if (rawText.isBlank()) return
+        if (_uiState.value.hasComposing) {
+            commitCurrentComposing()
+        }
+        val effectivePolished = polishedText?.takeIf { it.isNotBlank() && it != rawText }
+        val usePolished = alreadyPolished && effectivePolished != null
+        val textToInsert = if (usePolished) effectivePolished!! else rawText
+        editorBridge?.commitText(textToInsert)
+        _uiState.update {
+            it.copy(
+                lastVoiceInsert = LastVoiceInsert(
+                    rawText = rawText,
+                    polishedText = effectivePolished,
+                    isPolishedApplied = usePolished,
+                    isPolishing = false,
+                )
+            )
+        }
+    }
+
+    /**
+     * 直前に音声入力したテキストに対して、任意で AI 整形または原文復元をトグル適用する。
+     */
+    fun togglePolishLastVoiceInsert() {
+        val current = _uiState.value.lastVoiceInsert ?: return
+        if (current.isPolishing) return
+
+        if (current.isPolishedApplied) {
+            val from = current.polishedText ?: return
+            replacePrecedingExact(from, current.rawText)
+            _uiState.update {
+                it.copy(lastVoiceInsert = current.copy(isPolishedApplied = false))
+            }
+            return
+        }
+
+        val cached = current.polishedText
+        if (cached != null) {
+            replacePrecedingExact(current.rawText, cached)
+            _uiState.update {
+                it.copy(lastVoiceInsert = current.copy(isPolishedApplied = true))
+            }
+            return
+        }
+
+        voicePolishJob?.cancel()
+        _uiState.update { it.copy(lastVoiceInsert = current.copy(isPolishing = true)) }
+        voicePolishJob = scope.launch {
+            val polished = runCatching { polishVoice(current.rawText) }.getOrNull()?.trim()
+            val valid = polished?.takeIf { it.isNotEmpty() && it != current.rawText }
+            if (valid != null) {
+                replacePrecedingExact(current.rawText, valid)
+                _uiState.update { st ->
+                    val latest = st.lastVoiceInsert
+                    if (latest?.rawText == current.rawText) {
+                        st.copy(
+                            lastVoiceInsert = latest.copy(
+                                polishedText = valid,
+                                isPolishedApplied = true,
+                                isPolishing = false,
+                            )
+                        )
+                    } else {
+                        st
+                    }
+                }
+            } else {
+                _uiState.update { st ->
+                    val latest = st.lastVoiceInsert
+                    if (latest?.rawText == current.rawText) {
+                        st.copy(lastVoiceInsert = latest.copy(isPolishing = false))
+                    } else {
+                        st
+                    }
+                }
+            }
+        }
+    }
+
+    fun dismissLastVoiceInsert() {
+        if (_uiState.value.lastVoiceInsert != null) {
+            voicePolishJob?.cancel()
+            _uiState.update { it.copy(lastVoiceInsert = null) }
+        }
+    }
+
+    /**
+     * 任意アプリ上でユーザーがテキストを範囲選択した際に呼び出され、
+     * 選択範囲と前後文脈から LLM 変換・再変換候補をオンデマンド生成する。
+     */
+    fun onEditorSelectionChanged(
+        selectedText: String,
+        leftContext: String = "",
+        rightContext: String = "",
+    ) {
+        val state = _uiState.value
+        if (state.isPasswordField || state.hasComposing) {
+            clearSelectionReconvert()
+            return
+        }
+
+        val trimmed = selectedText.trim()
+        if (trimmed.isEmpty() || trimmed.length > 80) {
+            selectionJob?.cancel()
+            _uiState.update { cur ->
+                val prev = cur.selectionReconvert
+                if (prev?.undoOriginal != null) {
+                    cur.copy(
+                        selectionReconvert = SelectionReconvertState(
+                            undoOriginal = prev.undoOriginal,
+                            undoReplaced = prev.undoReplaced,
+                        )
+                    )
+                } else {
+                    cur.copy(selectionReconvert = null)
+                }
+            }
+            return
+        }
+
+        if (state.selectionReconvert?.selectedText == trimmed) return
+
+        selectionJob?.cancel()
+        val isPureKana = trimmed.all { ch ->
+            ch in '\u3041'..'\u3096' || ch in '\u30A1'..'\u30F6' || ch == 'ー'
+        }
+        val reading = if (isPureKana) KanaUtils.katakanaToHiragana(trimmed) else ""
+
+        // かな選択時は辞書候補を即表示し、その後 LLM（zenz / LFM）候補をマージ
+        val immediateCandidates = if (isPureKana && reading.isNotEmpty()) {
+            converter.convert(
+                ConversionRequest(
+                    reading = reading,
+                    enableFuzzy = currentSettings.enableFuzzyTyping,
+                    maxCandidates = 10,
+                )
+            ).filter { it.text != trimmed }
+        } else {
+            emptyList()
+        }
+
+        _uiState.update {
+            it.copy(
+                selectionReconvert = SelectionReconvertState(
+                    selectedText = trimmed,
+                    candidates = immediateCandidates,
+                    isThinking = true,
+                )
+            )
+        }
+
+        selectionJob = scope.launch {
+            delay(150L)
+            val llmTexts = mutableListOf<String>()
+            if (isPureKana && reading.isNotEmpty() && _uiState.value.zenzReady && currentSettings.enableZenzLlm) {
+                val zenzList = runCatching { zenzConvertCandidates(reading, leftContext) }
+                    .getOrDefault(emptyList())
+                llmTexts.addAll(zenzList)
+            }
+            // 漢字混じりの再変換、または zenz が候補を出せなかった場合は LFM / Qwen 文脈再変換へフォールバック
+            if (!isPureKana || llmTexts.isEmpty()) {
+                val ctxList = runCatching { reconvertSelectionLlm(trimmed, leftContext, rightContext) }
+                    .getOrDefault(emptyList())
+                llmTexts.addAll(ctxList)
+            }
+
+            val llmCandidates = llmTexts
+                .map { it.trim() }
+                .filter { it.isNotEmpty() && it != trimmed }
+                .distinct()
+                .mapIndexed { idx, text ->
+                    Candidate(
+                        text = text,
+                        reading = reading,
+                        score = 100 + idx * 10,
+                        source = CandidateSource.LOCAL_LLM,
+                    )
+                }
+
+            _uiState.update { cur ->
+                val active = cur.selectionReconvert
+                if (active?.selectedText != trimmed) {
+                    cur
+                } else {
+                    val merged = converter.mergeExternalCandidates(active.candidates, llmCandidates, maxCandidates = 12)
+                    cur.copy(
+                        selectionReconvert = active.copy(
+                            candidates = merged,
+                            isThinking = false,
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * 選択範囲に対する LLM 変換候補をタップして選択箇所だけを差し替える。
+     */
+    fun onSelectReconvertCandidate(candidate: Candidate) {
+        val active = _uiState.value.selectionReconvert ?: return
+        val original = active.selectedText
+        if (original.isEmpty()) return
+        selectionJob?.cancel()
+        editorBridge?.commitText(candidate.text)
+        if (!_uiState.value.isPasswordField && candidate.reading.isNotEmpty()) {
+            converter.learnSelection(candidate.reading, candidate.text)
+            scope.launch { onPersistHistory() }
+        }
+        _uiState.update {
+            it.copy(
+                selectionReconvert = SelectionReconvertState(
+                    undoOriginal = original,
+                    undoReplaced = candidate.text,
+                )
+            )
+        }
+    }
+
+    fun undoLastSelectionReconvert() {
+        val active = _uiState.value.selectionReconvert ?: return
+        val original = active.undoOriginal ?: return
+        val replaced = active.undoReplaced ?: return
+        replacePrecedingExact(replaced, original)
+        _uiState.update { it.copy(selectionReconvert = null) }
+    }
+
+    fun clearSelectionReconvert() {
+        if (_uiState.value.selectionReconvert != null) {
+            selectionJob?.cancel()
+            _uiState.update { it.copy(selectionReconvert = null) }
+        }
+    }
+
+    private fun replacePrecedingExact(expectedSuffix: String, replacement: String): Boolean {
+        val bridge = editorBridge ?: return false
+        val preceding = bridge.getPrecedingContext(expectedSuffix.length)
+        if (preceding != expectedSuffix) return false
+        repeat(expectedSuffix.length) { bridge.deleteBackward() }
+        bridge.commitText(replacement)
+        return true
+    }
+
     private fun commitCurrentComposing() {
         val state = _uiState.value
         val reading = if (state.pendingRomaji == "n") state.composingKana + "ん" else state.composingKana
@@ -510,30 +866,43 @@ class ImeController(
         llmJob = scope.launch {
             delay(debounceMs)
             _uiState.update { it.copy(isLlmThinking = true) }
-            val leftContext = editorBridge?.getPrecedingContext(32).orEmpty()
-            val generated = runCatching { zenzConvert(reading, leftContext) }.getOrNull()
+            val currentDisplay = _uiState.value.displayComposing
+            val rawBefore = editorBridge?.getPrecedingContext(32 + currentDisplay.length).orEmpty()
+            // Android の getTextBeforeCursor は未確定テキスト自身を末尾に含むため除外して真の左文脈のみ渡す
+            val leftContext = if (currentDisplay.isNotEmpty() && rawBefore.endsWith(currentDisplay)) {
+                rawBefore.dropLast(currentDisplay.length).takeLast(32)
+            } else {
+                rawBefore.takeLast(32)
+            }
+            val generatedList = runCatching { zenzConvertCandidates(reading, leftContext) }
+                .getOrDefault(emptyList())
+                .filter { it.isNotBlank() }
+                .distinct()
 
             _uiState.update { current ->
                 val currentReading = if (current.pendingRomaji == "n") current.composingKana + "ん" else current.composingKana
                 if (currentReading != reading) {
                     current.copy(isLlmThinking = false)
-                } else if (!generated.isNullOrBlank()) {
-                    val llmCandidate = Candidate(
-                        text = generated,
-                        reading = reading,
-                        score = 100,
-                        source = CandidateSource.LOCAL_LLM,
-                    )
-                    val merged = converter.mergeExternalCandidates(current.candidates, listOf(llmCandidate))
+                } else if (generatedList.isNotEmpty()) {
+                    val llmCandidates = generatedList.mapIndexed { idx, text ->
+                        Candidate(
+                            text = text,
+                            reading = reading,
+                            score = 100 + idx * 10,
+                            source = CandidateSource.LOCAL_LLM,
+                        )
+                    }
+                    val topGenerated = generatedList.first()
+                    val merged = converter.mergeExternalCandidates(current.candidates, llmCandidates)
                     val shouldApplyLive = isLiveModeActive(current) && !current.userCycledCandidate
                     if (shouldApplyLive) {
-                        editorBridge?.setComposingText(generated + current.pendingRomaji)
+                        editorBridge?.setComposingText(topGenerated + current.pendingRomaji)
                     }
                     current.copy(
                         candidates = merged,
-                        liveConvertedText = if (shouldApplyLive) generated else current.liveConvertedText,
+                        liveConvertedText = if (shouldApplyLive) topGenerated else current.liveConvertedText,
                         selectedCandidateIndex = if (shouldApplyLive) {
-                            merged.indexOfFirst { it.text == generated }.coerceAtLeast(0)
+                            merged.indexOfFirst { it.text == topGenerated }.coerceAtLeast(0)
                         } else {
                             current.selectedCandidateIndex
                         },

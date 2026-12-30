@@ -1,14 +1,19 @@
 package com.keyvoice.ime.ime.ui
 
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -17,405 +22,554 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoFixHigh
-import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.automirrored.rounded.Backspace
+import androidx.compose.material.icons.automirrored.rounded.KeyboardReturn
+import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.keyvoice.ai.asr.VoiceSessionState
+import com.keyvoice.ime.ime.LastVoiceInsert
+import kotlin.math.PI
+import kotlin.math.sin
 
 /**
- * 完全ローカル音声入力パネル。
- * フル画面音声モードと、Z Fold 7 ワイド画面右側の常時表示ドックモードの両方に対応。
+ * 端末ライト／ダーク追従のフラット音声入力 UI。
+ * - 中央: リアルタイム波形バー（録音中） / ブランドグラデーションオーブ（待機中）
+ * - 下部: 左に「かな」（録音中はキャンセル✕）、中央揃えで大きめの「送信」、その右に小さめの「整形」
  */
 @Composable
 fun VoicePanel(
     voiceState: VoiceSessionState,
+    lastVoiceInsert: LastVoiceInsert?,
     asrReady: Boolean,
+    asrModelName: String,
     isDockMode: Boolean = false,
     onStartVoice: () -> Unit,
     onStopVoice: () -> Unit,
+    onStopVoiceAndPolish: () -> Unit,
     onCancelVoice: () -> Unit,
-    onCommitText: (String) -> Unit,
+    onTogglePolishLastVoice: () -> Unit,
+    onBackspace: () -> Unit,
+    onEnter: () -> Unit,
     onBackToKeyboard: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var preferRawText by remember(voiceState) { mutableStateOf(false) }
+    val colors = KeyVoiceColors
+    val isListening = voiceState is VoiceSessionState.Listening
+    val isBusy = voiceState is VoiceSessionState.LoadingModel || voiceState is VoiceSessionState.Processing
 
     Column(
         modifier = modifier
-            .background(KeyVoiceColors.background)
-            .padding(horizontal = if (isDockMode) 8.dp else 12.dp, vertical = 8.dp),
+            .background(colors.voiceSurface)
+            .padding(horizontal = if (isDockMode) 10.dp else 14.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.SpaceBetween,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        // ステータスヘッダー
+        // 上部ミニマルヘッダー（モデル名ピル ＋ 待機時のみ控えめな Backspace）
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(
-                            when {
-                                voiceState is VoiceSessionState.Listening -> KeyVoiceColors.voiceActive
-                                asrReady -> KeyVoiceColors.voiceReady
-                                else -> KeyVoiceColors.badgeFuzzyBg
-                            }
-                        )
-                )
-                Spacer(Modifier.width(6.dp))
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(colors.voiceCard)
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+            ) {
                 Text(
                     text = when {
-                        voiceState is VoiceSessionState.Listening ->
-                            "ローカル録音中 ${voiceState.elapsedSeconds}s"
-                        voiceState is VoiceSessionState.LoadingModel -> "音声モデル起動中..."
-                        voiceState is VoiceSessionState.Processing -> "ローカル認識・整形中..."
-                        voiceState is VoiceSessionState.Ready ->
-                            voiceState.status
-                        asrReady -> "オフライン音声 待機中"
+                        asrModelName.isNotBlank() -> "$asrModelName • オフライン"
+                        asrReady -> "オフライン音声"
                         else -> "音声モデル未導入"
                     },
-                    color = KeyVoiceColors.textSecondary,
-                    fontSize = 11.sp,
+                    color = colors.textSecondary,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
 
-            if (!isDockMode) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    SmallChipButton(
-                        label = "キーボード",
-                        icon = Icons.Rounded.Keyboard,
-                        onClick = onBackToKeyboard,
+            if (!isListening && !isBusy) {
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onBackspace),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.Backspace,
+                        contentDescription = "1文字削除",
+                        tint = colors.textSecondary,
+                        modifier = Modifier.size(17.dp),
+                    )
+                }
+            } else {
+                Spacer(Modifier.size(30.dp))
+            }
+        }
+
+        // 中央ヒーローエリア
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            contentAlignment = Alignment.Center,
+        ) {
+            when (voiceState) {
+                is VoiceSessionState.Listening -> {
+                    ListeningWaveformHero(
+                        partialText = voiceState.partialText,
+                        amplitude = voiceState.amplitude,
+                        elapsedSeconds = voiceState.elapsedSeconds,
+                    )
+                }
+
+                VoiceSessionState.LoadingModel,
+                is VoiceSessionState.Processing,
+                -> {
+                    ProcessingVoiceHero(
+                        label = if (voiceState is VoiceSessionState.LoadingModel) {
+                            "モデルを起動中…"
+                        } else if (voiceState is VoiceSessionState.Processing && voiceState.rawText.isNotBlank()) {
+                            "テキストを整形中…"
+                        } else {
+                            "認識を確定中…"
+                        }
+                    )
+                }
+
+                is VoiceSessionState.Error -> {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = voiceState.message,
+                            color = colors.errorText,
+                            fontSize = 12.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (!asrReady) {
+                                CompactVoicePill(
+                                    label = "モデル設定",
+                                    icon = Icons.Rounded.Settings,
+                                    background = colors.actionKey,
+                                    contentColor = colors.textPrimary,
+                                    onClick = onOpenSettings,
+                                )
+                            }
+                            CompactVoicePill(
+                                label = "もう一度",
+                                icon = Icons.Rounded.Mic,
+                                background = colors.primaryContainer,
+                                contentColor = colors.primaryAccent,
+                                onClick = onStartVoice,
+                            )
+                        }
+                    }
+                }
+
+                VoiceSessionState.Idle,
+                is VoiceSessionState.Ready,
+                -> {
+                    IdleMicOrbHero(
+                        asrReady = asrReady,
+                        lastVoiceInsert = lastVoiceInsert,
+                        onTapOrb = { if (asrReady) onStartVoice() else onOpenSettings() },
                     )
                 }
             }
         }
 
-        Spacer(Modifier.height(6.dp))
+        // 下部コントロールバー：左[かな / ✕]、中央揃え[大きめ 送信]、右[小さめ 整形]
+        val polishEnabled = isListening || (lastVoiceInsert != null && !lastVoiceInsert.isPolishing && !isBusy)
+        val polishIsRevert = !isListening && lastVoiceInsert?.isPolishedApplied == true
+        val polishLabel = when {
+            isListening -> "整形"
+            lastVoiceInsert?.isPolishing == true -> "整形中"
+            polishIsRevert -> "戻す"
+            else -> "整形"
+        }
 
-        // 中央コンテンツ：認識結果・波形・エラー表示
-        when (voiceState) {
-            is VoiceSessionState.Listening -> {
-                val pulseSize by animateDpAsState(
-                    targetValue = (62 + (voiceState.amplitude * 26)).dp,
-                    label = "micPulse",
-                )
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    if (voiceState.partialText.isNotBlank()) {
-                        Text(
-                            text = voiceState.partialText,
-                            color = KeyVoiceColors.textPrimary,
-                            fontSize = 15.sp,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(KeyVoiceColors.keyBackground)
-                                .border(0.75.dp, KeyVoiceColors.keyBorder, RoundedCornerShape(10.dp))
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                        )
-                        Spacer(Modifier.height(8.dp))
-                    }
-
-                    Box(
-                        modifier = Modifier.size(92.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(pulseSize)
-                                .clip(CircleShape)
-                                .background(KeyVoiceColors.voiceActive.copy(alpha = 0.24f))
-                        )
-                        Box(
-                            modifier = Modifier
-                                .size(60.dp)
-                                .clip(CircleShape)
-                                .background(KeyVoiceColors.voiceActive)
-                                .clickable { onStopVoice() },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Stop,
-                                contentDescription = "録音停止",
-                                tint = Color.White,
-                                modifier = Modifier.size(30.dp),
-                            )
-                        }
-                    }
-
-                    Text(
-                        text = if (voiceState.isSpeechDetected) "音声を検出中… タップで確定" else "話しかけてください",
-                        color = KeyVoiceColors.textSecondary,
-                        fontSize = 12.sp,
-                    )
-                }
-            }
-
-            is VoiceSessionState.Ready -> {
-                val selectedText = if (preferRawText) voiceState.rawText else voiceState.polishedText
-                val hasDiff = voiceState.rawText != voiceState.polishedText
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                    verticalArrangement = Arrangement.SpaceBetween,
-                ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            // 左スロット（weight 1f で中央ボタンを完全中央揃えにする）
+            Box(
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                if (isListening || isBusy) {
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(KeyVoiceColors.keyBackground)
-                            .border(1.dp, KeyVoiceColors.primaryAccent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
-                            .padding(10.dp),
-                    ) {
-                        Text(
-                            text = selectedText,
-                            color = KeyVoiceColors.textPrimary,
-                            fontSize = 15.sp,
-                            lineHeight = 20.sp,
-                            maxLines = 4,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-
-                    Spacer(Modifier.height(6.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (hasDiff) {
-                            SmallChipButton(
-                                label = if (preferRawText) "整形版へ" else "生テキスト",
-                                icon = Icons.Rounded.AutoFixHigh,
-                                onClick = { preferRawText = !preferRawText },
-                            )
-                        }
-                        SmallChipButton(
-                            label = "再録音",
-                            icon = Icons.Rounded.Refresh,
-                            onClick = onStartVoice,
-                        )
-                        Spacer(Modifier.weight(1f))
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(KeyVoiceColors.primaryAccent)
-                                .clickable { onCommitText(selectedText) }
-                                .padding(horizontal = 14.dp, vertical = 8.dp),
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Check,
-                                    contentDescription = "挿入",
-                                    tint = KeyVoiceColors.onPrimaryAccent,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    text = "挿入",
-                                    color = KeyVoiceColors.onPrimaryAccent,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            is VoiceSessionState.Error -> {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    Text(
-                        text = voiceState.message,
-                        color = KeyVoiceColors.errorText,
-                        fontSize = 12.sp,
-                        maxLines = 3,
-                        modifier = Modifier.padding(horizontal = 8.dp),
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (!asrReady) {
-                            SmallChipButton(
-                                label = "モデル設定を開く",
-                                icon = Icons.Rounded.Settings,
-                                onClick = onOpenSettings,
-                            )
-                        }
-                        SmallChipButton(
-                            label = "もう一度",
-                            icon = Icons.Rounded.Mic,
-                            onClick = onStartVoice,
-                        )
-                    }
-                }
-            }
-
-            VoiceSessionState.LoadingModel,
-            is VoiceSessionState.Processing,
-            -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            text = if (voiceState is VoiceSessionState.LoadingModel) {
-                                "ローカル音声モデルをロード中..."
-                            } else {
-                                if (voiceState is VoiceSessionState.Processing && voiceState.rawText.isBlank()) "認識を確定中..." else "テキストを整形中..."
-                            },
-                            color = KeyVoiceColors.primaryAccent,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
-                        )
-                        if (voiceState is VoiceSessionState.Processing && voiceState.rawText.isNotBlank()) {
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                text = voiceState.rawText,
-                                color = KeyVoiceColors.textSecondary,
-                                fontSize = 12.sp,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            SmallChipButton(
-                                label = "原文を挿入",
-                                icon = Icons.Rounded.Check,
-                                onClick = {
-                                    onCancelVoice()
-                                    onCommitText(voiceState.rawText)
-                                },
-                            )
-                        }
-                    }
-                }
-            }
-
-            VoiceSessionState.Idle -> {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(if (isDockMode) 64.dp else 72.dp)
+                            .size(40.dp)
                             .clip(CircleShape)
-                            .background(if (asrReady) KeyVoiceColors.primaryAccent else KeyVoiceColors.actionKey)
-                            .clickable {
-                                if (asrReady) onStartVoice() else onOpenSettings()
-                            },
+                            .background(colors.actionKey)
+                            .clickable(onClick = onCancelVoice),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Mic,
-                            contentDescription = "ローカル音声開始",
-                            tint = if (asrReady) KeyVoiceColors.onPrimaryAccent else KeyVoiceColors.textSecondary,
-                            modifier = Modifier.size(34.dp),
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "キャンセル",
+                            tint = colors.textSecondary,
+                            modifier = Modifier.size(18.dp),
                         )
                     }
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = if (asrReady) "タップしてオフライン音声入力" else "タップして音声モデルを導入",
-                        color = KeyVoiceColors.textSecondary,
-                        fontSize = 12.sp,
-                    )
+                } else if (!isDockMode) {
+                    Row(
+                        modifier = Modifier
+                            .height(40.dp)
+                            .clip(CircleShape)
+                            .background(colors.actionKey)
+                            .clickable(onClick = onBackToKeyboard)
+                            .padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Keyboard,
+                            contentDescription = "かなキーボード",
+                            tint = colors.textPrimary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = "かな",
+                            color = colors.textPrimary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
                 }
             }
-        }
 
-        // 下部クイックアクション（録音中・待機時のキャンセル）
-        if (voiceState is VoiceSessionState.Listening) {
+            // 中央：大きめの「送信」ボタン（完全中央揃え）
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
+                modifier = Modifier
+                    .height(46.dp)
+                    .defaultMinSize(minWidth = if (isDockMode) 96.dp else 136.dp)
+                    .clip(CircleShape)
+                    .background(colors.primaryAccent)
+                    .clickable(enabled = !isBusy) {
+                        if (isListening) onStopVoice() else onEnter()
+                    }
+                    .padding(horizontal = if (isDockMode) 16.dp else 24.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
             ) {
-                SmallChipButton(
-                    label = "キャンセル",
-                    icon = Icons.Rounded.Close,
-                    onClick = onCancelVoice,
+                Icon(
+                    imageVector = if (isListening) Icons.Rounded.Stop else Icons.AutoMirrored.Rounded.KeyboardReturn,
+                    contentDescription = "送信",
+                    tint = colors.onPrimaryAccent,
+                    modifier = Modifier.size(if (isListening) 18.dp else 19.dp),
                 )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "送信",
+                    color = colors.onPrimaryAccent,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+
+            // 右スロット：小さめの「整形 / 戻す」ボタン
+            Box(
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.CenterEnd,
+            ) {
+                Row(
+                    modifier = Modifier
+                        .height(36.dp)
+                        .alpha(if (polishEnabled) 1f else 0.45f)
+                        .clip(CircleShape)
+                        .background(
+                            when {
+                                !polishEnabled -> colors.actionKey
+                                polishIsRevert -> colors.actionKey
+                                else -> colors.aiContainer
+                            }
+                        )
+                        .clickable(enabled = polishEnabled) {
+                            if (isListening) onStopVoiceAndPolish() else onTogglePolishLastVoice()
+                        }
+                        .padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        imageVector = if (polishIsRevert) Icons.AutoMirrored.Rounded.Undo else Icons.Rounded.AutoAwesome,
+                        contentDescription = polishLabel,
+                        tint = when {
+                            !polishEnabled -> colors.hintText
+                            polishIsRevert -> colors.textPrimary
+                            else -> colors.secondaryAccent
+                        },
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                        text = polishLabel,
+                        color = when {
+                            !polishEnabled -> colors.hintText
+                            polishIsRevert -> colors.textPrimary
+                            else -> colors.secondaryAccent
+                        },
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-private fun SmallChipButton(
-    label: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    onClick: () -> Unit,
+private fun ListeningWaveformHero(
+    partialText: String,
+    amplitude: Float,
+    elapsedSeconds: Int,
 ) {
     val colors = KeyVoiceColors
-    val shape = RoundedCornerShape(9.dp)
-    Row(
-        modifier = Modifier
-            .clip(shape)
-            .background(colors.keyBackground)
-            .border(0.75.dp, colors.keyBorder, shape)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 9.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    val infinite = rememberInfiniteTransition(label = "wave")
+    val phase by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = (2f * PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 900, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "wavePhase",
+    )
+
+    val barCount = 12
+    val mins = elapsedSeconds / 60
+    val secs = elapsedSeconds % 60
+    val timeText = "%d:%02d".format(mins, secs)
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.fillMaxWidth(),
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = label,
-            tint = colors.primaryAccent,
-            modifier = Modifier.size(14.dp),
+        if (partialText.isNotBlank()) {
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(colors.voiceCard)
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+            ) {
+                Text(
+                    text = partialText,
+                    color = colors.textPrimary,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.height(44.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            for (i in 0 until barCount) {
+                val centerWeight = 1f - (kotlin.math.abs(i - (barCount - 1) / 2f) / (barCount / 2f)) * 0.45f
+                val wave = ((sin(phase + i * 0.65f) + 1f) * 0.5f)
+                val level = (0.18f + (amplitude.coerceIn(0.08f, 1f) * 0.68f + 0.14f) * wave) * centerWeight
+                val barHeight = (level * 40f).coerceIn(8f, 42f).dp
+                Box(
+                    modifier = Modifier
+                        .width(5.dp)
+                        .height(barHeight)
+                        .clip(CircleShape)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(colors.secondaryAccent, colors.primaryAccent)
+                            )
+                        )
+                )
+            }
+        }
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(colors.voiceActive)
+            )
+            Text(
+                text = "話しかけてください • $timeText",
+                color = colors.textSecondary,
+                fontSize = 11.sp,
+            )
+        }
+    }
+}
+
+@Composable
+private fun IdleMicOrbHero(
+    asrReady: Boolean,
+    lastVoiceInsert: LastVoiceInsert?,
+    onTapOrb: () -> Unit,
+) {
+    val colors = KeyVoiceColors
+    val infinite = rememberInfiniteTransition(label = "orb")
+    val haloScale by infinite.animateFloat(
+        initialValue = 0.94f,
+        targetValue = 1.15f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1800, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "orbScale",
+    )
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(
+            modifier = Modifier.size(76.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (asrReady) {
+                Box(
+                    modifier = Modifier
+                        .size(66.dp)
+                        .scale(haloScale)
+                        .clip(CircleShape)
+                        .background(colors.primaryAccent.copy(alpha = 0.22f))
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(62.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (asrReady) {
+                            Brush.linearGradient(listOf(colors.primaryAccent, colors.secondaryAccent))
+                        } else {
+                            Brush.linearGradient(listOf(colors.actionKey, colors.actionKey))
+                        }
+                    )
+                    .clickable(onClick = onTapOrb),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Mic,
+                    contentDescription = "録音開始",
+                    tint = if (asrReady) colors.onPrimaryAccent else colors.textSecondary,
+                    modifier = Modifier.size(28.dp),
+                )
+            }
+        }
+
+        Text(
+            text = when {
+                !asrReady -> "タップして音声モデルを導入"
+                lastVoiceInsert?.isPolishing == true -> "ローカル LLM で整形中…"
+                lastVoiceInsert?.isPolishedApplied == true -> "整形して差し替えました • タップで続けて話す"
+                lastVoiceInsert != null -> "即入力しました • 必要なら右下の整形をタップ"
+                else -> "タップして話す"
+            },
+            color = colors.textSecondary,
+            fontSize = 12.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
-        Spacer(Modifier.width(4.dp))
+    }
+}
+
+@Composable
+private fun ProcessingVoiceHero(label: String) {
+    val colors = KeyVoiceColors
+    val infinite = rememberInfiniteTransition(label = "proc")
+    val pulse by infinite.animateFloat(
+        initialValue = 0.9f,
+        targetValue = 1.12f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(700, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "procPulse",
+    )
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .scale(pulse)
+                .clip(CircleShape)
+                .background(colors.aiContainer),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.AutoAwesome,
+                contentDescription = null,
+                tint = colors.secondaryAccent,
+                modifier = Modifier.size(22.dp),
+            )
+        }
         Text(
             text = label,
             color = colors.textPrimary,
-            fontSize = 11.sp,
+            fontSize = 12.sp,
             fontWeight = FontWeight.Medium,
         )
+    }
+}
+
+@Composable
+private fun CompactVoicePill(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    background: Color,
+    contentColor: Color,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(background)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Icon(imageVector = icon, contentDescription = label, tint = contentColor, modifier = Modifier.size(15.dp))
+        Text(text = label, color = contentColor, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
     }
 }

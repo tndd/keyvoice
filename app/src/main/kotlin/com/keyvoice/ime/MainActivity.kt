@@ -4,8 +4,11 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.database.ContentObserver
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.view.inputmethod.InputMethodManager
 import androidx.activity.ComponentActivity
@@ -83,6 +86,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -118,9 +122,11 @@ import com.keyvoice.ai.model.ModelCategory
 import com.keyvoice.ai.model.ModelDownloadState
 import com.keyvoice.ai.model.ModelId
 import com.keyvoice.ime.data.KeyVoiceSettings
+import com.keyvoice.ime.data.KeyboardHeightLevel
 import com.keyvoice.ime.data.KeyboardLayoutMode
 import com.keyvoice.ime.data.PolishMode
 import com.keyvoice.ime.data.WideLayoutMode
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
 /**
@@ -207,6 +213,15 @@ private val DarkExtraColors = AppExtraColors(
 private val LocalAppExtraColors = staticCompositionLocalOf { LightExtraColors }
 
 class MainActivity : ComponentActivity() {
+    private val windowFocusTick = MutableStateFlow(0)
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            windowFocusTick.value++
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val app = application as KeyVoiceApp
@@ -227,9 +242,10 @@ class MainActivity : ComponentActivity() {
                     controller.isAppearanceLightNavigationBars = !darkTheme
                 }
             }
+            val focusTick by windowFocusTick.collectAsState()
             CompositionLocalProvider(LocalAppExtraColors provides extraColors) {
                 MaterialTheme(colorScheme = colorScheme) {
-                    KeyVoiceMainScreen(app = app)
+                    KeyVoiceMainScreen(app = app, focusTick = focusTick)
                 }
             }
         }
@@ -238,7 +254,7 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun KeyVoiceMainScreen(app: KeyVoiceApp) {
+private fun KeyVoiceMainScreen(app: KeyVoiceApp, focusTick: Int) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -257,21 +273,58 @@ private fun KeyVoiceMainScreen(app: KeyVoiceApp) {
         )
     }
 
+    fun refreshSetupStatus() {
+        imeEnabled = isKeyVoiceEnabled(context)
+        imeSelected = isKeyVoiceSelected(context)
+        micGranted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
     val micPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         micGranted = granted
     }
 
+    // ウィンドウ復帰（IMEピッカー閉鎖など ON_RESUME が飛ばない遷移）＋Android 14+ IMSS遅延を吸収
+    LaunchedEffect(focusTick) {
+        refreshSetupStatus()
+        delay(150L)
+        refreshSetupStatus()
+        delay(350L)
+        refreshSetupStatus()
+    }
+
+    // Settings.Secure.DEFAULT_INPUT_METHOD / ENABLED_INPUT_METHODS の変更をリアルタイム監視
+    DisposableEffect(context) {
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                refreshSetupStatus()
+            }
+        }
+        runCatching {
+            context.contentResolver.registerContentObserver(
+                Settings.Secure.getUriFor(Settings.Secure.DEFAULT_INPUT_METHOD),
+                false,
+                observer,
+            )
+            context.contentResolver.registerContentObserver(
+                Settings.Secure.getUriFor(Settings.Secure.ENABLED_INPUT_METHODS),
+                false,
+                observer,
+            )
+        }
+        onDispose {
+            runCatching { context.contentResolver.unregisterContentObserver(observer) }
+        }
+    }
+
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                imeEnabled = isKeyVoiceEnabled(context)
-                imeSelected = isKeyVoiceSelected(context)
-                micGranted = ContextCompat.checkSelfPermission(
-                    context,
-                    Manifest.permission.RECORD_AUDIO
-                ) == PackageManager.PERMISSION_GRANTED
+                refreshSetupStatus()
                 app.modelManager.refreshStates()
             }
         }
@@ -1139,7 +1192,14 @@ private fun SettingsTab(
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 SwitchRow(
-                    title = "英字スワイプ入力（Glide Typing）",
+                    title = "12キー日本語スワイプ入力",
+                    subtitle = "3キー以上を連続でなぞって単語を一括入力（通常の5方向フリックと併用可能）",
+                    checked = settings.enableJapaneseSwipe,
+                    onCheckedChange = { v -> onUpdate { it.copy(enableJapaneseSwipe = v) } },
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                SwitchRow(
+                    title = "英字スワイプ入力（英語 QWERTY 限定）",
                     subtitle = "ABC モードでキー上をなぞって英単語を連続入力・候補バーから差し替え可能",
                     checked = settings.enableEnglishSwipe,
                     onCheckedChange = { v -> onUpdate { it.copy(enableEnglishSwipe = v) } },
@@ -1214,11 +1274,25 @@ private fun SettingsTab(
                     onCheckedChange = { v -> onUpdate { it.copy(hapticFeedback = v) } },
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                SubsectionLabel("キーボードの縦幅（高さ）")
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    KeyboardHeightLevel.entries.forEach { level ->
+                        ChoiceChipPill(
+                            label = "${level.label} (${level.percent}%)",
+                            selected = settings.keyboardHeight == level,
+                            onClick = { onUpdate { it.copy(keyboardHeight = level) } },
+                        )
+                    }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 SubsectionLabel("デフォルトキーボード配列")
                 listOf(
                     KeyboardLayoutMode.FLICK_12KEY,
-                    KeyboardLayoutMode.QWERTY_JP,
                     KeyboardLayoutMode.QWERTY_EN,
+                    KeyboardLayoutMode.QWERTY_JP,
                 ).forEach { layout ->
                     RadioOptionRow(
                         title = layout.label,
@@ -1599,8 +1673,11 @@ private fun isKeyVoiceEnabled(context: Context): Boolean {
 private fun isKeyVoiceSelected(context: Context): Boolean {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
         val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-        if (imm.currentInputMethodInfo?.packageName == context.packageName) return true
+        val info = runCatching { imm.currentInputMethodInfo }.getOrNull()
+        if (info?.packageName == context.packageName) return true
     }
-    val current = Settings.Secure.getString(context.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
+    val current = runCatching {
+        Settings.Secure.getString(context.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
+    }.getOrNull()
     return current?.substringBefore('/') == context.packageName
 }
