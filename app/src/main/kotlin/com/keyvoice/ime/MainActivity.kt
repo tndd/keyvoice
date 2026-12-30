@@ -98,9 +98,11 @@ import com.keyvoice.ai.model.ModelCategory
 import com.keyvoice.ai.model.ModelDownloadState
 import com.keyvoice.ai.model.ModelId
 import com.keyvoice.ime.data.KeyVoiceSettings
+import com.keyvoice.ime.data.KeyboardHeightLevel
 import com.keyvoice.ime.data.PolishMode
 import com.keyvoice.ime.ui.BrandCard
 import com.keyvoice.ime.ui.DarkExtraColors
+import com.keyvoice.ime.ui.FullSizeKeyboardHeightOverlay
 import com.keyvoice.ime.ui.KeyVoiceBrandDarkScheme
 import com.keyvoice.ime.ui.KeyVoiceBrandLightScheme
 import com.keyvoice.ime.ui.LightExtraColors
@@ -161,6 +163,7 @@ private fun KeyVoiceMainScreen(app: KeyVoiceApp, focusTick: Int) {
     val lifecycleOwner = LocalLifecycleOwner.current
 
     var selectedTab by remember { mutableIntStateOf(0) }
+    var showFullSizeHeightAdjuster by remember { mutableStateOf(false) }
     val settings by app.settingsRepository.settingsFlow.collectAsState(initial = KeyVoiceSettings())
     val modelStates by app.modelManager.states.collectAsState()
     val legacySenseVoiceSizeBytes by app.modelManager.legacySenseVoiceSizeBytes.collectAsState()
@@ -233,6 +236,7 @@ private fun KeyVoiceMainScreen(app: KeyVoiceApp, focusTick: Int) {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
@@ -396,9 +400,33 @@ private fun KeyVoiceMainScreen(app: KeyVoiceApp, focusTick: Int) {
                     onUpdate = { transform ->
                         scope.launch { app.settingsRepository.update(transform) }
                     },
+                    onOpenFullSizeHeightAdjuster = {
+                        showFullSizeHeightAdjuster = true
+                    },
                 )
             }
         }
+    }
+
+    if (showFullSizeHeightAdjuster) {
+        FullSizeKeyboardHeightOverlay(
+            currentPercent = settings.keyboardHeightPercent,
+            onCommitPercent = { percent ->
+                val clamped = KeyboardHeightLevel.clampPercent(percent)
+                val nearestPreset = KeyboardHeightLevel.entries.minByOrNull { kotlin.math.abs(it.percent - clamped) }
+                    ?: KeyboardHeightLevel.STANDARD
+                scope.launch {
+                    app.settingsRepository.update {
+                        it.copy(
+                            keyboardHeight = nearestPreset,
+                            keyboardHeightPercent = clamped,
+                        )
+                    }
+                }
+            },
+            onDismiss = { showFullSizeHeightAdjuster = false },
+        )
+    }
     }
 }
 

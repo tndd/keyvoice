@@ -2,17 +2,21 @@ package com.keyvoice.ime.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -30,8 +34,10 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.SpaceBar
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -42,12 +48,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -65,7 +74,20 @@ import com.keyvoice.ime.data.WideLayoutMode
 fun SettingsTab(
     settings: KeyVoiceSettings,
     onUpdate: ((KeyVoiceSettings) -> KeyVoiceSettings) -> Unit,
+    onOpenFullSizeHeightAdjuster: () -> Unit = {},
 ) {
+    val commitHeightPercent: (Int) -> Unit = { percent ->
+        val clamped = KeyboardHeightLevel.clampPercent(percent)
+        val nearestPreset = KeyboardHeightLevel.entries.minByOrNull { kotlin.math.abs(it.percent - clamped) }
+            ?: KeyboardHeightLevel.STANDARD
+        onUpdate {
+            it.copy(
+                keyboardHeight = nearestPreset,
+                keyboardHeightPercent = clamped,
+            )
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -175,17 +197,8 @@ fun SettingsTab(
                 SubsectionLabel("キーボードの縦幅（高さ）")
                 KeyboardHeightAdjuster(
                     currentPercent = settings.keyboardHeightPercent,
-                    onCommitPercent = { percent ->
-                        val clamped = KeyboardHeightLevel.clampPercent(percent)
-                        val nearestPreset = KeyboardHeightLevel.entries.minByOrNull { kotlin.math.abs(it.percent - clamped) }
-                            ?: KeyboardHeightLevel.STANDARD
-                        onUpdate {
-                            it.copy(
-                                keyboardHeight = nearestPreset,
-                                keyboardHeightPercent = clamped,
-                            )
-                        }
-                    },
+                    onCommitPercent = commitHeightPercent,
+                    onOpenFullSize = onOpenFullSizeHeightAdjuster,
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 SubsectionLabel("デフォルトキーボード配列")
@@ -237,14 +250,17 @@ fun SettingsTab(
 }
 
 private const val BASE_KEYBOARD_HEIGHT_DP = 246f
+private const val TOP_STRIP_HEIGHT_DP = 42f
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun KeyboardHeightAdjuster(
     currentPercent: Int,
     onCommitPercent: (Int) -> Unit,
+    onOpenFullSize: () -> Unit,
 ) {
     val density = LocalDensity.current
+    val screenWidthDp = LocalConfiguration.current.screenWidthDp.toFloat().coerceAtLeast(1f)
     val minPct = KeyboardHeightLevel.MIN_PERCENT.toFloat()
     val maxPct = KeyboardHeightLevel.MAX_PERCENT.toFloat()
 
@@ -258,8 +274,7 @@ private fun KeyboardHeightAdjuster(
         KeyboardHeightLevel.MAX_PERCENT,
     )
     val scale = displayPercent / 100f
-    val previewRowHeight = (54f * scale).dp
-    val approxKeyboardDp = (BASE_KEYBOARD_HEIGHT_DP * scale).roundToInt()
+    val totalRealKeyboardDp = (BASE_KEYBOARD_HEIGHT_DP * scale + TOP_STRIP_HEIGHT_DP).roundToInt()
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         // 数値表示＋標準リセット
@@ -286,7 +301,7 @@ private fun KeyboardHeightAdjuster(
                     )
                 }
                 Text(
-                    text = "約 ${approxKeyboardDp} dp（実寸プレビュー）",
+                    text = "全体 約 ${totalRealKeyboardDp} dp",
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -303,128 +318,96 @@ private fun KeyboardHeightAdjuster(
             }
         }
 
-        // 摘んで上下にドラッグできる実寸キーボードプレビュー
+        // カード内プレビュー：実際の画面幅との比率(widthRatio)を掛けて実物と100%同じ縦横比に揃える
         val frameShape = RoundedCornerShape(14.dp)
-        Column(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(frameShape)
                 .border(1.dp, MaterialTheme.colorScheme.outlineVariant, frameShape)
                 .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)),
         ) {
-            // ドラッグハンドル（ここを摘んで上下に動かす）
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f))
-                    .pointerInput(Unit) {
-                        detectVerticalDragGestures(
-                            onDragEnd = {
-                                onCommitPercent(draftPercent.roundToInt())
-                            },
-                            onDragCancel = {
-                                onCommitPercent(draftPercent.roundToInt())
-                            },
-                            onVerticalDrag = { change, dragAmountPx ->
-                                change.consume()
-                                val dragDp = with(density) { dragAmountPx.toDp().value }
-                                // 上へドラッグ(負)で高く、下へドラッグ(正)で低く。指の動きに1:1追従
-                                val deltaPercent = (-dragDp / BASE_KEYBOARD_HEIGHT_DP) * 100f
-                                draftPercent = (draftPercent + deltaPercent).coerceIn(minPct, maxPct)
-                            },
+            val widthRatio = (maxWidth.value / screenWidthDp).coerceIn(0.5f, 1.0f)
+            val previewRowHeight = (54f * scale * widthRatio).dp
+            val previewPad = (6f * widthRatio).dp
+            val previewStripHeight = (TOP_STRIP_HEIGHT_DP * widthRatio).dp
+
+            Column(modifier = Modifier.fillMaxWidth()) {
+                // ドラッグハンドル（ここを摘んで上下に動かす）
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(previewStripHeight.coerceAtLeast(32.dp))
+                        .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f))
+                        .pointerInput(widthRatio) {
+                            detectVerticalDragGestures(
+                                onDragEnd = {
+                                    onCommitPercent(draftPercent.roundToInt())
+                                },
+                                onDragCancel = {
+                                    onCommitPercent(draftPercent.roundToInt())
+                                },
+                                onVerticalDrag = { change, dragAmountPx ->
+                                    change.consume()
+                                    val dragDp = with(density) { dragAmountPx.toDp().value }
+                                    val effectiveBase = BASE_KEYBOARD_HEIGHT_DP * widthRatio
+                                    val deltaPercent = (-dragDp / effectiveBase) * 100f
+                                    draftPercent = (draftPercent + deltaPercent).coerceIn(minPct, maxPct)
+                                },
+                            )
+                        },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(38.dp)
+                            .height(3.5.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)),
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DragHandle,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(13.dp),
+                        )
+                        Text(
+                            text = "上下ドラッグで調整（実物比率プレビュー）",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
                         )
                     }
-                    .padding(vertical = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .width(42.dp)
-                        .height(4.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)),
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.DragHandle,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(14.dp),
-                    )
-                    Text(
-                        text = "つまんで上下に動かして高さを調整",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    )
                 }
-            }
 
-            // 12キーフリック風ミニプレビュー（実際の rowHeight * scale と連動）
-            val previewRows = listOf(
-                listOf("voice", "あ", "か", "さ", "bs"),
-                listOf("left", "た", "な", "は", "right"),
-                listOf("123", "ま", "や", "ら", "space"),
-                listOf("あ/A", "゛゜", "わ", "、。", "enter"),
-            )
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 6.dp, vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                previewRows.forEachIndexed { rIdx, row ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(previewRowHeight),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        row.forEachIndexed { cIdx, label ->
-                            val isEdge = cIdx == 0 || cIdx == row.lastIndex
-                            val isEnter = rIdx == previewRows.lastIndex && cIdx == row.lastIndex
-                            val tint = if (isEnter) {
-                                MaterialTheme.colorScheme.onPrimary
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .weight(if (isEdge) 0.92f else 1f)
-                                    .fillMaxHeight()
-                                    .clip(if (isEnter) CircleShape else RoundedCornerShape(8.dp))
-                                    .background(
-                                        when {
-                                            isEnter -> MaterialTheme.colorScheme.primary
-                                            isEdge -> MaterialTheme.colorScheme.surfaceVariant
-                                            else -> MaterialTheme.colorScheme.surface
-                                        },
-                                    ),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                when (label) {
-                                    "voice" -> Icon(Icons.Rounded.GraphicEq, contentDescription = "音声", tint = tint, modifier = Modifier.size(16.dp))
-                                    "bs" -> Icon(Icons.AutoMirrored.Rounded.Backspace, contentDescription = "削除", tint = tint, modifier = Modifier.size(15.dp))
-                                    "left" -> Icon(Icons.Rounded.ArrowLeft, contentDescription = "左", tint = tint, modifier = Modifier.size(19.dp))
-                                    "right" -> Icon(Icons.Rounded.ArrowRight, contentDescription = "右", tint = tint, modifier = Modifier.size(19.dp))
-                                    "space" -> Icon(Icons.Rounded.SpaceBar, contentDescription = "空白", tint = tint, modifier = Modifier.size(16.dp))
-                                    "enter" -> Icon(Icons.AutoMirrored.Rounded.KeyboardReturn, contentDescription = "改行", tint = tint, modifier = Modifier.size(16.dp))
-                                    else -> Text(
-                                        text = label,
-                                        fontSize = if (isEdge) 11.sp else 14.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = tint,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
+                // 12キーフリック風プレビュー（横幅×縦幅を実物と同一比率で描画）
+                KeyboardPreviewKeysGrid(
+                    rowHeight = previewRowHeight,
+                    pad = previewPad,
+                    fontScale = widthRatio,
+                )
             }
+        }
+
+        // 画面下部に実物フルサイズで出して調整するボタン
+        FilledTonalButton(
+            onClick = onOpenFullSize,
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.OpenInFull,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(6.dp))
+            Text("画面下部の実寸キーボードで確認・調整", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         }
 
         // 微調整用スライダー
@@ -452,6 +435,185 @@ private fun KeyboardHeightAdjuster(
                         onCommitPercent(level.percent)
                     },
                 )
+            }
+        }
+    }
+}
+
+/**
+ * 画面最下部に実際の IME と同一の横幅 100% × 実寸縦幅で表示し、
+ * 上端ハンドルを摘んで高さを確認・調整できるオーバーレイ。
+ */
+@Composable
+fun FullSizeKeyboardHeightOverlay(
+    currentPercent: Int,
+    onCommitPercent: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val density = LocalDensity.current
+    val minPct = KeyboardHeightLevel.MIN_PERCENT.toFloat()
+    val maxPct = KeyboardHeightLevel.MAX_PERCENT.toFloat()
+    var draftPercent by remember { mutableFloatStateOf(currentPercent.toFloat()) }
+    val displayPercent = draftPercent.roundToInt().coerceIn(
+        KeyboardHeightLevel.MIN_PERCENT,
+        KeyboardHeightLevel.MAX_PERCENT,
+    )
+    val scale = displayPercent / 100f
+    val realRowHeight = (54f * scale).dp
+    val totalRealDp = (BASE_KEYBOARD_HEIGHT_DP * scale + TOP_STRIP_HEIGHT_DP).roundToInt()
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.42f))
+            .clickable(onClick = {
+                onCommitPercent(displayPercent)
+                onDismiss()
+            }),
+    ) {
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.surface)
+                .navigationBarsPadding()
+                .clickable(enabled = false) {},
+        ) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(TOP_STRIP_HEIGHT_DP.dp)
+                    .background(MaterialTheme.colorScheme.primaryContainer)
+                    .pointerInput(Unit) {
+                        detectVerticalDragGestures(
+                            onDragEnd = { onCommitPercent(draftPercent.roundToInt()) },
+                            onDragCancel = { onCommitPercent(draftPercent.roundToInt()) },
+                            onVerticalDrag = { change, dragAmountPx ->
+                                change.consume()
+                                val dragDp = with(density) { dragAmountPx.toDp().value }
+                                val deltaPercent = (-dragDp / BASE_KEYBOARD_HEIGHT_DP) * 100f
+                                draftPercent = (draftPercent + deltaPercent).coerceIn(minPct, maxPct)
+                            },
+                        )
+                    }
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(28.dp)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.75f)),
+                )
+                Text(
+                    text = "↕ 実寸 $displayPercent%（約 ${totalRealDp} dp）",
+                    color = MaterialTheme.colorScheme.primary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    onClick = {
+                        draftPercent = KeyboardHeightLevel.DEFAULT_PERCENT.toFloat()
+                        onCommitPercent(KeyboardHeightLevel.DEFAULT_PERCENT)
+                    },
+                ) {
+                    Text("標準", fontSize = 12.sp)
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(MaterialTheme.colorScheme.primary)
+                        .clickable {
+                            onCommitPercent(displayPercent)
+                            onDismiss()
+                        }
+                        .padding(horizontal = 12.dp, vertical = 5.dp),
+                ) {
+                    Text(
+                        text = "完了",
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            KeyboardPreviewKeysGrid(
+                rowHeight = realRowHeight,
+                pad = 6.dp,
+                fontScale = 1f,
+            )
+        }
+    }
+}
+
+@Composable
+private fun KeyboardPreviewKeysGrid(
+    rowHeight: androidx.compose.ui.unit.Dp,
+    pad: androidx.compose.ui.unit.Dp,
+    fontScale: Float,
+) {
+    val previewRows = listOf(
+        listOf("voice", "あ", "か", "さ", "bs"),
+        listOf("left", "た", "な", "は", "right"),
+        listOf("123", "ま", "や", "ら", "space"),
+        listOf("あ/A", "゛゜", "わ", "、。", "enter"),
+    )
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = pad, vertical = pad),
+        verticalArrangement = Arrangement.spacedBy(pad),
+    ) {
+        previewRows.forEachIndexed { rIdx, row ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(rowHeight),
+                horizontalArrangement = Arrangement.spacedBy(pad),
+            ) {
+                row.forEachIndexed { cIdx, label ->
+                    val isEdge = cIdx == 0 || cIdx == row.lastIndex
+                    val isEnter = rIdx == previewRows.lastIndex && cIdx == row.lastIndex
+                    val tint = if (isEnter) {
+                        MaterialTheme.colorScheme.onPrimary
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(if (isEdge) 0.92f else 1f)
+                            .fillMaxHeight()
+                            .clip(if (isEnter) CircleShape else RoundedCornerShape((10f * fontScale).dp))
+                            .background(
+                                when {
+                                    isEnter -> MaterialTheme.colorScheme.primary
+                                    isEdge -> MaterialTheme.colorScheme.surfaceVariant
+                                    else -> MaterialTheme.colorScheme.surface
+                                },
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        when (label) {
+                            "voice" -> Icon(Icons.Rounded.GraphicEq, contentDescription = "音声", tint = tint, modifier = Modifier.size((21f * fontScale).dp))
+                            "bs" -> Icon(Icons.AutoMirrored.Rounded.Backspace, contentDescription = "削除", tint = tint, modifier = Modifier.size((20f * fontScale).dp))
+                            "left" -> Icon(Icons.Rounded.ArrowLeft, contentDescription = "左", tint = tint, modifier = Modifier.size((24f * fontScale).dp))
+                            "right" -> Icon(Icons.Rounded.ArrowRight, contentDescription = "右", tint = tint, modifier = Modifier.size((24f * fontScale).dp))
+                            "space" -> Icon(Icons.Rounded.SpaceBar, contentDescription = "空白", tint = tint, modifier = Modifier.size((20f * fontScale).dp))
+                            "enter" -> Icon(Icons.AutoMirrored.Rounded.KeyboardReturn, contentDescription = "改行", tint = tint, modifier = Modifier.size((20f * fontScale).dp))
+                            else -> Text(
+                                text = label,
+                                fontSize = (if (isEdge) 13f else 18f).times(fontScale).sp,
+                                fontWeight = FontWeight.Medium,
+                                color = tint,
+                            )
+                        }
+                    }
+                }
             }
         }
     }
