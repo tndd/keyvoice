@@ -13,46 +13,18 @@ import com.keyvoice.ai.model.ModelId
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlin.math.roundToInt
 
 internal fun migrateHeight(raw: Int, migrated: Boolean): Int =
     KeyboardHeightLevel.clampPercent(if (migrated || raw == 100) raw else (raw / 1.2f).roundToInt())
 
-// ウィンドウ幅は分割表示でも変化する。対応端末の物理パネルの縦横比のみ使用する。
-internal fun panel(model: String, width: Int, height: Int): String {
-    if (!model.startsWith("SM-F966") || minOf(width, height) <= 0) return ""
-    val ratio = minOf(width, height).toFloat() / maxOf(width, height)
-    return when {
-        ratio < 0.56f -> "cover"
-        ratio > 0.75f -> "inner"
-        else -> ""
-    }
-}
-
 private val Context.keyVoiceDataStore by preferencesDataStore(name = "keyvoice_settings")
 
 class SettingsRepository(
-    private val context: Context,
+    context: Context,
     private val store: androidx.datastore.core.DataStore<androidx.datastore.preferences.core.Preferences> = context.keyVoiceDataStore,
-    private val panelOverride: kotlinx.coroutines.flow.StateFlow<String>? = null,
+    private val currentPanel: kotlinx.coroutines.flow.StateFlow<String> = PanelMonitor(context).currentPanel,
 ) {
-
-    private val detectedPanel = MutableStateFlow("")
-    private val currentPanel = panelOverride ?: detectedPanel
-    init {
-        val manager = context.getSystemService(android.hardware.display.DisplayManager::class.java)
-        fun refresh() {
-            val mode = manager.getDisplay(android.view.Display.DEFAULT_DISPLAY)?.mode
-            detectedPanel.value = if (mode == null) "" else panel(android.os.Build.MODEL, mode.physicalWidth, mode.physicalHeight)
-        }
-        refresh()
-        if (panelOverride == null) manager.registerDisplayListener(object : android.hardware.display.DisplayManager.DisplayListener {
-            override fun onDisplayAdded(id: Int) = refresh()
-            override fun onDisplayRemoved(id: Int) = refresh()
-            override fun onDisplayChanged(id: Int) = refresh()
-        }, android.os.Handler(android.os.Looper.getMainLooper()))
-    }
 
     private object Keys {
         val NEW_SCALE = booleanPreferencesKey("height_scale_v2")
