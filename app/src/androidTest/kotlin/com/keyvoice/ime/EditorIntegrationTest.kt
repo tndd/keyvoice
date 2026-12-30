@@ -1,6 +1,5 @@
 package com.keyvoice.ime
 
-import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.edit
@@ -9,6 +8,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.keyvoice.ime.data.KeyboardLayoutMode
 import com.keyvoice.ime.data.SettingsRepository
 import com.keyvoice.ime.ime.EditorHistory
+import com.keyvoice.ime.ime.EditorConnection
+import android.view.inputmethod.*
 import com.keyvoice.ime.ime.step
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -64,10 +65,38 @@ class EditorIntegrationTest {
         Unit
     }
 
+    @Test fun oneReadPerCheckAndNoSelectionCache() {
+        instrumentation.runOnMainSync {
+            val edit = EditText(instrumentation.targetContext)
+            var reads = 0
+            var fail = false
+            val ic = EditorConnection(object : InputConnectionWrapper(edit.onCreateInputConnection(EditorInfo()), false) {
+                override fun getExtractedText(request: ExtractedTextRequest, flags: Int): ExtractedText? {
+                    reads++
+                    if (fail) return null
+                    return super.getExtractedText(request, flags)
+                }
+                override fun getTextBeforeCursor(n: Int, flags: Int): CharSequence? = error("extra IPC")
+                override fun getTextAfterCursor(n: Int, flags: Int): CharSequence? = error("extra IPC")
+            })
+            edit.setText("abc")
+            edit.setSelection(3)
+            val history = EditorHistory().apply { expected = 3 }
+            history.recordDeletion(ic) { error("stale undo") }
+            assertEquals(1, reads)
+            edit.setSelection(1)
+            history.undo(ic)
+            assertEquals(2, reads)
+            fail = true
+            assertEquals(null, ic.cursor())
+            assertEquals(3, reads)
+        }
+    }
+
     @Test fun deletedPreeditIsCheckedBeforeCommittedHistory() {
         instrumentation.runOnMainSync {
             val edit = EditText(instrumentation.targetContext)
-            val ic = edit.onCreateInputConnection(EditorInfo())!!
+            val ic = EditorConnection(edit.onCreateInputConnection(EditorInfo())!!)
             val history = EditorHistory()
             history.apply(ic, 0, "か")
             var restored = 0
@@ -97,7 +126,7 @@ class EditorIntegrationTest {
     @Test fun undoRechecksRealEditorAndRespectsGraphemes() {
         instrumentation.runOnMainSync {
             val edit = EditText(instrumentation.targetContext)
-            val ic = edit.onCreateInputConnection(EditorInfo())!!
+            val ic = EditorConnection(edit.onCreateInputConnection(EditorInfo())!!)
             val history = EditorHistory()
             history.apply(ic, 0, "朝")
             history.apply(ic, 0, "ごはん")

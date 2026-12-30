@@ -1,14 +1,5 @@
 package com.keyvoice.ime.ime
 
-import android.view.inputmethod.ExtractedTextRequest
-import android.view.inputmethod.InputConnection
-
-internal fun InputConnection.cursor(): Int? {
-    val value = getExtractedText(ExtractedTextRequest(), 0) ?: return null
-    if (value.selectionStart < 0 || value.selectionStart != value.selectionEnd) return null
-    return value.startOffset + value.selectionStart
-}
-
 /** 同じ入力接続内の、照合可能な変更だけを取り消す。 */
 internal class EditorHistory {
     private data class Change(
@@ -24,8 +15,8 @@ internal class EditorHistory {
         expected = null
     }
     fun forget() { changes.removeLastOrNull() }
-    fun matches(ic: InputConnection, text: String): Boolean =
-        expected != null && expected == ic.cursor() && ic.getTextBeforeCursor(text.length, 0)?.toString() == text
+    fun matches(ic: EditorConnection, text: String): Boolean =
+        expected != null && ic.snapshot()?.let { it.cursor == expected && it.before(text.length) == text } == true
 
     private fun record(change: Change) {
         changes.addLast(change)
@@ -33,18 +24,19 @@ internal class EditorHistory {
     }
 
     // 空になった未確定文も、直前の確定操作より先に取り消せるよう同じ履歴に積む。
-    fun recordDeletion(ic: InputConnection, restore: () -> Unit) {
+    fun recordDeletion(ic: EditorConnection, restore: () -> Unit) {
         val end = expected ?: return reset()
-        if (ic.cursor() != end) return reset()
-        val left = ic.getTextBeforeCursor(24, 0)?.toString() ?: return reset()
-        val right = ic.getTextAfterCursor(24, 0)?.toString() ?: return reset()
+        val snapshot = ic.snapshot() ?: return reset()
+        if (snapshot.cursor != end) return reset()
+        val left = snapshot.before(24)
+        val right = snapshot.after(24)
         record(Change(end, "", "", left, right, restore))
     }
 
-    fun apply(ic: InputConnection, deleted: Int, inserted: String, track: Boolean = true) {
-        val pos = if (track) composingStart ?: ic.cursor() else null
-        val before = if (pos != null && composingStart == null)
-            ic.getTextBeforeCursor(deleted + 24, 0)?.toString() else null
+    fun apply(ic: EditorConnection, deleted: Int, inserted: String, track: Boolean = true,
+              snapshot: EditorConnection.Snapshot? = if (track && composingStart == null) ic.snapshot() else null) {
+        val pos = if (track) composingStart ?: snapshot?.cursor else null
+        val before = snapshot?.before(deleted + 24)
         val old = before?.takeLast(deleted).orEmpty()
         if (deleted > 0 && old.length != deleted) return
         val end = pos?.let { it - deleted + inserted.length }
@@ -64,11 +56,12 @@ internal class EditorHistory {
         record(Change(end, old, inserted, around.dropLast(inserted.length), right))
     }
 
-    fun undo(ic: InputConnection) {
+    fun undo(ic: EditorConnection) {
         val change = changes.lastOrNull() ?: return
         val text = change.left + change.inserted
-        if (ic.cursor() != change.end || ic.getTextBeforeCursor(text.length, 0)?.toString() != text ||
-            ic.getTextAfterCursor(24, 0)?.toString() != change.right) return reset()
+        val snapshot = ic.snapshot() ?: return reset()
+        if (snapshot.cursor != change.end || snapshot.before(text.length) != text ||
+            snapshot.after(24) != change.right) return reset()
         changes.removeLast()
         change.restoreComposition?.let { return it() }
         ic.beginBatchEdit()
