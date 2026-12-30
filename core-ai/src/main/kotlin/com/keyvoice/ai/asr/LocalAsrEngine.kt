@@ -221,14 +221,16 @@ class SherpaOnnxAsrEngine(
                 }
                 val hasSignal = count >= 3200 && (0 until count).any { kotlin.math.abs(samples[it]) > 0.0001f }
                 if (!hasSignal) return@withLock ""
-                if (live != null && stream != null && plan.model == ModelId.NEMOTRON) {
+                if (live != null && stream != null) {
                     // 最終チャンクと右文脈を無音で埋め、語尾を確定する。
                     stream.acceptWaveform(FloatArray(16000), 16000)
                     stream.inputFinished()
                     while (live.isReady(stream)) live.decode(stream)
                     val tail = cleanAsrOutput(live.getResult(stream).text)
                     val segments = (liveCommitted + tail).filter { it.isNotBlank() }
-                    return@withLock if (pausePunct) buildPunctuatedSegments(segments) else segments.joinToString("")
+                    val streamingText = if (pausePunct) buildPunctuatedSegments(segments) else segments.joinToString("")
+                    if (plan.model == ModelId.NEMOTRON) return@withLock streamingText
+                    onPreview(streamingText)
                 }
                 vad?.flush()
                 drainVad()

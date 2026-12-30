@@ -5,6 +5,7 @@ import com.keyvoice.ai.asr.SherpaOnnxAsrEngine
 import com.keyvoice.ai.asr.VoiceConfiguration
 import com.keyvoice.ai.asr.VoiceSessionController
 import com.keyvoice.ai.llm.LocalLlmEngine
+import com.keyvoice.ai.llm.SpeechContext
 import com.keyvoice.ai.llm.PolishResult
 import com.keyvoice.ai.llm.SpeechTextPostProcessor
 import com.keyvoice.ai.model.ModelId
@@ -82,6 +83,7 @@ class KeyVoiceApp : Application() {
     fun voiceController(
         allowReplay: Boolean = false,
         autoPolishByDefault: Boolean = false,
+        context: (String, String) -> SpeechContext = { _, alt -> SpeechContext(alternate = alt) },
     ) = VoiceSessionController(
         context = this,
         asrEngine = asrEngine,
@@ -92,15 +94,15 @@ class KeyVoiceApp : Application() {
             }
             VoiceConfiguration(
                 plan = plan,
-                explicitPolish = ::polishVoiceOnDemand,
+                explicitPolish = { raw, alt -> polishVoiceOnDemand(raw, context(raw, alt)) },
                 autoPolish = settings.polish != PolishMode.RAW,
-            ) { raw ->
+            ) { raw, alt ->
                 when (settings.polish) {
                     PolishMode.RAW -> PolishResult(raw, "整形なし")
                     PolishMode.RULES -> speechPostProcessor.process(raw, model = null, style = settings.polishStyle)
                     PolishMode.LFM, PolishMode.QWEN -> {
                         val model = resolveConfiguredPolishModel(settings.polish)
-                        speechPostProcessor.process(raw, model = model, style = settings.polishStyle)
+                        speechPostProcessor.process(raw, model = model, style = settings.polishStyle, context = context(raw, alt))
                     }
                 }
             }
@@ -114,15 +116,20 @@ class KeyVoiceApp : Application() {
      * 音声入力直後にユーザーが「整形」ボタンを任意タップした際のオンデマンド整形。
      * 設定が RAW の場合でも導入済みの整形 LLM（LFM → Qwen）またはルール整形を適用する。
      */
-    suspend fun polishVoiceOnDemand(rawText: String): PolishResult {
+    suspend fun polishVoiceOnDemand(rawText: String, context: SpeechContext = SpeechContext()): PolishResult {
         val settings = settingsRepository.settingsFlow.first()
         val model = resolveOnDemandPolishModel(settings.polish)
-        return speechPostProcessor.process(rawText, model = model, style = settings.polishStyle)
+        return speechPostProcessor.process(rawText, model = model, style = settings.polishStyle, context = context)
     }
 
     /**
      * 範囲選択した文字列＋前後文脈から、導入済み LFM / Qwen で変換・同音異義語再変換候補を複数生成する。
      */
+    suspend fun editByVoice(source: String, command: String): String? {
+        val model = resolveOnDemandPolishModel(settingsRepository.settingsFlow.first().polish) ?: return null
+        return llmEngine.editByVoice(source, command, model)
+    }
+
     suspend fun reconvertSelectionWithLlm(
         selectedText: String,
         leftContext: String,

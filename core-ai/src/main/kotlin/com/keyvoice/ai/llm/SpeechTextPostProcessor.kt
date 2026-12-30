@@ -11,6 +11,7 @@ class SpeechTextPostProcessor(
         rawText: String,
         model: ModelId?,
         style: SpeechPolishStyle = SpeechPolishStyle.SMART_EDIT,
+        context: SpeechContext = SpeechContext(),
     ): PolishResult {
         val cleaned = cleanByRules(rawText)
         if (cleaned.isEmpty()) return PolishResult("", "空入力")
@@ -29,7 +30,7 @@ class SpeechTextPostProcessor(
         var modifiedAny = false
 
         for (chunk in chunks) {
-            val candidate = engine.polishSpeechWithLlm(chunk, model, style)
+            val candidate = engine.polishSpeechWithLlm(chunk, model, style, context)
             val safe = when (style) {
                 SpeechPolishStyle.SMART_EDIT -> candidate?.let { acceptSmartEdit(chunk, it) }
                 SpeechPolishStyle.PUNCTUATION_ONLY -> candidate?.let { acceptPunctuation(chunk, it) }
