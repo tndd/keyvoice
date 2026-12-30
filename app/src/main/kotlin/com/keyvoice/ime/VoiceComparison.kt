@@ -17,10 +17,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Stop
+import com.keyvoice.ime.ui.KeyVoiceIcons
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -37,11 +36,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -55,13 +55,15 @@ import com.keyvoice.ai.asr.VoiceSessionState
 @Composable
 fun VoiceComparison(policy: MemoryPolicy) {
     val app = LocalContext.current.applicationContext as KeyVoiceApp
-    val session = remember(app) { app.voiceController(allowReplay = true) }
+    val session = remember(app) { app.voiceController(allowReplay = true, autoPolishByDefault = false) }
     val state by session.state.collectAsState()
     val results = remember { mutableStateListOf<VoiceSessionState.Ready>() }
+    var permissionDenied by remember { mutableStateOf(false) }
     val owner = LocalLifecycleOwner.current
     fun clear() {
         session.cancelSession()
         results.clear()
+        permissionDenied = false
     }
     DisposableEffect(owner, session) {
         val observer = LifecycleEventObserver { _, event ->
@@ -70,7 +72,8 @@ fun VoiceComparison(policy: MemoryPolicy) {
         owner.lifecycle.addObserver(observer)
         onDispose {
             owner.lifecycle.removeObserver(observer)
-            clear()
+            session.close()
+            results.clear()
         }
     }
     LaunchedEffect(policy) { session.setMemoryPolicy(policy) }
@@ -79,9 +82,14 @@ fun VoiceComparison(policy: MemoryPolicy) {
         results.add(0, ready)
         if (results.size > 4) results.removeAt(results.lastIndex)
     }
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        results.clear()
-        session.startListening()
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            permissionDenied = false
+            results.clear()
+            session.startListening()
+        } else {
+            permissionDenied = true
+        }
     }
 
     Card(
@@ -103,7 +111,7 @@ fun VoiceComparison(policy: MemoryPolicy) {
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.GraphicEq,
+                        imageVector = KeyVoiceIcons.VoiceWave,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.secondary,
                         modifier = Modifier.size(18.dp),
@@ -144,8 +152,11 @@ fun VoiceComparison(policy: MemoryPolicy) {
                         )
                     }
                     Button(
-                        onClick = session::stopListening,
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626)),
+                        onClick = { session.stopListening() },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.error,
+                            contentColor = MaterialTheme.colorScheme.onError,
+                        ),
                         shape = RoundedCornerShape(12.dp),
                     ) {
                         Icon(Icons.Rounded.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -164,7 +175,13 @@ fun VoiceComparison(policy: MemoryPolicy) {
                 }
 
                 else -> {
-                    if (current is VoiceSessionState.Error) {
+                    if (permissionDenied) {
+                        Text(
+                            "マイク権限が拒否されたため録音できません。設定から許可してください。",
+                            color = MaterialTheme.colorScheme.error,
+                            fontSize = 13.sp,
+                        )
+                    } else if (current is VoiceSessionState.Error) {
                         Text(current.message, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -172,7 +189,7 @@ fun VoiceComparison(policy: MemoryPolicy) {
                             onClick = { permission.launch(Manifest.permission.RECORD_AUDIO) },
                             shape = RoundedCornerShape(12.dp),
                         ) {
-                            Icon(Icons.Rounded.Mic, contentDescription = null, modifier = Modifier.size(17.dp))
+                            Icon(KeyVoiceIcons.VoiceWave, contentDescription = null, modifier = Modifier.size(17.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(if (session.canReplay) "録り直す" else "録音して試す")
                         }

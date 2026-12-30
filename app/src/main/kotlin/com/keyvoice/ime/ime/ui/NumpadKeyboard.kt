@@ -15,8 +15,8 @@ import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.automirrored.rounded.KeyboardReturn
 import androidx.compose.material.icons.rounded.ArrowLeft
 import androidx.compose.material.icons.rounded.ArrowRight
-import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.SpaceBar
+import com.keyvoice.ime.ui.KeyVoiceIcons
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -45,7 +45,7 @@ private val numpadSymbolGrid = listOf(
 
 /**
  * 3×4 テンキー＋記号トグル配列。
- * 左右のアクション列（左: マイク / ◀ / & / あ/A、右: ⌫ / ▶ / ␣ / 青丸↵）を 12キーと完全統一。
+ * 左右のアクション列（左: 音声入力 / ◀ / & / あ/A、右: ⌫ / ▶ / ␣ / 青丸↵）を 12キーと完全統一。
  */
 @Composable
 fun NumpadKeyboard(
@@ -85,10 +85,10 @@ fun NumpadKeyboard(
                         onClick = onToggleVoice,
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Mic,
+                            imageVector = KeyVoiceIcons.VoiceWave,
                             contentDescription = "音声入力",
                             tint = colors.textPrimary,
-                            modifier = Modifier.size(21.dp),
+                            modifier = Modifier.size(22.dp),
                         )
                     }
 

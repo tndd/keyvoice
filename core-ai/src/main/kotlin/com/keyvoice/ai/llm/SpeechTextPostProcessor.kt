@@ -7,20 +7,173 @@ data class PolishResult(val text: String, val status: String)
 class SpeechTextPostProcessor(
     private val llmEngine: LocalLlmEngine? = null,
 ) {
-    suspend fun process(rawText: String, model: ModelId?): PolishResult {
+    suspend fun process(
+        rawText: String,
+        model: ModelId?,
+        style: SpeechPolishStyle = SpeechPolishStyle.SMART_EDIT,
+    ): PolishResult {
         val cleaned = cleanByRules(rawText)
+        if (cleaned.isEmpty()) return PolishResult("", "空入力")
         if (model == null) return PolishResult(cleaned, "ルール整形")
-        val candidate = if (cleaned.length <= 200 && "<|" !in cleaned) {
-            llmEngine?.polishSpeechWithLlm(cleaned, model)
-        } else null
+
         val name = model.displayName.substringBefore(" (")
-        val safe = candidate?.let { acceptPunctuation(cleaned, it) }
-        return if (safe == null) PolishResult(cleaned, name + " 不採用・ルール整形")
-        else PolishResult(safe, name + if (safe == cleaned) " 変更なし" else " 句読点追加")
+        val engine = llmEngine ?: return PolishResult(cleaned, "$name 未接続・ルール整形")
+
+        if ("<|" in cleaned || cleaned.length > MAX_TOTAL_CHARS) {
+            return PolishResult(cleaned, "$name 上限超過・ルール整形")
+        }
+
+        val chunks = splitIntoChunks(cleaned, maxChunkChars = CHUNK_TARGET_CHARS)
+        val outputs = ArrayList<String>(chunks.size)
+        var acceptedAny = false
+        var modifiedAny = false
+
+        for (chunk in chunks) {
+            val candidate = engine.polishSpeechWithLlm(chunk, model, style)
+            val safe = when (style) {
+                SpeechPolishStyle.SMART_EDIT -> candidate?.let { acceptSmartEdit(chunk, it) }
+                SpeechPolishStyle.PUNCTUATION_ONLY -> candidate?.let { acceptPunctuation(chunk, it) }
+            }
+            if (safe != null) {
+                acceptedAny = true
+                if (safe != chunk) modifiedAny = true
+                outputs.add(safe)
+            } else {
+                outputs.add(chunk)
+            }
+        }
+
+        if (!acceptedAny) {
+            val errHint = if (engine.polishLastError != null) "読込失敗" else "不採用"
+            return PolishResult(cleaned, "$name $errHint・ルール整形")
+        }
+
+        val merged = outputs.joinToString("")
+        val detail = when {
+            !modifiedAny || merged == cleaned -> "変更なし"
+            style == SpeechPolishStyle.PUNCTUATION_ONLY -> "句読点追加"
+            else -> "AI校正済み"
+        }
+        return PolishResult(merged, "$name $detail")
     }
 
     companion object {
-        // 日本語の句読点の挿入以外は認めない。英数字列・URL・小数などの分割も防ぐ。
+        private const val CHUNK_TARGET_CHARS = 180
+        private const val MAX_TOTAL_CHARS = 1200
+
+        private val chatRefusalOrReplyPrefixes = listOf(
+            "承知しました",
+            "了解しました",
+            "わかりました。",
+            "分かりました。",
+            "以下に",
+            "こちらが",
+            "修正しました",
+            "校正しました",
+            "申し訳ありません",
+            "お役に立て",
+            "Sure",
+            "Here is",
+        )
+
+        /**
+         * 長文を句点・読点・改行の自然な境界でチャンク分割する（200文字超でも LFM を適用可能にする）。
+         */
+        fun splitIntoChunks(text: String, maxChunkChars: Int = CHUNK_TARGET_CHARS): List<String> {
+            if (text.length <= maxChunkChars) return listOf(text)
+            val chunks = ArrayList<String>()
+            var start = 0
+            while (start < text.length) {
+                val end = minOf(start + maxChunkChars, text.length)
+                if (end == text.length) {
+                    chunks.add(text.substring(start, end))
+                    break
+                }
+                val minBreak = start + (maxChunkChars / 3)
+                var splitAt = -1
+                for (i in (end - 1) downTo minBreak) {
+                    if (text[i] in "。！？!?\n") {
+                        splitAt = i + 1
+                        break
+                    }
+                }
+                if (splitAt < 0) {
+                    for (i in (end - 1) downTo minBreak) {
+                        if (text[i] in "、, ") {
+                            splitAt = i + 1
+                            break
+                        }
+                    }
+                }
+                if (splitAt < 0) splitAt = end
+                chunks.add(text.substring(start, splitAt))
+                start = splitAt
+            }
+            return chunks
+        }
+
+        /**
+         * AI 校正・整文結果の安全検証。
+         * 誤字修正・同音異義語補正・漢字変換・句読点追加を許可しつつ、
+         * 会話応答化・大幅要約・ハルシネーション・意味の全面逸脱だけを弾く。
+         */
+        fun acceptSmartEdit(source: String, candidate: String): String? {
+            val cleaned = candidate
+                .trim()
+                .replace(spacesBetweenJapaneseRegex, "")
+                .replace(Regex("[、,]{2,}"), "、")
+                .replace(Regex("。{2,}"), "。")
+            if (cleaned.isEmpty()) return null
+            if ("<|" in cleaned || "|>" in cleaned) return null
+
+            // 原文にないのに AI が会話応答・説明を始めた場合を拒否
+            for (prefix in chatRefusalOrReplyPrefixes) {
+                if (cleaned.startsWith(prefix) && !source.startsWith(prefix)) {
+                    return null
+                }
+            }
+
+            // 原文に改行がないのに箇条書き・複数段落へ膨張した場合を拒否
+            val srcNewlines = source.count { it == '\n' }
+            val candNewlines = cleaned.count { it == '\n' }
+            if (candNewlines > srcNewlines + 2) return null
+
+            // 長さ比の妥当性（漢字化で短くなるケースを許容しつつ、入力にない文の勝手な付け足しを防ぐ）
+            val srcCoreLen = source.count { it !in "、。！？!?… \t\n" }.coerceAtLeast(1)
+            val candCoreLen = cleaned.count { it !in "、。！？!?… \t\n" }
+            if (candCoreLen == 0) return null
+            val minLen = if (srcCoreLen <= 10) maxOf(1, (srcCoreLen * 0.35).toInt()) else (srcCoreLen * 0.45).toInt()
+            val maxLen = if (srcCoreLen <= 10) srcCoreLen + 5 else (srcCoreLen * 1.25 + 4).toInt()
+            if (candCoreLen !in minLen..maxLen) return null
+
+            // 原文中の数字（時刻・日付・金額など）が勝手に別数字へ改ざんされていないか確認
+            val srcDigits = Regex("[0-9０-９]+").findAll(source).map { normalizeDigits(it.value) }.toList()
+            if (srcDigits.isNotEmpty()) {
+                val candNorm = normalizeDigits(cleaned)
+                if (srcDigits.any { it !in candNorm }) return null
+            }
+
+            // 原文が既に漢字を多く含む場合、無関係な文章への全面書き換えを防ぐ
+            val srcKanji = source.filter { isKanji(it) }.toSet()
+            if (srcKanji.size >= 3) {
+                val candChars = cleaned.toSet()
+                val keptRatio = srcKanji.count { it in candChars }.toFloat() / srcKanji.size.toFloat()
+                if (keptRatio < 0.35f) return null
+            }
+
+            // 原文中のかな・英数・漢字の骨格が大幅に失われて別文章（会話返答等）になっていないか確認
+            val srcHira = source.filter { it in '\u3041'..'\u3096' }
+            val candHira = cleaned.filter { it in '\u3041'..'\u3096' }
+            if (srcHira.length >= 6 && candHira.length >= 4) {
+                val srcHiraSet = srcHira.toSet()
+                val sharedHira = candHira.count { it in srcHiraSet }.toFloat() / candHira.length.toFloat()
+                if (sharedHira < 0.45f) return null
+            }
+
+            return cleaned
+        }
+
+        // 厳格モード用：日本語の句読点の挿入以外は認めない。英数字列・URL・小数などの分割も防ぐ。
         fun acceptPunctuation(source: String, candidate: String): String? {
             val text = candidate.trim().replace(spacesBetweenJapaneseRegex, "")
             var pos = 0
@@ -39,6 +192,20 @@ class SpeechTextPostProcessor(
             }
             return text.takeIf { pos == source.length && !Regex("[、。]{2}").containsMatchIn(it) }
         }
+
+        private fun normalizeDigits(s: String): String {
+            val sb = StringBuilder(s.length)
+            for (ch in s) {
+                if (ch in '０'..'９') {
+                    sb.append(('0'.code + (ch.code - '０'.code)).toChar())
+                } else {
+                    sb.append(ch)
+                }
+            }
+            return sb.toString()
+        }
+
+        private fun isKanji(ch: Char): Boolean = ch in '\u4E00'..'\u9FFF'
 
         private val fillerPrefixRegex = Regex(
             "^(?:(?:えーと|えっと|えーっと|あのー|うーんと|うーん|そのー)[、,\\s]*)+"

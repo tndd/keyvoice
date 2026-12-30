@@ -1,26 +1,26 @@
 package com.keyvoice.ime
 
 import android.app.Application
+import com.keyvoice.ai.asr.SherpaOnnxAsrEngine
 import com.keyvoice.ai.asr.VoiceConfiguration
 import com.keyvoice.ai.asr.VoiceSessionController
-import com.keyvoice.ai.llm.PolishResult
-import com.keyvoice.ai.model.ModelId
-import com.keyvoice.ime.data.PolishMode
-import kotlinx.coroutines.flow.first
-import java.io.InputStream
-import com.keyvoice.ai.asr.SherpaOnnxAsrEngine
 import com.keyvoice.ai.llm.LocalLlmEngine
+import com.keyvoice.ai.llm.PolishResult
 import com.keyvoice.ai.llm.SpeechTextPostProcessor
+import com.keyvoice.ai.model.ModelId
 import com.keyvoice.ai.model.ModelManager
 import com.keyvoice.converter.EnglishSwipeDecoder
 import com.keyvoice.converter.Japanese12KeySwipeDecoder
 import com.keyvoice.converter.KanaKanjiConverter
 import com.keyvoice.converter.TrieDictionary
+import com.keyvoice.ime.data.PolishMode
 import com.keyvoice.ime.data.SettingsRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import java.io.InputStream
 
 /**
  * アプリ全体（MainActivity と KeyVoiceImeService）で変換エンジン・AIエンジン・設定を共有する。
@@ -52,13 +52,14 @@ class KeyVoiceApp : Application() {
         EnglishSwipeDecoder.loadBundled()
     }
 
+    // base_dict.tsv の二重パースを防ぎ、TrieDictionary のエントリを共有する
     val japaneseSwipeDecoder: Japanese12KeySwipeDecoder by lazy {
-        Japanese12KeySwipeDecoder.loadBundled()
+        Japanese12KeySwipeDecoder.fromDictionary(converter.dictionary)
     }
 
     fun voiceController(
         allowReplay: Boolean = false,
-        autoPolishByDefault: Boolean = true,
+        autoPolishByDefault: Boolean = false,
     ) = VoiceSessionController(
         context = this,
         asrEngine = asrEngine,
@@ -67,9 +68,18 @@ class KeyVoiceApp : Application() {
             val plan = checkNotNull(settings.recognitionPlan(modelManager::isInstalled)) {
                 "モデル管理から音声認識モデルを導入してください"
             }
-            VoiceConfiguration(plan) { raw ->
-                val polishModel = resolvePreferredPolishModel(settings.polish)
-                speechPostProcessor.process(raw, polishModel)
+            VoiceConfiguration(
+                plan = plan,
+                autoPolish = settings.polish != PolishMode.RAW,
+            ) { raw ->
+                when (settings.polish) {
+                    PolishMode.RAW -> PolishResult(raw, "整形なし")
+                    PolishMode.RULES -> speechPostProcessor.process(raw, model = null, style = settings.polishStyle)
+                    PolishMode.LFM, PolishMode.QWEN -> {
+                        val model = resolveConfiguredPolishModel(settings.polish)
+                        speechPostProcessor.process(raw, model = model, style = settings.polishStyle)
+                    }
+                }
             }
         },
         allowReplay = allowReplay,
@@ -83,8 +93,8 @@ class KeyVoiceApp : Application() {
      */
     suspend fun polishVoiceOnDemand(rawText: String): PolishResult {
         val settings = settingsRepository.settingsFlow.first()
-        val model = resolvePreferredPolishModel(settings.polish)
-        return speechPostProcessor.process(rawText, model)
+        val model = resolveOnDemandPolishModel(settings.polish)
+        return speechPostProcessor.process(rawText, model = model, style = settings.polishStyle)
     }
 
     /**
@@ -96,7 +106,7 @@ class KeyVoiceApp : Application() {
         rightContext: String,
     ): List<String> {
         val settings = settingsRepository.settingsFlow.first()
-        val model = resolvePreferredPolishModel(settings.polish) ?: return emptyList()
+        val model = resolveOnDemandPolishModel(settings.polish) ?: return emptyList()
         return llmEngine.reconvertSelectionWithLlm(
             selectedText = selectedText,
             leftContext = leftContext,
@@ -106,7 +116,12 @@ class KeyVoiceApp : Application() {
         )
     }
 
-    private fun resolvePreferredPolishModel(polish: PolishMode): ModelId? {
+    private fun resolveConfiguredPolishModel(polish: PolishMode): ModelId? {
+        val configured = polish.model ?: return null
+        return configured.takeIf { modelManager.isInstalled(it) }
+    }
+
+    private fun resolveOnDemandPolishModel(polish: PolishMode): ModelId? {
         val configured = polish.model
         if (configured != null && modelManager.isInstalled(configured)) return configured
         if (polish == PolishMode.RULES) return null
@@ -118,9 +133,16 @@ class KeyVoiceApp : Application() {
     fun installModel(id: ModelId, local: (() -> InputStream)? = null) {
         appScope.launch {
             val current = settingsRepository.settingsFlow.first().recognitionPlan(modelManager::isInstalled)
-            if (modelManager.downloadModel(id, local).isSuccess && id.isAsr) {
-                settingsRepository.update {
-                    if (it.asr == null) it.copy(asr = current?.model ?: id) else it
+            if (modelManager.downloadModel(id, local).isSuccess) {
+                when (id) {
+                    ModelId.ZENZ_V31_XSMALL -> llmEngine.unloadZenz()
+                    ModelId.LFM_JP, ModelId.QWEN25_05B_INSTRUCT -> llmEngine.unloadPolishLlm()
+                    else -> Unit
+                }
+                if (id.isAsr) {
+                    settingsRepository.update {
+                        if (it.asr == null) it.copy(asr = current?.model ?: id) else it
+                    }
                 }
             }
         }

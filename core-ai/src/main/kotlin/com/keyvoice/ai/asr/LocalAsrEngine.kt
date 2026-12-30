@@ -179,7 +179,8 @@ class SherpaOnnxAsrEngine(
                         currentCoroutineContext().ensureActive()
                         val text = decode(detector.front().samples)
                         detector.pop()
-                        check(text.isNotBlank()) { "聞き取れない区間があります。発話区切りをオフにして再度お試しください。" }
+                        // 環境音・咳などで VAD が反応して空文字になった区間はクラッシュさせず静かにスキップ
+                        if (text.isBlank()) continue
                         committed.add(text)
                         if (live == null) {
                             val previewText = if (pausePunct) buildPunctuatedSegments(committed) else committed.joinToString("")
@@ -189,8 +190,11 @@ class SherpaOnnxAsrEngine(
                 }
                 for (chunk in audio) {
                     currentCoroutineContext().ensureActive()
-                    chunk.copyInto(samples, count)
-                    count += chunk.size
+                    val copyLen = minOf(chunk.size, samples.size - count)
+                    if (copyLen > 0) {
+                        chunk.copyInto(samples, count, 0, copyLen)
+                        count += copyLen
+                    }
                     if (live != null && stream != null) {
                         stream.acceptWaveform(chunk, 16000)
                         while (live.isReady(stream)) {
@@ -215,7 +219,8 @@ class SherpaOnnxAsrEngine(
                     vad?.acceptWaveform(chunk)
                     drainVad()
                 }
-                if (count < 3200 || samples.none { kotlin.math.abs(it) > 0.0001f }) return@withLock ""
+                val hasSignal = count >= 3200 && (0 until count).any { kotlin.math.abs(samples[it]) > 0.0001f }
+                if (!hasSignal) return@withLock ""
                 if (live != null && stream != null && plan.model == ModelId.NEMOTRON) {
                     // 最終チャンクと右文脈を無音で埋め、語尾を確定する。
                     stream.acceptWaveform(FloatArray(16000), 16000)
@@ -291,25 +296,53 @@ class SherpaOnnxAsrEngine(
                 .joinToString("")
         }
 
-        // Parakeet は長い無音を挟むと前半を落とす場合がある。音声を捨てず、一定以上の静音の中央で区切る。
+        // Parakeet は長い無音を挟むと前半を落とす場合がある。音声を捨てず、20ms フレーム RMS で静音の中央を検出して区切る。
         internal fun splitOnLongPauses(
             samples: FloatArray,
             minSilenceSamples: Int = 16000,
         ): List<FloatArray> {
-            val result = mutableListOf<FloatArray>()
-            var start = 0
-            var lastSound = -1
-            for (i in samples.indices) {
-                if (kotlin.math.abs(samples[i]) < 0.01f) continue
-                if (lastSound >= 0 && i - lastSound >= minSilenceSamples) {
-                    val middle = (lastSound + i) / 2
-                    result.add(samples.copyOfRange(start, middle))
-                    start = middle
+            val frameSize = 320 // 20ms @ 16kHz
+            if (samples.size < minSilenceSamples + frameSize * 2) return listOf(samples)
+
+            val frameCount = (samples.size + frameSize - 1) / frameSize
+            val energy = FloatArray(frameCount)
+            for (f in 0 until frameCount) {
+                val start = f * frameSize
+                val end = minOf(start + frameSize, samples.size)
+                var sumSq = 0.0
+                var peak = 0f
+                for (i in start until end) {
+                    val v = samples[i]
+                    val av = kotlin.math.abs(v)
+                    if (av > peak) peak = av
+                    sumSq += v.toDouble() * v.toDouble()
                 }
-                lastSound = i
+                val rms = kotlin.math.sqrt(sumSq / (end - start)).toFloat()
+                // 短い子音破裂音も落とさないよう RMS とピークのハイブリッド指標を使う
+                energy[f] = maxOf(rms, peak * 0.2f)
             }
-            if (start == 0) return listOf(samples)
-            result.add(samples.copyOfRange(start, samples.size))
+
+            // 下位20%フレームを環境ノイズフロアの目安として動的閾値を決定
+            val sortedEnergy = energy.copyOf().apply { sort() }
+            val noiseFloor = sortedEnergy[(frameCount * 0.2f).toInt().coerceIn(0, frameCount - 1)]
+            val speechThreshold = maxOf(0.008f, noiseFloor * 2.2f).coerceAtMost(0.035f)
+            val minSilenceFrames = (minSilenceSamples / frameSize).coerceAtLeast(1)
+
+            val result = mutableListOf<FloatArray>()
+            var segmentStart = 0
+            var lastSpeechFrame = -1
+            for (f in 0 until frameCount) {
+                if (energy[f] < speechThreshold) continue
+                if (lastSpeechFrame >= 0 && (f - lastSpeechFrame) >= minSilenceFrames) {
+                    val midFrame = (lastSpeechFrame + f) / 2
+                    val midSample = (midFrame * frameSize).coerceIn(segmentStart + 1, samples.size - 1)
+                    result.add(samples.copyOfRange(segmentStart, midSample))
+                    segmentStart = midSample
+                }
+                lastSpeechFrame = f
+            }
+            if (segmentStart == 0) return listOf(samples)
+            result.add(samples.copyOfRange(segmentStart, samples.size))
             return result
         }
 

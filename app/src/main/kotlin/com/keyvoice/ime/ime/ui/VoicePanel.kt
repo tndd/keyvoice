@@ -28,9 +28,9 @@ import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Keyboard
-import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Stop
+import com.keyvoice.ime.ui.KeyVoiceIcons
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -185,7 +185,7 @@ fun VoicePanel(
                             }
                             CompactVoicePill(
                                 label = "もう一度",
-                                icon = Icons.Rounded.Mic,
+                                icon = KeyVoiceIcons.VoiceWave,
                                 background = colors.primaryContainer,
                                 contentColor = colors.primaryAccent,
                                 onClick = onStartVoice,
@@ -487,7 +487,7 @@ private fun IdleMicOrbHero(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Mic,
+                    imageVector = KeyVoiceIcons.VoiceWave,
                     contentDescription = "録音開始",
                     tint = if (asrReady) colors.onPrimaryAccent else colors.textSecondary,
                     modifier = Modifier.size(28.dp),
@@ -498,9 +498,9 @@ private fun IdleMicOrbHero(
         Text(
             text = when {
                 !asrReady -> "タップして音声モデルを導入"
-                lastVoiceInsert?.isPolishing == true -> "ローカル LLM で整形中…"
-                lastVoiceInsert?.isPolishedApplied == true -> "整形して差し替えました • タップで続けて話す"
-                lastVoiceInsert != null -> "即入力しました • 必要なら右下の整形をタップ"
+                lastVoiceInsert?.isPolishing == true -> "ローカル AI で校正中…"
+                lastVoiceInsert?.isPolishedApplied == true -> "${lastVoiceInsert.statusMessage.ifBlank { "校正して差し替えました" }} • タップで続ける"
+                lastVoiceInsert != null -> "${lastVoiceInsert.statusMessage.ifBlank { "入力しました" }} • 右下で AI 校正"
                 else -> "タップして話す"
             },
             color = colors.textSecondary,

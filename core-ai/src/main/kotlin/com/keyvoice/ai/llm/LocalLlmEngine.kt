@@ -8,9 +8,19 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
+ * 音声テキスト整形のスタイル。
+ */
+enum class SpeechPolishStyle {
+    /** 誤認識修正・同音異義語補正・漢字変換・フィラー整理・句読点補完をまとめて行う（推奨） */
+    SMART_EDIT,
+    /** GBNF 文法制約により原文を1文字も変えず句読点「、」「。」のみ補完する */
+    PUNCTUATION_ONLY,
+}
+
+/**
  * llama.cpp (JNI) を用いたオンデバイスローカル LLM 推論エンジン。
- * - zenz v3.1 xsmall: かな漢字文脈変換
- * - LFM / Qwen: 音声認識結果の句読点候補
+ * - zenz v3.1 xsmall: かな漢字文脈変換（gpt2-small-japanese-char パッチ済み llama.cpp で動作）
+ * - LFM 2.5 JP / Qwen 2.5: 音声認識結果の校正・整文および選択テキスト再変換
  */
 class LocalLlmEngine(
     private val modelManager: ModelManager,
@@ -20,11 +30,22 @@ class LocalLlmEngine(
     private val polishMutex = Mutex()
 
     private var zenzHandle: Long = 0L
+    private var zenzFailedPath: String? = null
+    @Volatile
+    var zenzLastError: String? = null
+        private set
+
     private var loadedPolishModel: ModelId? = null
     private var polishHandle: Long = 0L
+    private var polishFailedModel: ModelId? = null
+    @Volatile
+    var polishLastError: String? = null
+        private set
 
     fun isZenzAvailable(): Boolean =
-        LlamaNative.isAvailable && modelManager.resolveSingleModelFile(ModelId.ZENZ_V31_XSMALL) != null
+        LlamaNative.isAvailable &&
+            modelManager.resolveSingleModelFile(ModelId.ZENZ_V31_XSMALL) != null &&
+            zenzLastError == null
 
     fun isPolishLlmAvailable(model: ModelId): Boolean =
         LlamaNative.isAvailable && modelManager.resolveSingleModelFile(model) != null
@@ -46,18 +67,30 @@ class LocalLlmEngine(
         leftContext: String = "",
         maxCandidates: Int = 4,
     ): List<String> = withContext(Dispatchers.Default) {
-        if (!isZenzAvailable() || hiraganaReading.isBlank()) return@withContext emptyList()
+        if (!LlamaNative.isAvailable || hiraganaReading.isBlank()) return@withContext emptyList()
 
         zenzMutex.withLock {
+            val modelFile = modelManager.resolveSingleModelFile(ModelId.ZENZ_V31_XSMALL)
+                ?: return@withLock emptyList()
+
             if (zenzHandle == 0L) {
-                val modelFile = modelManager.resolveSingleModelFile(ModelId.ZENZ_V31_XSMALL)
-                    ?: return@withLock emptyList()
-                zenzHandle = LlamaNative.nativeLoadModel(
+                // 同一ファイルでロード失敗済みなら毎打鍵リトライしない
+                if (zenzFailedPath == modelFile.absolutePath) {
+                    return@withLock emptyList()
+                }
+                val handle = LlamaNative.nativeLoadModel(
                     modelPath = modelFile.absolutePath,
                     nCtx = 256,
                     nThreads = minOf(nThreads, 4),
                 )
-                if (zenzHandle == 0L) return@withLock emptyList()
+                if (handle == 0L) {
+                    zenzFailedPath = modelFile.absolutePath
+                    zenzLastError = LlamaNative.nativeGetLastError().ifBlank { "zenz モデルの読み込みに失敗しました" }
+                    return@withLock emptyList()
+                }
+                zenzHandle = handle
+                zenzFailedPath = null
+                zenzLastError = null
             }
 
             val prompt = buildZenzPrompt(hiraganaReading, leftContext)
@@ -68,6 +101,7 @@ class LocalLlmEngine(
                     prompt = prompt,
                     maxTokens = maxTokens,
                     temperature = 0.0f,
+                    repeatPenalty = 1.0f,
                     stopSeq = "\n",
                 )
             } else {
@@ -99,29 +133,15 @@ class LocalLlmEngine(
         }
 
         polishMutex.withLock {
-            if (polishHandle != 0L && loadedPolishModel != model) {
-                LlamaNative.nativeFreeModel(polishHandle)
-                polishHandle = 0L
-            }
-            if (polishHandle == 0L) {
-                loadedPolishModel = model
-                val modelFile = modelManager.resolveSingleModelFile(model)
-                    ?: return@withLock emptyList()
-                polishHandle = LlamaNative.nativeLoadModel(
-                    modelPath = modelFile.absolutePath,
-                    nCtx = 768,
-                    nThreads = nThreads,
-                )
-                if (polishHandle == 0L) return@withLock emptyList()
-            }
-
+            val handle = ensurePolishModelLoadedLocked(model) ?: return@withLock emptyList()
             val prompt = buildSelectionReconvertPrompt(trimmed, leftContext, rightContext)
             val maxTokens = (trimmed.length * 6 + 48).coerceIn(64, 192)
             val raw = LlamaNative.nativeComplete(
-                handle = polishHandle,
+                handle = handle,
                 prompt = prompt,
                 maxTokens = maxTokens,
-                temperature = 0.25f,
+                temperature = 0.2f,
+                repeatPenalty = 1.05f,
                 stopSeq = "<|im_end|>",
             )
             parseReconvertCandidates(raw, original = trimmed, maxCandidates = maxCandidates)
@@ -129,45 +149,79 @@ class LocalLlmEngine(
     }
 
     /**
-     * Qwen 2.5 等の汎用小型ローカル LLM で音声文字起こし結果を自然文に整形する。
+     * LFM 2.5 JP / Qwen 2.5 で音声文字起こし結果を整形する。
+     * - SMART_EDIT: 誤認識修正・同音異義語補正・自然な漢字変換・フィラー除去・句読点補完
+     * - PUNCTUATION_ONLY: GBNF 文法制約で原文を 1 文字も変えず「、」「。」のみ補完
      */
     suspend fun polishSpeechWithLlm(
         rawTranscript: String,
         model: ModelId,
+        style: SpeechPolishStyle = SpeechPolishStyle.SMART_EDIT,
     ): String? = withContext(Dispatchers.Default) {
         if (!isPolishLlmAvailable(model) || rawTranscript.isBlank()) return@withContext null
 
         polishMutex.withLock {
-            if (polishHandle != 0L && loadedPolishModel != model) {
-                LlamaNative.nativeFreeModel(polishHandle)
-                polishHandle = 0L
-            }
-            if (polishHandle == 0L) {
-                loadedPolishModel = model
-                val modelFile = modelManager.resolveSingleModelFile(model)
-                    ?: return@withLock null
-                polishHandle = LlamaNative.nativeLoadModel(
-                    modelPath = modelFile.absolutePath,
-                    nCtx = 768,
-                    nThreads = nThreads,
-                )
-                if (polishHandle == 0L) return@withLock null
-            }
+            val handle = ensurePolishModelLoadedLocked(model) ?: return@withLock null
+            when (style) {
+                SpeechPolishStyle.SMART_EDIT -> {
+                    val prompt = buildSmartPolishPrompt(rawTranscript)
+                    val maxTokens = (rawTranscript.length * 2 + 24).coerceIn(48, 320)
+                    val raw = LlamaNative.nativeComplete(
+                        handle = handle,
+                        prompt = prompt,
+                        maxTokens = maxTokens,
+                        temperature = 0.0f,
+                        repeatPenalty = 1.05f,
+                        stopSeq = "<|im_end|>",
+                    )
+                    cleanSmartPolishOutput(raw)
+                }
 
-            val prompt = buildPolishPrompt(rawTranscript)
-            val grammar = buildPunctuationGrammar(rawTranscript)
-            val maxTokens = (rawTranscript.length * 2 + 32).coerceIn(48, 256)
-            val raw = LlamaNative.nativeCompleteWithGrammar(
-                handle = polishHandle,
-                prompt = prompt,
-                maxTokens = maxTokens,
-                temperature = 0.0f,
-                stopSeq = "<|im_end|>",
-                grammar = grammar,
-            )
-            // 既知の例文復唱を除外し、残りは本文照合に通す。
-            raw.trim().removePrefix(POLISH_EXAMPLE).trim().ifBlank { null }
+                SpeechPolishStyle.PUNCTUATION_ONLY -> {
+                    val prompt = buildPunctuationOnlyPrompt(rawTranscript)
+                    val grammar = buildPunctuationGrammar(rawTranscript)
+                    val maxTokens = (rawTranscript.length * 2 + 32).coerceIn(48, 320)
+                    val raw = LlamaNative.nativeCompleteWithGrammar(
+                        handle = handle,
+                        prompt = prompt,
+                        maxTokens = maxTokens,
+                        temperature = 0.0f,
+                        stopSeq = "<|im_end|>",
+                        grammar = grammar,
+                    )
+                    raw.trim().removePrefix(POLISH_EXAMPLE).trim().ifBlank { null }
+                }
+            }
         }
+    }
+
+    private fun ensurePolishModelLoadedLocked(model: ModelId): Long? {
+        if (polishHandle != 0L && loadedPolishModel != model) {
+            LlamaNative.nativeFreeModel(polishHandle)
+            polishHandle = 0L
+            loadedPolishModel = null
+        }
+        if (polishHandle == 0L) {
+            if (polishFailedModel == model) {
+                return null
+            }
+            val modelFile = modelManager.resolveSingleModelFile(model) ?: return null
+            val handle = LlamaNative.nativeLoadModel(
+                modelPath = modelFile.absolutePath,
+                nCtx = 1536,
+                nThreads = nThreads,
+            )
+            if (handle == 0L) {
+                polishFailedModel = model
+                polishLastError = LlamaNative.nativeGetLastError().ifBlank { "${model.displayName} の読み込みに失敗しました" }
+                return null
+            }
+            polishHandle = handle
+            loadedPolishModel = model
+            polishFailedModel = null
+            polishLastError = null
+        }
+        return polishHandle
     }
 
     suspend fun unloadZenz() = withContext(Dispatchers.IO) {
@@ -176,6 +230,8 @@ class LocalLlmEngine(
                 LlamaNative.nativeFreeModel(zenzHandle)
                 zenzHandle = 0L
             }
+            zenzFailedPath = null
+            zenzLastError = null
         }
     }
 
@@ -185,6 +241,9 @@ class LocalLlmEngine(
                 LlamaNative.nativeFreeModel(polishHandle)
                 polishHandle = 0L
             }
+            loadedPolishModel = null
+            polishFailedModel = null
+            polishLastError = null
         }
     }
 
@@ -198,12 +257,17 @@ class LocalLlmEngine(
          * zenz-v3 系プロンプト形式:
          * 左文脈あり: "\uEE02<左文脈>\uEE00<カタカナ読み>\uEE01"
          * 左文脈なし: "\uEE00<カタカナ読み>\uEE01"
+         * ku-nlp/gpt2-small-japanese-char 準拠で改行除去・半角スペースは全角スペースへ正規化する。
          */
         fun buildZenzPrompt(hiraganaReading: String, leftContext: String = ""): String {
             val katakana = hiraganaToKatakana(hiraganaReading.trim())
-            val trimmedCtx = leftContext.takeLast(32)
-            return if (trimmedCtx.isNotEmpty()) {
-                "\uEE02$trimmedCtx\uEE00$katakana\uEE01"
+            val sanitizedCtx = leftContext
+                .replace("\r", "")
+                .replace("\n", "")
+                .replace(' ', '\u3000')
+                .takeLast(32)
+            return if (sanitizedCtx.isNotEmpty()) {
+                "\uEE02$sanitizedCtx\uEE00$katakana\uEE01"
             } else {
                 "\uEE00$katakana\uEE01"
             }
@@ -214,6 +278,11 @@ class LocalLlmEngine(
                 .replace("\uEE00", "")
                 .replace("\uEE01", "")
                 .replace("\uEE02", "")
+                .replace("[PAD]", "")
+                .replace("[UNK]", "")
+                .replace("<s>", "")
+                .replace("</s>", "")
+                .replace('\u3000', ' ')
                 .lineSequence()
                 .firstOrNull()
                 ?.trim()
@@ -244,7 +313,7 @@ class LocalLlmEngine(
             append("<|im_start|>assistant\n以外\nいがい\nイガイ<|im_end|>\n")
             append("<|im_start|>user\n前: 先ほど送った\n対象: きょうのかいぎのしりょう\n後: を確認しました\n候補:<|im_end|>\n")
             append("<|im_start|>assistant\n今日の会議の資料\n今日の会議資料\n京の会議の資料<|im_end|>\n")
-            append("<|im_start|>user\n前: $left\n対象: $selectedText\n後: $right\n候補:<|im_end>\n")
+            append("<|im_start|>user\n前: $left\n対象: $selectedText\n後: $right\n候補:<|im_end|>\n")
             append("<|im_start|>assistant\n")
         }
 
@@ -271,7 +340,41 @@ class LocalLlmEngine(
 
         private const val POLISH_EXAMPLE = "明日は会議があります。資料を持ってきてください。"
 
-        fun buildPolishPrompt(rawTranscript: String): String = buildString {
+        /**
+         * 実用的な音声認識テキストの校正・整文プロンプト。
+         * 誤変換・同音異義語・ひらがなの連続・言い淀みを自然な日本語へ直し、句読点を補完する。
+         */
+        fun buildSmartPolishPrompt(rawTranscript: String): String = buildString {
+            append("<|im_start|>system\n")
+            append("あなたは日本語の音声文字起こし校正ツールです。会話や返事は一切せず、与えられた原文の誤変換・ひらがな・フィラーを自然な漢字仮名交じり文へ直し、句読点「、」「。」を補った文章のみを出力してください。原文にない内容の追加・要約・言い換えは禁止です。<|im_end|>\n")
+            append("<|im_start|>user\n次の原文を校正して、校正後の文章のみを出力してください。\n原文: えーときょうはてんきがいいのですこしさんぽしてきました<|im_end|>\n")
+            append("<|im_start|>assistant\n今日は天気がいいので、少し散歩してきました。<|im_end|>\n")
+            append("<|im_start|>user\n次の原文を校正して、校正後の文章のみを出力してください。\n原文: はいわかりましたあとででんわでれんらくします<|im_end|>\n")
+            append("<|im_start|>assistant\nはい、わかりました。あとで電話で連絡します。<|im_end|>\n")
+            append("<|im_start|>user\n次の原文を校正して、校正後の文章のみを出力してください。\n原文: それ意外の方法もけんとうしたいとおもいます<|im_end|>\n")
+            append("<|im_start|>assistant\nそれ以外の方法も検討したいと思います。<|im_end|>\n")
+            append("<|im_start|>user\n次の原文を校正して、校正後の文章のみを出力してください。\n原文: ")
+            append(rawTranscript)
+            append("<|im_end|>\n<|im_start|>assistant\n")
+        }
+
+        fun cleanSmartPolishOutput(raw: String): String? {
+            var text = raw.trim()
+            if (text.isEmpty()) return null
+            // 先頭の不要なラベル表記（「校正後:」「修正後:」「出力:」等）を除去
+            text = text.replace(Regex("^(?:校正後|修正後|整形後|出力|結果)\\s*[:：]\\s*"), "")
+            // 全体が引用符や鉤括弧で囲まれている場合のみ外す
+            if (text.length >= 2) {
+                val first = text.first()
+                val last = text.last()
+                if ((first == '「' && last == '」') || (first == '"' && last == '"')) {
+                    text = text.substring(1, text.length - 1).trim()
+                }
+            }
+            return text.ifBlank { null }
+        }
+
+        fun buildPunctuationOnlyPrompt(rawTranscript: String): String = buildString {
             append("<|im_start|>system\n")
             append("あなたは日本語音声文字起こしの句読点補完器です。")
             append("元の文字は1文字も変えず、自然な位置に「、」と文末の「。」だけを補って本文のみを出力してください。<|im_end|>\n")
@@ -288,7 +391,6 @@ class LocalLlmEngine(
 
         /**
          * 元の文字列を一切改変せず、許可された境界への「、」「。」挿入のみを許容する GBNF 文法を生成する。
-         * これにより小型 LLM の本文書き換え・説明文付加・例文復唱による不採用を根本的に防ぐ。
          */
         fun buildPunctuationGrammar(source: String): String {
             if (source.isEmpty()) return ""

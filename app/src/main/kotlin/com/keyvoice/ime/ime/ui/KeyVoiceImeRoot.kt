@@ -3,6 +3,7 @@ package com.keyvoice.ime.ime.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,19 +19,23 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Height
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -39,21 +44,29 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import com.keyvoice.ai.asr.VoiceSessionState
 import com.keyvoice.converter.Candidate
 import com.keyvoice.converter.CandidateSource
 import com.keyvoice.converter.SwipePoint
+import com.keyvoice.ime.data.KeyboardHeightLevel
 import com.keyvoice.ime.data.KeyboardLayoutMode
 import com.keyvoice.ime.data.WideLayoutMode
 import com.keyvoice.ime.ime.ImeUiState
 import com.keyvoice.ime.ime.InputMode
+import com.keyvoice.ime.ime.LastVoiceInsert
+import com.keyvoice.ime.ime.SelectionReconvertState
+import kotlin.math.roundToInt
 
 /**
  * KeyVoice IME のルートコンポーザブル。
- * - 常設上部バーを撤去し、変換候補・AI推論時のみオンデマンドストリップを表示
+ * - 上部候補ストリップを固定高（42dp）で確保し、打鍵時のキーボード高さジャンプを防止
  * - 端末のライト／ダーク設定と縦幅スケール設定に連動
  * - 「あ/A」長押しで 3配列（かな / ABC / 123）・IME切替・設定のクイックメニューを展開
  */
@@ -74,6 +87,7 @@ fun KeyVoiceImeRoot(
     onShift: () -> Unit,
     onSelectCandidate: (Candidate) -> Unit,
     onSelectReconvertCandidate: (Candidate) -> Unit,
+    onTriggerSelectionLlmReconvert: () -> Unit,
     onUndoSelectionReconvert: () -> Unit,
     onDismissSelectionReconvert: () -> Unit,
     onRevertLiveToHiragana: () -> Unit,
@@ -88,11 +102,27 @@ fun KeyVoiceImeRoot(
     onDismissLastVoice: () -> Unit,
     onSwitchToNextIme: () -> Unit,
     onOpenSettings: () -> Unit,
+    onUpdateKeyboardHeightPercent: (Int) -> Unit = {},
 ) {
     KeyVoiceImeTheme(darkTheme = darkTheme) {
         val colors = KeyVoiceColors
         var showQuickMenu by remember { mutableStateOf(false) }
-        val voiceHeight = (242f * state.keyboardHeightScale).dp
+        var showHeightAdjustBar by remember { mutableStateOf(false) }
+        var draftHeightPercent by remember {
+            mutableFloatStateOf((state.keyboardHeightScale * 100f).roundToInt().toFloat())
+        }
+        LaunchedEffect(state.keyboardHeightScale, showHeightAdjustBar) {
+            if (!showHeightAdjustBar) {
+                draftHeightPercent = (state.keyboardHeightScale * 100f).roundToInt().toFloat()
+            }
+        }
+        val activeHeightPercent = if (showHeightAdjustBar) {
+            KeyboardHeightLevel.clampPercent(draftHeightPercent.roundToInt())
+        } else {
+            KeyboardHeightLevel.clampPercent((state.keyboardHeightScale * 100f).roundToInt())
+        }
+        val activeHeightScale = activeHeightPercent / 100f
+        val voiceHeight = (242f * activeHeightScale).dp
 
         Box(
             modifier = Modifier
@@ -103,36 +133,67 @@ fun KeyVoiceImeRoot(
             Column(modifier = Modifier.fillMaxWidth()) {
                 HorizontalDivider(color = colors.divider, thickness = 1.dp)
 
-                // 上部常設バーは廃止。変換候補・選択再変換・音声直後の任意整形がある時だけオンデマンド表示する
-                val showCandidateStrip = state.inputMode == InputMode.KEYBOARD &&
-                    (state.candidates.isNotEmpty() || state.isLlmThinking)
-                val selectionReconvert = state.selectionReconvert
-                val showSelectionStrip = state.inputMode == InputMode.KEYBOARD &&
-                    !showCandidateStrip && selectionReconvert?.isVisible == true
-                val showPostVoiceStrip = state.inputMode == InputMode.KEYBOARD &&
-                    !showCandidateStrip && !showSelectionStrip && state.lastVoiceInsert != null
+                // キーボード表示時は上部ストリップを常に固定高（42dp）で確保し、打鍵による高さジャンプを防止
+                if (state.inputMode == InputMode.KEYBOARD) {
+                    val showCandidateStrip = state.candidates.isNotEmpty() || state.isLlmThinking
+                    val selectionReconvert = state.selectionReconvert
+                    val showSelectionStrip = !showCandidateStrip && selectionReconvert?.isVisible == true
+                    val showPostVoiceStrip = !showCandidateStrip && !showSelectionStrip && state.lastVoiceInsert != null
 
-                if (showCandidateStrip) {
-                    OnDemandCandidateStrip(
-                        state = state,
-                        onSelectCandidate = onSelectCandidate,
-                        onRevertLiveToHiragana = onRevertLiveToHiragana,
-                    )
-                    HorizontalDivider(color = colors.divider, thickness = 1.dp)
-                } else if (showSelectionStrip && selectionReconvert != null) {
-                    SelectionReconvertStrip(
-                        reconvert = selectionReconvert,
-                        onSelectCandidate = onSelectReconvertCandidate,
-                        onUndo = onUndoSelectionReconvert,
-                        onDismiss = onDismissSelectionReconvert,
-                    )
-                    HorizontalDivider(color = colors.divider, thickness = 1.dp)
-                } else if (showPostVoiceStrip) {
-                    PostVoicePolishStrip(
-                        lastVoiceInsert = state.lastVoiceInsert!!,
-                        onTogglePolish = onTogglePolishLastVoice,
-                        onDismiss = onDismissLastVoice,
-                    )
+                    when {
+                        showHeightAdjustBar -> {
+                            ImeHeightAdjustStrip(
+                                currentPercent = activeHeightPercent,
+                                onDragDeltaPercent = { delta ->
+                                    draftHeightPercent = (draftHeightPercent + delta).coerceIn(
+                                        KeyboardHeightLevel.MIN_PERCENT.toFloat(),
+                                        KeyboardHeightLevel.MAX_PERCENT.toFloat(),
+                                    )
+                                },
+                                onDragFinished = {
+                                    onUpdateKeyboardHeightPercent(
+                                        KeyboardHeightLevel.clampPercent(draftHeightPercent.roundToInt()),
+                                    )
+                                },
+                                onResetStandard = {
+                                    draftHeightPercent = KeyboardHeightLevel.DEFAULT_PERCENT.toFloat()
+                                    onUpdateKeyboardHeightPercent(KeyboardHeightLevel.DEFAULT_PERCENT)
+                                },
+                                onDone = {
+                                    onUpdateKeyboardHeightPercent(
+                                        KeyboardHeightLevel.clampPercent(draftHeightPercent.roundToInt()),
+                                    )
+                                    showHeightAdjustBar = false
+                                },
+                            )
+                        }
+                        showCandidateStrip -> {
+                            OnDemandCandidateStrip(
+                                state = state,
+                                onSelectCandidate = onSelectCandidate,
+                                onRevertLiveToHiragana = onRevertLiveToHiragana,
+                            )
+                        }
+                        showSelectionStrip && selectionReconvert != null -> {
+                            SelectionReconvertStrip(
+                                reconvert = selectionReconvert,
+                                onSelectCandidate = onSelectReconvertCandidate,
+                                onTriggerLlm = onTriggerSelectionLlmReconvert,
+                                onUndo = onUndoSelectionReconvert,
+                                onDismiss = onDismissSelectionReconvert,
+                            )
+                        }
+                        showPostVoiceStrip -> {
+                            PostVoicePolishStrip(
+                                lastVoiceInsert = state.lastVoiceInsert!!,
+                                onTogglePolish = onTogglePolishLastVoice,
+                                onDismiss = onDismissLastVoice,
+                            )
+                        }
+                        else -> {
+                            IdleTopStrip(state = state)
+                        }
+                    }
                     HorizontalDivider(color = colors.divider, thickness = 1.dp)
                 }
 
@@ -163,7 +224,7 @@ fun KeyVoiceImeRoot(
                     state.isWideScreen &&
                         state.wideLayoutMode == WideLayoutMode.FLICK_WITH_VOICE_DOCK &&
                         state.layoutMode == KeyboardLayoutMode.FLICK_12KEY -> {
-                        val dockHeight = (244f * state.keyboardHeightScale).dp
+                        val dockHeight = (244f * activeHeightScale).dp
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -171,7 +232,7 @@ fun KeyVoiceImeRoot(
                         ) {
                             FlickKeyboard(
                                 hasComposing = state.hasComposing,
-                                heightScale = state.keyboardHeightScale,
+                                heightScale = activeHeightScale,
                                 japaneseSwipeEnabled = state.isJapaneseSwipeEnabled,
                                 onFlickChar = onFlickChar,
                                 onJapaneseSwipe = onJapaneseSwipe,
@@ -184,7 +245,13 @@ fun KeyVoiceImeRoot(
                                 onCycleLayout = onCycleLayout,
                                 onSwitchNumpad = { onSwitchLayout(KeyboardLayoutMode.NUMPAD) },
                                 onOpenQuickMenu = { showQuickMenu = true },
-                                onToggleVoice = onStartVoice,
+                                onToggleVoice = {
+                                    if (state.voiceState is VoiceSessionState.Listening) {
+                                        onStopVoice()
+                                    } else {
+                                        onStartVoice()
+                                    }
+                                },
                                 modifier = Modifier.weight(1.35f),
                             )
                             Box(
@@ -218,7 +285,7 @@ fun KeyVoiceImeRoot(
                     state.layoutMode == KeyboardLayoutMode.FLICK_12KEY -> {
                         FlickKeyboard(
                             hasComposing = state.hasComposing,
-                            heightScale = state.keyboardHeightScale,
+                            heightScale = activeHeightScale,
                             japaneseSwipeEnabled = state.isJapaneseSwipeEnabled,
                             onFlickChar = onFlickChar,
                             onJapaneseSwipe = onJapaneseSwipe,
@@ -239,7 +306,7 @@ fun KeyVoiceImeRoot(
                     state.layoutMode == KeyboardLayoutMode.NUMPAD ||
                         state.layoutMode == KeyboardLayoutMode.SYMBOLS -> {
                         NumpadKeyboard(
-                            heightScale = state.keyboardHeightScale,
+                            heightScale = activeHeightScale,
                             onDirectText = onDirectText,
                             onBackspace = onBackspace,
                             onMoveCursor = onMoveCursor,
@@ -259,7 +326,7 @@ fun KeyVoiceImeRoot(
                             splitMode = useSplit,
                             shiftActive = state.shiftActive,
                             hasComposing = state.hasComposing,
-                            heightScale = state.keyboardHeightScale,
+                            heightScale = activeHeightScale,
                             englishSwipeEnabled = state.isEnglishSwipeEnabled,
                             onQwertyChar = onQwertyChar,
                             onEnglishSwipe = onEnglishSwipe,
@@ -296,6 +363,11 @@ fun KeyVoiceImeRoot(
                             showQuickMenu = false
                             onSwitchLayout(layout)
                         },
+                        onStartHeightAdjust = {
+                            showQuickMenu = false
+                            draftHeightPercent = (state.keyboardHeightScale * 100f).roundToInt().toFloat()
+                            showHeightAdjustBar = true
+                        },
                         onSwitchToNextIme = {
                             showQuickMenu = false
                             onSwitchToNextIme()
@@ -315,9 +387,119 @@ fun KeyVoiceImeRoot(
 }
 
 @Composable
+private fun ImeHeightAdjustStrip(
+    currentPercent: Int,
+    onDragDeltaPercent: (Float) -> Unit,
+    onDragFinished: () -> Unit,
+    onResetStandard: () -> Unit,
+    onDone: () -> Unit,
+) {
+    val colors = KeyVoiceColors
+    val density = LocalDensity.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(42.dp)
+            .background(colors.primaryContainer)
+            .pointerInput(Unit) {
+                detectVerticalDragGestures(
+                    onDragEnd = { onDragFinished() },
+                    onDragCancel = { onDragFinished() },
+                    onVerticalDrag = { change, dragAmountPx ->
+                        change.consume()
+                        val dragDp = with(density) { dragAmountPx.toDp().value }
+                        onDragDeltaPercent((-dragDp / 246f) * 100f)
+                    },
+                )
+            }
+            .padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .width(26.dp)
+                .height(4.dp)
+                .clip(CircleShape)
+                .background(colors.primaryAccent.copy(alpha = 0.7f)),
+        )
+        Text(
+            text = "↕ 高さ $currentPercent%",
+            color = colors.primaryAccent,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            modifier = Modifier.weight(1f),
+        )
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(7.dp))
+                .background(colors.popupSurface)
+                .clickable(onClick = onResetStandard)
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+        ) {
+            Text(
+                text = "標準",
+                color = colors.textSecondary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+            )
+        }
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(7.dp))
+                .background(colors.primaryAccent)
+                .clickable(onClick = onDone)
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+        ) {
+            Text(
+                text = "完了",
+                color = colors.onPrimaryAccent,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+    }
+}
+
+@Composable
+private fun IdleTopStrip(state: ImeUiState) {
+    val colors = KeyVoiceColors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(42.dp)
+            .background(colors.surfaceBar)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = when {
+                state.isPasswordField -> "パスワード入力（学習・AI停止）"
+                state.isLiveConversionEnabled -> "ライブ変換"
+                else -> state.layoutMode.label
+            },
+            color = colors.hintText,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+        )
+        if (state.zenzReady && !state.isPasswordField) {
+            Text(
+                text = "zenz AI",
+                color = colors.secondaryAccent.copy(alpha = 0.75f),
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+    }
+}
+
+@Composable
 private fun SelectionReconvertStrip(
-    reconvert: com.keyvoice.ime.ime.SelectionReconvertState,
+    reconvert: SelectionReconvertState,
     onSelectCandidate: (Candidate) -> Unit,
+    onTriggerLlm: () -> Unit,
     onUndo: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -367,11 +549,13 @@ private fun SelectionReconvertStrip(
             return
         }
 
+        // 明示タップ時のみ LLM（zenz / LFM）再変換を実行
         Row(
             modifier = Modifier
                 .clip(RoundedCornerShape(7.dp))
-                .background(colors.aiContainer)
-                .padding(horizontal = 7.dp, vertical = 4.dp),
+                .background(if (reconvert.hasTriggeredLlm) colors.actionKey else colors.aiContainer)
+                .clickable(enabled = !reconvert.isThinking, onClick = onTriggerLlm)
+                .padding(horizontal = 8.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(3.dp),
         ) {
@@ -382,7 +566,7 @@ private fun SelectionReconvertStrip(
                 modifier = Modifier.size(12.dp),
             )
             Text(
-                text = "再変換",
+                text = if (reconvert.isThinking) "生成中…" else "AI再変換",
                 color = colors.secondaryAccent,
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Bold,
@@ -395,20 +579,9 @@ private fun SelectionReconvertStrip(
             contentPadding = PaddingValues(horizontal = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (reconvert.isThinking) {
-                item(key = "sel_thinking") {
-                    Text(
-                        text = "LLM候補を生成中…",
-                        color = colors.secondaryAccent,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.padding(horizontal = 4.dp),
-                    )
-                }
-            }
             items(
                 items = reconvert.candidates.mapIndexed { idx, c -> idx to c },
-                key = { (_, c) -> "sel_${c.text}_${c.source}" },
+                key = { (idx, c) -> "sel_${idx}_${c.text}_${c.source}" },
             ) { (idx, cand) ->
                 CandidateChip(
                     candidate = cand,
@@ -422,7 +595,7 @@ private fun SelectionReconvertStrip(
 
 @Composable
 private fun PostVoicePolishStrip(
-    lastVoiceInsert: com.keyvoice.ime.ime.LastVoiceInsert,
+    lastVoiceInsert: LastVoiceInsert,
     onTogglePolish: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -430,7 +603,7 @@ private fun PostVoicePolishStrip(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(38.dp)
+            .height(42.dp)
             .background(colors.surfaceBar)
             .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -438,12 +611,16 @@ private fun PostVoicePolishStrip(
     ) {
         Text(
             text = when {
-                lastVoiceInsert.isPolishing -> "音声を整形中…"
-                lastVoiceInsert.isPolishedApplied -> "音声を整形しました"
+                lastVoiceInsert.isPolishing -> "音声を校正中…"
+                lastVoiceInsert.statusMessage.isNotBlank() -> lastVoiceInsert.statusMessage
+                lastVoiceInsert.isPolishedApplied -> "音声を校正しました"
                 else -> "音声を入力しました"
             },
             color = colors.textSecondary,
             fontSize = 11.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
         )
         if (!lastVoiceInsert.isPolishing) {
             Row(
@@ -462,14 +639,13 @@ private fun PostVoicePolishStrip(
                     modifier = Modifier.size(13.dp),
                 )
                 Text(
-                    text = if (lastVoiceInsert.isPolishedApplied) "戻す" else "整形",
+                    text = if (lastVoiceInsert.isPolishedApplied) "戻す" else "AI校正",
                     color = if (lastVoiceInsert.isPolishedApplied) colors.textPrimary else colors.secondaryAccent,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
             }
         }
-        Spacer(Modifier.weight(1f))
         Box(
             modifier = Modifier
                 .size(26.dp)
@@ -494,6 +670,24 @@ private fun OnDemandCandidateStrip(
     onRevertLiveToHiragana: () -> Unit,
 ) {
     val colors = KeyVoiceColors
+    val listState = rememberLazyListState()
+    val hasRevertPill = (state.isLiveConversionEnabled || state.isCandidateCycling) &&
+        state.composingKana.length >= 2 &&
+        state.liveConvertedText.isNotEmpty() &&
+        state.liveConvertedText != state.composingKana
+
+    // 読み変化時や Space サイクル時に、先頭・選択中候補が画面外へ見切れないよう自動追従
+    LaunchedEffect(state.composingKana, state.selectedCandidateIndex, state.isCandidateCycling, state.candidates.firstOrNull()?.text) {
+        val targetIdx = if (state.isCandidateCycling || state.isLiveConversionEnabled) {
+            state.selectedCandidateIndex + (if (hasRevertPill) 1 else 0)
+        } else {
+            0
+        }
+        if (targetIdx >= 0) {
+            listState.scrollToItem(targetIdx)
+        }
+    }
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -503,14 +697,13 @@ private fun OnDemandCandidateStrip(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         LazyRow(
+            state = listState,
             modifier = Modifier.weight(1f),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             contentPadding = PaddingValues(horizontal = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (state.isLiveConversionEnabled && state.composingKana.length >= 2 &&
-                state.liveConvertedText != state.composingKana
-            ) {
+            if (hasRevertPill) {
                 item(key = "live_pill") {
                     Box(
                         modifier = Modifier
@@ -541,11 +734,12 @@ private fun OnDemandCandidateStrip(
             }
             items(
                 items = state.candidates.mapIndexed { idx, c -> idx to c },
-                key = { (_, c) -> "${c.text}_${c.source}" },
+                key = { (_, c) -> "cand_${c.text}" },
             ) { (index, candidate) ->
                 CandidateChip(
                     candidate = candidate,
-                    selected = index == state.selectedCandidateIndex && (state.isLiveConversionEnabled || !state.hasComposing),
+                    selected = index == state.selectedCandidateIndex &&
+                        (state.isCandidateCycling || state.isLiveConversionEnabled || !state.hasComposing),
                     onClick = { onSelectCandidate(candidate) },
                 )
             }
@@ -605,6 +799,7 @@ private fun CandidateChip(
 private fun QuickLayoutMenuPopover(
     currentLayout: KeyboardLayoutMode,
     onSelectLayout: (KeyboardLayoutMode) -> Unit,
+    onStartHeightAdjust: () -> Unit,
     onSwitchToNextIme: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
@@ -655,6 +850,23 @@ private fun QuickLayoutMenuPopover(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(8.dp))
+                .clickable(onClick = onStartHeightAdjust)
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Height,
+                contentDescription = "高さ調整",
+                tint = colors.primaryAccent,
+                modifier = Modifier.size(15.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text("高さを調整", color = colors.primaryAccent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
                 .clickable(onClick = onSwitchToNextIme)
                 .padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -683,7 +895,7 @@ private fun QuickLayoutMenuPopover(
                 modifier = Modifier.size(15.dp),
             )
             Spacer(Modifier.width(8.dp))
-            Text("設定・高さ調整", color = colors.textSecondary, fontSize = 12.sp)
+            Text("設定", color = colors.textSecondary, fontSize = 12.sp)
         }
     }
 }

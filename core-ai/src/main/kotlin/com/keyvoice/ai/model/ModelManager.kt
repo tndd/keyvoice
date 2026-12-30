@@ -95,7 +95,8 @@ class ModelManager(
             if (id.archiveFiles.any { (name, size) -> File(dir, name).length() != size }) return 0L
             return id.archiveFiles.values.sum()
         }
-        if (id == ModelId.LFM_JP && File(dir, id.fileName).length() != 730894624L) return 0L
+        val expectedBytes = id.expectedSizeBytes
+        if (expectedBytes != null && File(dir, id.fileName).length() != expectedBytes) return 0L
         return if (id == ModelId.MOONSHINE_BASE_JA) {
             val files = resolveMoonshineFiles() ?: return 0L
             files.encoder.length() + files.mergedDecoder.length() + files.tokens.length()
@@ -227,7 +228,10 @@ class ModelManager(
 
     suspend fun deleteModel(id: ModelId) = withContext(Dispatchers.IO) {
         locks.getValue(id).withLock {
-            check(modelDir(id).deleteRecursively())
+            val dir = modelDir(id)
+            if (dir.exists()) {
+                check(dir.deleteRecursively())
+            }
             updateState(id, ModelDownloadState.NotInstalled)
         }
     }

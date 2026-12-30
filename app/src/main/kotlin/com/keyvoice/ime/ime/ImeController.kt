@@ -1,6 +1,7 @@
 package com.keyvoice.ime.ime
 
 import com.keyvoice.ai.asr.VoiceSessionState
+import com.keyvoice.ai.llm.PolishResult
 import com.keyvoice.converter.Candidate
 import com.keyvoice.converter.CandidateSource
 import com.keyvoice.converter.ConversionRequest
@@ -31,21 +32,26 @@ interface ImeEditorBridge {
     fun sendEnterAction()
     fun getPrecedingContext(maxChars: Int = 32): String
     fun moveCursor(delta: Int) {}
+    fun replacePrecedingText(deleteLength: Int, replacement: String) {
+        repeat(deleteLength) { deleteBackward() }
+        commitText(replacement)
+    }
 }
 
 /**
- * KeyVoice の入力状態・従来変換・曖昧変換・macOS風ライブ変換・非同期ローカルLLM候補マージを統括するコントローラ。
+ * KeyVoice の入力状態・通常変換（Space候補サイクル）・曖昧変換・任意ライブ変換・
+ * 非同期ローカルLLM（zenz / LFM）候補マージを統括するコントローラ。
  */
 class ImeController(
     private val converter: KanaKanjiConverter,
     private val scope: CoroutineScope,
     private val englishSwipeDecoder: EnglishSwipeDecoder = EnglishSwipeDecoder.loadBundled(),
-    private val japaneseSwipeDecoder: Japanese12KeySwipeDecoder = Japanese12KeySwipeDecoder.loadBundled(),
+    private val japaneseSwipeDecoder: Japanese12KeySwipeDecoder = Japanese12KeySwipeDecoder.fromDictionary(converter.dictionary),
     private val zenzConvert: suspend (reading: String, leftContext: String) -> String? = { _, _ -> null },
     private val zenzConvertCandidates: suspend (reading: String, leftContext: String) -> List<String> = { reading, leftCtx ->
         listOfNotNull(zenzConvert(reading, leftCtx))
     },
-    private val polishVoice: suspend (rawText: String) -> String? = { null },
+    private val polishVoice: suspend (rawText: String) -> PolishResult? = { null },
     private val reconvertSelectionLlm: suspend (selected: String, left: String, right: String) -> List<String> = { _, _, _ -> emptyList() },
     private val onPersistHistory: suspend () -> Unit = {},
 ) {
@@ -65,8 +71,8 @@ class ImeController(
         _uiState.update { state ->
             state.copy(
                 wideLayoutMode = settings.wideLayout,
-                keyboardHeightScale = settings.keyboardHeight.scale,
-                isLiveConversionEnabled = settings.enableLiveConversion,
+                keyboardHeightScale = settings.keyboardHeightScale,
+                isLiveConversionEnabled = settings.enableLiveConversion && !state.isPasswordField,
                 isEnglishSwipeEnabled = settings.enableEnglishSwipe && !state.isPasswordField,
                 isJapaneseSwipeEnabled = settings.enableJapaneseSwipe && !state.isPasswordField,
             )
@@ -126,14 +132,14 @@ class ImeController(
 
     fun setInputMode(mode: InputMode) {
         if (mode == InputMode.VOICE && _uiState.value.hasComposing) {
-            commitCurrentComposing()
+            commitCurrentComposing(explicitCommit = false)
         }
         _uiState.update { it.copy(inputMode = mode) }
     }
 
     fun setLayoutMode(layout: KeyboardLayoutMode) {
         if (_uiState.value.hasComposing) {
-            commitCurrentComposing()
+            commitCurrentComposing(explicitCommit = false)
         }
         _uiState.update { it.copy(layoutMode = layout, inputMode = InputMode.KEYBOARD) }
     }
@@ -154,7 +160,7 @@ class ImeController(
         if (delta == 0) return
         clearSwipeState()
         if (_uiState.value.hasComposing) {
-            commitCurrentComposing()
+            commitCurrentComposing(explicitCommit = false)
         }
         editorBridge?.moveCursor(delta)
     }
@@ -165,14 +171,19 @@ class ImeController(
 
     /**
      * 12キーフリックからのかな文字入力。
+     * 通常変換で Space 候補サイクル中だった場合は選択中候補を確定してから新しい読みを開始する。
      */
     fun onFlickChar(ch: Char) {
         dismissLastVoiceInsert()
         clearSelectionReconvert()
-        val state = _uiState.value
+        var state = _uiState.value
         if (state.isPasswordField) {
             editorBridge?.commitText(ch.toString())
             return
+        }
+        if (state.isCandidateCycling) {
+            commitCurrentComposing(explicitCommit = true)
+            state = _uiState.value
         }
         val nextKana = state.composingKana + ch
         updateComposingAndConvert(
@@ -205,7 +216,7 @@ class ImeController(
         dismissLastVoiceInsert()
         clearSelectionReconvert()
         clearSwipeState()
-        val state = _uiState.value
+        var state = _uiState.value
         if (state.isPasswordField || state.layoutMode == KeyboardLayoutMode.QWERTY_EN || state.layoutMode == KeyboardLayoutMode.SYMBOLS) {
             val out = if (state.shiftActive && ch.isLetter()) ch.uppercaseChar() else ch
             editorBridge?.commitText(out.toString())
@@ -215,14 +226,17 @@ class ImeController(
             return
         }
 
-        // ライブ変換中の句読点ローマ字（',' / '.'）は現在の変換結果を自動確定して句読点を挿入
         if (ch == ',' || ch == '.') {
             val punct = if (ch == ',') "、" else "。"
             onDirectText(punct)
             return
         }
 
-        // 日本語ローマ字モード
+        if (state.isCandidateCycling) {
+            commitCurrentComposing(explicitCommit = true)
+            state = _uiState.value
+        }
+
         val newRaw = state.rawRomajiBuffer + ch.lowercaseChar()
         val combinedPending = state.pendingRomaji + ch.lowercaseChar()
         val converted = RomajiConverter.convert(combinedPending, flushTrailingN = false)
@@ -236,7 +250,7 @@ class ImeController(
 
     /**
      * 12キー日本語グライド（3キー以上を連続でなぞるスワイプ入力）をデコードし、
-     * ライブ変換＋候補バー（および非同期 zenz 変換）へ統合する。
+     * 変換候補バー（および非同期 zenz 変換）へ統合する。
      */
     fun onJapaneseSwipe(
         path: List<SwipePoint>,
@@ -251,18 +265,16 @@ class ImeController(
         val decoded = japaneseSwipeDecoder.decode(path, keyCenters, maxCandidates = 8)
         if (decoded.isEmpty()) return
 
-        // 直前に未確定文字があれば自動確定してから新しいスワイプ語を入力
         if (state.hasComposing) {
-            commitCurrentComposing()
+            commitCurrentComposing(explicitCommit = state.isCandidateCycling)
         }
 
         val top = decoded.first()
         val reading = top.reading
         val liveEnabled = isLiveModeActive(_uiState.value)
-        val liveText = if (liveEnabled) top.text else reading
-        editorBridge?.setComposingText(liveText)
+        val display = if (liveEnabled) top.text else reading
+        editorBridge?.setComposingText(display)
 
-        // スワイプ候補に加えて、最上位読みの従来候補も後ろへマージして選びやすくする
         val convCandidates = converter.convert(
             ConversionRequest(
                 reading = reading,
@@ -276,7 +288,7 @@ class ImeController(
         val finalCandidates = merged.values.take(14)
 
         val selectedIdx = if (liveEnabled) {
-            finalCandidates.indexOfFirst { it.text == liveText }.coerceAtLeast(0)
+            finalCandidates.indexOfFirst { it.text == display }.coerceAtLeast(0)
         } else {
             0
         }
@@ -284,8 +296,9 @@ class ImeController(
         _uiState.update {
             it.copy(
                 composingKana = reading,
-                liveConvertedText = if (liveEnabled) liveText else "",
+                liveConvertedText = if (liveEnabled) display else "",
                 selectedCandidateIndex = selectedIdx,
+                isCandidateCycling = false,
                 userCycledCandidate = false,
                 pendingRomaji = "",
                 rawRomajiBuffer = "",
@@ -344,14 +357,15 @@ class ImeController(
     }
 
     /**
-     * 記号や句読点の直接入力。未確定文字列があればライブ変換結果ごと先に確定する。
+     * 記号や句読点の直接入力。未確定文字列があれば確定してから挿入する。
      */
     fun onDirectText(text: String) {
         dismissLastVoiceInsert()
         clearSelectionReconvert()
         clearSwipeState()
-        if (_uiState.value.hasComposing) {
-            commitCurrentComposing()
+        val state = _uiState.value
+        if (state.hasComposing) {
+            commitCurrentComposing(explicitCommit = state.isCandidateCycling || state.userCycledCandidate)
         }
         editorBridge?.commitText(text)
     }
@@ -361,7 +375,7 @@ class ImeController(
         if (!state.hasComposing) {
             if (lastSwipeInsertedLength > 0) {
                 val deleteCount = lastSwipeInsertedLength + if (lastSwipePrependedSpace) 1 else 0
-                repeat(deleteCount) { editorBridge?.deleteBackward() }
+                editorBridge?.replacePrecedingText(deleteCount, "")
                 clearSwipeState()
                 return
             }
@@ -369,7 +383,22 @@ class ImeController(
             return
         }
 
-        // ライブ変換中も「表示漢字」ではなく内部の読み（composingKana / pendingRomaji）を1文字削って再変換
+        // 通常変換で候補サイクル中なら、まず変換を解除してひらがな読み編集へ戻す
+        if (state.isCandidateCycling && !isLiveModeActive(state)) {
+            val rawKana = state.composingKana + state.pendingRomaji
+            editorBridge?.setComposingText(rawKana)
+            _uiState.update {
+                it.copy(
+                    liveConvertedText = "",
+                    selectedCandidateIndex = 0,
+                    isCandidateCycling = false,
+                    userCycledCandidate = false,
+                )
+            }
+            return
+        }
+
+        // 内部の読み（composingKana / pendingRomaji）を1文字削って再変換
         when {
             state.pendingRomaji.isNotEmpty() -> {
                 updateComposingAndConvert(
@@ -394,28 +423,33 @@ class ImeController(
         }
     }
 
+    /**
+     * 変換／スペースキー。
+     * 通常変換・ライブ変換のいずれでも未確定中は候補を順番にサイクル表示し、
+     * Enter または次入力・候補タップで確定する（1位即確定による誤確定を防止）。
+     */
     fun onSpace() {
         val state = _uiState.value
         if (state.hasComposing) {
-            if (isLiveModeActive(state) && state.candidates.size > 1) {
-                // macOS ライブ変換風：Space で次の変換候補へサイクルし、テキスト欄を即差し替え
-                val nextIndex = (state.selectedCandidateIndex + 1) % state.candidates.size
-                val nextCand = state.candidates[nextIndex]
-                editorBridge?.setComposingText(nextCand.text + state.pendingRomaji)
-                _uiState.update {
-                    it.copy(
-                        liveConvertedText = nextCand.text,
-                        selectedCandidateIndex = nextIndex,
-                        userCycledCandidate = true,
-                    )
-                }
+            if (state.candidates.isEmpty()) {
+                commitCurrentComposing(explicitCommit = false)
+                return
+            }
+            val nextIndex = if (!isLiveModeActive(state) && !state.isCandidateCycling) {
+                0
             } else {
-                val top = state.candidates.firstOrNull()
-                if (top != null) {
-                    onSelectCandidate(top)
-                } else {
-                    commitCurrentComposing()
-                }
+                (state.selectedCandidateIndex + 1) % state.candidates.size
+            }
+            val nextCand = state.candidates[nextIndex]
+            val trailing = if (state.pendingRomaji == "n") "" else state.pendingRomaji
+            editorBridge?.setComposingText(nextCand.text + trailing)
+            _uiState.update {
+                it.copy(
+                    liveConvertedText = nextCand.text,
+                    selectedCandidateIndex = nextIndex,
+                    isCandidateCycling = true,
+                    userCycledCandidate = true,
+                )
             }
         } else {
             clearSwipeState()
@@ -426,15 +460,16 @@ class ImeController(
 
     fun onEnter() {
         clearSwipeState()
-        if (_uiState.value.hasComposing) {
-            commitCurrentComposing()
+        val state = _uiState.value
+        if (state.hasComposing) {
+            commitCurrentComposing(explicitCommit = state.isCandidateCycling || state.userCycledCandidate)
         } else {
             editorBridge?.sendEnterAction()
         }
     }
 
     /**
-     * ライブ変換中にワンタップで元のひらがな読みへ戻す（誤変換時の素早いエスケープ）。
+     * ライブ変換または変換サイクル中にワンタップで元のひらがな読みへ戻す。
      */
     fun revertLiveToHiragana() {
         val state = _uiState.value
@@ -447,6 +482,7 @@ class ImeController(
             it.copy(
                 liveConvertedText = state.composingKana,
                 selectedCandidateIndex = hiraIdx,
+                isCandidateCycling = false,
                 userCycledCandidate = true,
                 isLlmThinking = false,
             )
@@ -457,8 +493,7 @@ class ImeController(
         val state = _uiState.value
         if (candidate.reading == EnglishSwipeDecoder.SWIPE_READING_TAG) {
             if (lastSwipeInsertedLength > 0) {
-                repeat(lastSwipeInsertedLength) { editorBridge?.deleteBackward() }
-                editorBridge?.commitText(candidate.text)
+                editorBridge?.replacePrecedingText(lastSwipeInsertedLength, candidate.text)
                 lastSwipeInsertedLength = candidate.text.length
             }
             val selectedIdx = state.candidates.indexOfFirst { it.text == candidate.text }.coerceAtLeast(0)
@@ -467,7 +502,7 @@ class ImeController(
         }
         llmJob?.cancel()
         editorBridge?.commitText(candidate.text)
-        if (!state.isPasswordField && candidate.reading.isNotEmpty()) {
+        if (!state.isPasswordField && candidate.reading.isNotEmpty() && candidate.source != CandidateSource.LITERAL) {
             converter.learnSelection(candidate.reading, candidate.text)
             scope.launch { onPersistHistory() }
         }
@@ -478,7 +513,7 @@ class ImeController(
         clearSwipeState()
         if (text.isBlank()) return
         if (_uiState.value.hasComposing) {
-            commitCurrentComposing()
+            commitCurrentComposing(explicitCommit = false)
         }
         editorBridge?.commitText(text)
     }
@@ -490,12 +525,13 @@ class ImeController(
         rawText: String,
         polishedText: String? = null,
         alreadyPolished: Boolean = false,
+        statusMessage: String = "",
     ) {
         voicePolishJob?.cancel()
         clearSwipeState()
         if (rawText.isBlank()) return
         if (_uiState.value.hasComposing) {
-            commitCurrentComposing()
+            commitCurrentComposing(explicitCommit = false)
         }
         val effectivePolished = polishedText?.takeIf { it.isNotBlank() && it != rawText }
         val usePolished = alreadyPolished && effectivePolished != null
@@ -508,6 +544,7 @@ class ImeController(
                     polishedText = effectivePolished,
                     isPolishedApplied = usePolished,
                     isPolishing = false,
+                    statusMessage = statusMessage,
                 )
             )
         }
@@ -524,7 +561,7 @@ class ImeController(
             val from = current.polishedText ?: return
             replacePrecedingExact(from, current.rawText)
             _uiState.update {
-                it.copy(lastVoiceInsert = current.copy(isPolishedApplied = false))
+                it.copy(lastVoiceInsert = current.copy(isPolishedApplied = false, statusMessage = "原文へ戻しました"))
             }
             return
         }
@@ -533,15 +570,17 @@ class ImeController(
         if (cached != null) {
             replacePrecedingExact(current.rawText, cached)
             _uiState.update {
-                it.copy(lastVoiceInsert = current.copy(isPolishedApplied = true))
+                it.copy(lastVoiceInsert = current.copy(isPolishedApplied = true, statusMessage = "整形を適用しました"))
             }
             return
         }
 
         voicePolishJob?.cancel()
-        _uiState.update { it.copy(lastVoiceInsert = current.copy(isPolishing = true)) }
+        _uiState.update { it.copy(lastVoiceInsert = current.copy(isPolishing = true, statusMessage = "ローカルAIで校正中…")) }
         voicePolishJob = scope.launch {
-            val polished = runCatching { polishVoice(current.rawText) }.getOrNull()?.trim()
+            val result = runCatching { polishVoice(current.rawText) }.getOrNull()
+            val polished = result?.text?.trim()
+            val status = result?.status.orEmpty()
             val valid = polished?.takeIf { it.isNotEmpty() && it != current.rawText }
             if (valid != null) {
                 replacePrecedingExact(current.rawText, valid)
@@ -553,6 +592,7 @@ class ImeController(
                                 polishedText = valid,
                                 isPolishedApplied = true,
                                 isPolishing = false,
+                                statusMessage = status.ifBlank { "校正済み" },
                             )
                         )
                     } else {
@@ -563,7 +603,12 @@ class ImeController(
                 _uiState.update { st ->
                     val latest = st.lastVoiceInsert
                     if (latest?.rawText == current.rawText) {
-                        st.copy(lastVoiceInsert = latest.copy(isPolishing = false))
+                        st.copy(
+                            lastVoiceInsert = latest.copy(
+                                isPolishing = false,
+                                statusMessage = status.ifBlank { "変更なし" },
+                            )
+                        )
                     } else {
                         st
                     }
@@ -580,8 +625,9 @@ class ImeController(
     }
 
     /**
-     * 任意アプリ上でユーザーがテキストを範囲選択した際に呼び出され、
-     * 選択範囲と前後文脈から LLM 変換・再変換候補をオンデマンド生成する。
+     * 任意アプリ上でユーザーがテキストを範囲選択した際に呼び出される。
+     * コピペ目的の選択だけで巨大な LFM モデルが勝手に起動しないよう、
+     * ここでは軽量な辞書候補のみ即表示し、LLM 再変換はユーザーの明示タップ（triggerSelectionLlmReconvert）で実行する。
      */
     fun onEditorSelectionChanged(
         selectedText: String,
@@ -616,12 +662,9 @@ class ImeController(
         if (state.selectionReconvert?.selectedText == trimmed) return
 
         selectionJob?.cancel()
-        val isPureKana = trimmed.all { ch ->
-            ch in '\u3041'..'\u3096' || ch in '\u30A1'..'\u30F6' || ch == 'ー'
-        }
+        val isPureKana = isPureJapaneseKana(trimmed)
         val reading = if (isPureKana) KanaUtils.katakanaToHiragana(trimmed) else ""
 
-        // かな選択時は辞書候補を即表示し、その後 LLM（zenz / LFM）候補をマージ
         val immediateCandidates = if (isPureKana && reading.isNotEmpty()) {
             converter.convert(
                 ConversionRequest(
@@ -638,24 +681,49 @@ class ImeController(
             it.copy(
                 selectionReconvert = SelectionReconvertState(
                     selectedText = trimmed,
+                    leftContext = leftContext,
+                    rightContext = rightContext,
                     candidates = immediateCandidates,
+                    isThinking = false,
+                    hasTriggeredLlm = false,
+                )
+            )
+        }
+    }
+
+    /**
+     * 選択再変換ストリップ上の「AI再変換」ボタン押下時に、zenz / LFM で文脈候補を生成する。
+     */
+    fun triggerSelectionLlmReconvert() {
+        val active = _uiState.value.selectionReconvert ?: return
+        val trimmed = active.selectedText
+        if (trimmed.isEmpty() || active.isThinking) return
+
+        val isPureKana = isPureJapaneseKana(trimmed)
+        val reading = if (isPureKana) KanaUtils.katakanaToHiragana(trimmed) else ""
+
+        selectionJob?.cancel()
+        _uiState.update { cur ->
+            val currentActive = cur.selectionReconvert ?: return@update cur
+            cur.copy(
+                selectionReconvert = currentActive.copy(
                     isThinking = true,
+                    hasTriggeredLlm = true,
                 )
             )
         }
 
         selectionJob = scope.launch {
-            delay(150L)
             val llmTexts = mutableListOf<String>()
             if (isPureKana && reading.isNotEmpty() && _uiState.value.zenzReady && currentSettings.enableZenzLlm) {
-                val zenzList = runCatching { zenzConvertCandidates(reading, leftContext) }
+                val zenzList = runCatching { zenzConvertCandidates(reading, active.leftContext) }
                     .getOrDefault(emptyList())
                 llmTexts.addAll(zenzList)
             }
-            // 漢字混じりの再変換、または zenz が候補を出せなかった場合は LFM / Qwen 文脈再変換へフォールバック
             if (!isPureKana || llmTexts.isEmpty()) {
-                val ctxList = runCatching { reconvertSelectionLlm(trimmed, leftContext, rightContext) }
-                    .getOrDefault(emptyList())
+                val ctxList = runCatching {
+                    reconvertSelectionLlm(trimmed, active.leftContext, active.rightContext)
+                }.getOrDefault(emptyList())
                 llmTexts.addAll(ctxList)
             }
 
@@ -673,13 +741,13 @@ class ImeController(
                 }
 
             _uiState.update { cur ->
-                val active = cur.selectionReconvert
-                if (active?.selectedText != trimmed) {
+                val latest = cur.selectionReconvert
+                if (latest?.selectedText != trimmed) {
                     cur
                 } else {
-                    val merged = converter.mergeExternalCandidates(active.candidates, llmCandidates, maxCandidates = 12)
+                    val merged = converter.mergeExternalCandidates(latest.candidates, llmCandidates, maxCandidates = 12)
                     cur.copy(
-                        selectionReconvert = active.copy(
+                        selectionReconvert = latest.copy(
                             candidates = merged,
                             isThinking = false,
                         )
@@ -690,7 +758,7 @@ class ImeController(
     }
 
     /**
-     * 選択範囲に対する LLM 変換候補をタップして選択箇所だけを差し替える。
+     * 選択範囲に対する変換候補をタップして選択箇所だけを差し替える。
      */
     fun onSelectReconvertCandidate(candidate: Candidate) {
         val active = _uiState.value.selectionReconvert ?: return
@@ -698,7 +766,7 @@ class ImeController(
         if (original.isEmpty()) return
         selectionJob?.cancel()
         editorBridge?.commitText(candidate.text)
-        if (!_uiState.value.isPasswordField && candidate.reading.isNotEmpty()) {
+        if (!_uiState.value.isPasswordField && candidate.reading.isNotEmpty() && candidate.source != CandidateSource.LITERAL) {
             converter.learnSelection(candidate.reading, candidate.text)
             scope.launch { onPersistHistory() }
         }
@@ -731,16 +799,21 @@ class ImeController(
         val bridge = editorBridge ?: return false
         val preceding = bridge.getPrecedingContext(expectedSuffix.length)
         if (preceding != expectedSuffix) return false
-        repeat(expectedSuffix.length) { bridge.deleteBackward() }
-        bridge.commitText(replacement)
+        bridge.replacePrecedingText(expectedSuffix.length, replacement)
         return true
     }
 
-    private fun commitCurrentComposing() {
+    /**
+     * 未確定文字列を確定する。
+     * ライブ変換の暗黙確定による誤学習汚染を防ぐため、explicitCommit=true（Spaceサイクル等で
+     * ユーザーが明示選択した確定）のときのみ学習辞書へ登録する。
+     */
+    private fun commitCurrentComposing(explicitCommit: Boolean) {
         val state = _uiState.value
         val reading = if (state.pendingRomaji == "n") state.composingKana + "ん" else state.composingKana
-        val flushed = if (isLiveModeActive(state) && state.liveConvertedText.isNotEmpty()) {
-            val suffix = if (state.pendingRomaji == "n") "ん" else state.pendingRomaji
+        val useConverted = (state.isCandidateCycling || isLiveModeActive(state)) && state.liveConvertedText.isNotEmpty()
+        val flushed = if (useConverted) {
+            val suffix = if (state.pendingRomaji == "n") "" else state.pendingRomaji
             state.liveConvertedText + suffix
         } else if (state.pendingRomaji == "n") {
             state.composingKana + "ん"
@@ -750,7 +823,7 @@ class ImeController(
 
         if (flushed.isNotEmpty()) {
             editorBridge?.commitText(flushed)
-            if (!state.isPasswordField && isLiveModeActive(state) && reading.length >= 2 && flushed != reading) {
+            if (explicitCommit && !state.isPasswordField && reading.length >= 2 && flushed != reading) {
                 converter.learnSelection(reading, flushed)
                 scope.launch { onPersistHistory() }
             }
@@ -770,6 +843,7 @@ class ImeController(
                 composingKana = "",
                 liveConvertedText = "",
                 selectedCandidateIndex = 0,
+                isCandidateCycling = false,
                 userCycledCandidate = false,
                 pendingRomaji = "",
                 rawRomajiBuffer = "",
@@ -787,12 +861,12 @@ class ImeController(
         val state = _uiState.value
         val liveEnabled = isLiveModeActive(state)
 
-        // 長文スライディング自動確定：未確定が 18 文字以上に達したら前半の文節を自動確定して軽量化
+        // ライブ変換時の長文スライディング自動確定は 36 文字以上の超長文のみに緩和
         var activeKana = composingKana
         var activeRawRomaji = rawRomajiBuffer
         if (liveEnabled && pendingRomaji.isEmpty() && activeKana.length >= SLIDING_COMMIT_THRESHOLD) {
             val splitIndex = findSlidingCommitBoundary(activeKana)
-            if (splitIndex in 4 until activeKana.length - 1) {
+            if (splitIndex in 6 until activeKana.length - 4) {
                 val headReading = activeKana.substring(0, splitIndex)
                 val headCandidates = converter.convert(
                     ConversionRequest(
@@ -820,7 +894,7 @@ class ImeController(
         val liveText = if (liveEnabled && activeKana.length >= 2) {
             selectBestLiveText(readingForLookup, baseCandidates)
         } else {
-            activeKana
+            ""
         }
 
         val display = if (liveEnabled && liveText.isNotEmpty()) {
@@ -830,7 +904,7 @@ class ImeController(
         }
         editorBridge?.setComposingText(display)
 
-        val selectedIdx = if (liveEnabled) {
+        val selectedIdx = if (liveEnabled && liveText.isNotEmpty()) {
             baseCandidates.indexOfFirst { it.text == liveText }.coerceAtLeast(0)
         } else {
             0
@@ -839,8 +913,9 @@ class ImeController(
         _uiState.update {
             it.copy(
                 composingKana = activeKana,
-                liveConvertedText = if (liveEnabled) liveText else "",
+                liveConvertedText = liveText,
                 selectedCandidateIndex = selectedIdx,
+                isCandidateCycling = false,
                 userCycledCandidate = false,
                 pendingRomaji = pendingRomaji,
                 rawRomajiBuffer = activeRawRomaji,
@@ -860,15 +935,13 @@ class ImeController(
         }
 
         val liveEnabled = isLiveModeActive(state)
-        // ライブ変換時はデバウンスを短縮してリアルタイム追従感を高める
-        val debounceMs = if (liveEnabled) 90L else 180L
+        val debounceMs = if (liveEnabled) 90L else 160L
 
         llmJob = scope.launch {
             delay(debounceMs)
             _uiState.update { it.copy(isLlmThinking = true) }
             val currentDisplay = _uiState.value.displayComposing
             val rawBefore = editorBridge?.getPrecedingContext(32 + currentDisplay.length).orEmpty()
-            // Android の getTextBeforeCursor は未確定テキスト自身を末尾に含むため除外して真の左文脈のみ渡す
             val leftContext = if (currentDisplay.isNotEmpty() && rawBefore.endsWith(currentDisplay)) {
                 rawBefore.dropLast(currentDisplay.length).takeLast(32)
             } else {
@@ -876,7 +949,8 @@ class ImeController(
             }
             val generatedList = runCatching { zenzConvertCandidates(reading, leftContext) }
                 .getOrDefault(emptyList())
-                .filter { it.isNotBlank() }
+                .map { it.trim() }
+                .filter { it.isNotBlank() && it != reading }
                 .distinct()
 
             _uiState.update { current ->
@@ -894,7 +968,7 @@ class ImeController(
                     }
                     val topGenerated = generatedList.first()
                     val merged = converter.mergeExternalCandidates(current.candidates, llmCandidates)
-                    val shouldApplyLive = isLiveModeActive(current) && !current.userCycledCandidate
+                    val shouldApplyLive = isLiveModeActive(current) && !current.userCycledCandidate && !current.isCandidateCycling
                     if (shouldApplyLive) {
                         editorBridge?.setComposingText(topGenerated + current.pendingRomaji)
                     }
@@ -919,9 +993,15 @@ class ImeController(
         return currentSettings.enableLiveConversion && !state.isPasswordField
     }
 
+    private fun isPureJapaneseKana(text: String): Boolean {
+        return text.isNotEmpty() && text.all { ch ->
+            ch in '\u3041'..'\u3096' || ch in '\u30A1'..'\u30F6' || ch == 'ー'
+        }
+    }
+
     /**
      * ライブ変換でテキスト欄に表示する最適な候補を選ぶ。
-     * 曖昧Typo候補で勝手に文字列が大きく化けるのを防ぐため、基本は通常変換/履歴/LLMを優先する。
+     * 曖昧Typo候補で勝手に文字列が大きく化けるのを防ぐため、通常変換/履歴/LLMのみを採用する。
      */
     private fun selectBestLiveText(reading: String, candidates: List<Candidate>): String {
         val preferred = candidates.firstOrNull { cand ->
@@ -932,21 +1012,18 @@ class ImeController(
         return preferred?.text ?: reading
     }
 
-    /**
-     * 長文入力時に自動確定する自然な区切り（助詞の直後）を探す。
-     */
     private fun findSlidingCommitBoundary(kana: String): Int {
         val particles = setOf('は', 'が', 'を', 'に', 'で', 'と', 'も', 'の', 'て', 'へ')
-        val searchEnd = minOf(kana.length - 4, 14)
-        for (i in searchEnd downTo 5) {
+        val searchEnd = minOf(kana.length - 8, 22)
+        for (i in searchEnd downTo 8) {
             if (kana[i] in particles) {
                 return i + 1
             }
         }
-        return minOf(10, kana.length - 4)
+        return minOf(16, kana.length - 8)
     }
 
     companion object {
-        private const val SLIDING_COMMIT_THRESHOLD = 18
+        private const val SLIDING_COMMIT_THRESHOLD = 36
     }
 }

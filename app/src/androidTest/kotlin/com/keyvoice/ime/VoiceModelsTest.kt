@@ -69,12 +69,33 @@ class VoiceModelsTest {
     fun polishJapanese() = runBlocking {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as KeyVoiceApp
         assumeTrue(app.modelManager.isInstalled(ModelId.LFM_JP))
-        val result = app.llmEngine.polishSpeechWithLlm("今日は晴れです明日は雨です", ModelId.LFM_JP)
-        Log.i("VoiceTest", "LFM " + result)
-        assertTrue(!result.isNullOrBlank())
-        assertTrue(com.keyvoice.ai.llm.SpeechTextPostProcessor.acceptPunctuation(
-            "今日は晴れです明日は雨です", result!!
-        ) != null)
+        val samples = listOf(
+            "えーとあしたのかいぎは15じからなのでしりょうをもっていってください",
+            "きゅうに雨がふってきてでんしゃがちえんしてるみたいです",
+            "今日は晴れです明日は雨です",
+        )
+        for (sample in samples) {
+            val res = app.speechPostProcessor.process(sample, ModelId.LFM_JP)
+            Log.i("VoiceTest", "LFM [$sample] -> [${res.text}] (${res.status})")
+            assertTrue("Expected non-blank result for $sample", res.text.isNotBlank())
+            assertTrue("Expected LFM to edit/punctuate [$sample], got [${res.text}] (${res.status})", res.text != sample)
+            assertTrue("Expected accepted status, got ${res.status}", !res.status.contains("不採用"))
+        }
         app.llmEngine.unloadPolishLlm()
+    }
+
+    @Test
+    fun convertWithZenzRealModel() = runBlocking {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as KeyVoiceApp
+        assumeTrue(app.modelManager.isInstalled(ModelId.ZENZ_V31_XSMALL))
+        val cands1 = app.llmEngine.convertWithZenzCandidates("にほんご", leftContext = "", maxCandidates = 3)
+        Log.i("VoiceTest", "zenz にほんご -> $cands1 (err=${app.llmEngine.zenzLastError})")
+        assertTrue("zenz failed to load: ${app.llmEngine.zenzLastError}", app.llmEngine.zenzLastError == null)
+        assertTrue("Expected 日本語 in $cands1", cands1.any { it.contains("日本語") })
+
+        val cands2 = app.llmEngine.convertWithZenzCandidates("かいぎのしりょう", leftContext = "明日の", maxCandidates = 3)
+        Log.i("VoiceTest", "zenz かいぎのしりょう -> $cands2")
+        assertTrue("Expected 会議 in $cands2", cands2.any { it.contains("会議") })
+        app.llmEngine.unloadZenz()
     }
 }

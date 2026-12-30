@@ -3,6 +3,7 @@ package com.keyvoice.ime.data
 import com.keyvoice.ai.asr.MemoryPolicy
 import com.keyvoice.ai.asr.PausePunctuationMode
 import com.keyvoice.ai.asr.RecognitionPlan
+import com.keyvoice.ai.llm.SpeechPolishStyle
 import com.keyvoice.ai.model.ModelId
 
 enum class PolishMode(val label: String, val model: ModelId? = null) {
@@ -28,6 +29,13 @@ enum class KeyboardHeightLevel(val percent: Int, val label: String) {
     EXTRA_TALL(125, "大きめ");
 
     val scale: Float get() = percent / 100f
+
+    companion object {
+        const val MIN_PERCENT = 75
+        const val MAX_PERCENT = 135
+        const val DEFAULT_PERCENT = 100
+        fun clampPercent(percent: Int): Int = percent.coerceIn(MIN_PERCENT, MAX_PERCENT)
+    }
 }
 
 enum class WideLayoutMode(val label: String, val description: String) {
@@ -46,7 +54,7 @@ enum class WideLayoutMode(val label: String, val description: String) {
 }
 
 data class KeyVoiceSettings(
-    val enableLiveConversion: Boolean = true,
+    val enableLiveConversion: Boolean = false,
     val enableFuzzyTyping: Boolean = true,
     val enableZenzLlm: Boolean = true,
     val enableEnglishSwipe: Boolean = true,
@@ -56,13 +64,18 @@ data class KeyVoiceSettings(
     val useVad: Boolean = true,
     val pausePunctuation: PausePunctuationMode = PausePunctuationMode.STANDARD,
     val polish: PolishMode = PolishMode.RAW,
+    val polishStyle: SpeechPolishStyle = SpeechPolishStyle.SMART_EDIT,
     val memoryPolicy: MemoryPolicy = MemoryPolicy.KEEP_WARM_FOLD,
     val defaultLayout: KeyboardLayoutMode = KeyboardLayoutMode.FLICK_12KEY,
     val wideLayout: WideLayoutMode = WideLayoutMode.FLICK_WITH_VOICE_DOCK,
     val keyboardHeight: KeyboardHeightLevel = KeyboardHeightLevel.STANDARD,
+    val keyboardHeightPercent: Int = KeyboardHeightLevel.DEFAULT_PERCENT,
     val startInVoiceMode: Boolean = false,
     val hapticFeedback: Boolean = true,
 ) {
+    val keyboardHeightScale: Float
+        get() = KeyboardHeightLevel.clampPercent(keyboardHeightPercent) / 100f
+
     fun recognitionPlan(installed: (ModelId) -> Boolean): RecognitionPlan? {
         val selected = asr?.takeIf { it.isAsr && installed(it) }
             ?: listOf(ModelId.MOONSHINE_BASE_JA, ModelId.PARAKEET, ModelId.NEMOTRON).firstOrNull(installed)
