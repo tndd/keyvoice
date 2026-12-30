@@ -17,6 +17,17 @@ data class LastVoiceInsert(
     val isPolishing: Boolean = false,
 )
 
+data class SelectionReconvertState(
+    val selectedText: String = "",
+    val candidates: List<Candidate> = emptyList(),
+    val isThinking: Boolean = false,
+    val undoOriginal: String? = null,
+    val undoReplaced: String? = null,
+) {
+    val isVisible: Boolean
+        get() = selectedText.isNotEmpty() || undoOriginal != null
+}
+
 data class ImeUiState(
     val inputMode: InputMode = InputMode.KEYBOARD,
     val layoutMode: KeyboardLayoutMode = KeyboardLayoutMode.FLICK_12KEY,
@@ -38,6 +49,7 @@ data class ImeUiState(
     val shiftActive: Boolean = false,
     val voiceState: VoiceSessionState = VoiceSessionState.Idle,
     val lastVoiceInsert: LastVoiceInsert? = null,
+    val selectionReconvert: SelectionReconvertState? = null,
     val activeAsrModelName: String = "",
     val zenzReady: Boolean = false,
     val asrReady: Boolean = false,

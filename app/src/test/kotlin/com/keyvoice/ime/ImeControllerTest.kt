@@ -293,4 +293,43 @@ class ImeControllerTest {
         assertEquals("えーと明日の会議です", bridge.committed.toString())
         assertEquals(false, controller.uiState.value.lastVoiceInsert?.isPolishedApplied)
     }
+
+    @Test
+    fun selectionReconvertGeneratesLlmCandidatesReplacesAndSupportsUndo() = runTest {
+        val converter = KanaKanjiConverter(TrieDictionary.loadBundled())
+        val bridge = FakeBridge()
+        val controller = ImeController(
+            converter = converter,
+            scope = this,
+            reconvertSelectionLlm = { selected, left, right ->
+                if (selected == "意外" && left.endsWith("それ") && right.startsWith("の方法")) {
+                    listOf("以外", "いがい")
+                } else {
+                    emptyList()
+                }
+            },
+        )
+        controller.editorBridge = bridge
+
+        // 漢字の誤変換箇所「意外」を選択 -> 前後文脈付きで LLM 再変換候補が返る
+        controller.onEditorSelectionChanged(
+            selectedText = "意外",
+            leftContext = "それ",
+            rightContext = "の方法も検討したい",
+        )
+        advanceTimeBy(200)
+
+        val reconvert = controller.uiState.value.selectionReconvert
+        assertTrue("Expected LLM reconversion candidates", reconvert != null && reconvert.candidates.any { it.text == "以外" && it.source == CandidateSource.LOCAL_LLM })
+
+        // 候補「以外」をタップして置換 -> Undo で元へ戻せる
+        val cand = reconvert!!.candidates.first { it.text == "以外" }
+        controller.onSelectReconvertCandidate(cand)
+        assertEquals("以外", bridge.committed.toString())
+        assertEquals("意外", controller.uiState.value.selectionReconvert?.undoOriginal)
+
+        controller.undoLastSelectionReconvert()
+        assertEquals("意外", bridge.committed.toString())
+        assertEquals(null, controller.uiState.value.selectionReconvert)
+    }
 }

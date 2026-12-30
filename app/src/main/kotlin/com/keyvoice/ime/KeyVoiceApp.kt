@@ -82,6 +82,25 @@ class KeyVoiceApp : Application() {
         return speechPostProcessor.process(rawText, model)
     }
 
+    /**
+     * 範囲選択した文字列＋前後文脈から、導入済み LFM / Qwen で変換・同音異義語再変換候補を複数生成する。
+     */
+    suspend fun reconvertSelectionWithLlm(
+        selectedText: String,
+        leftContext: String,
+        rightContext: String,
+    ): List<String> {
+        val settings = settingsRepository.settingsFlow.first()
+        val model = resolvePreferredPolishModel(settings.polish) ?: return emptyList()
+        return llmEngine.reconvertSelectionWithLlm(
+            selectedText = selectedText,
+            leftContext = leftContext,
+            rightContext = rightContext,
+            model = model,
+            maxCandidates = 4,
+        )
+    }
+
     private fun resolvePreferredPolishModel(polish: PolishMode): ModelId? {
         val configured = polish.model
         if (configured != null && modelManager.isInstalled(configured)) return configured

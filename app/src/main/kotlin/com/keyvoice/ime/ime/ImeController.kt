@@ -44,6 +44,7 @@ class ImeController(
         listOfNotNull(zenzConvert(reading, leftCtx))
     },
     private val polishVoice: suspend (rawText: String) -> String? = { null },
+    private val reconvertSelectionLlm: suspend (selected: String, left: String, right: String) -> List<String> = { _, _, _ -> emptyList() },
     private val onPersistHistory: suspend () -> Unit = {},
 ) {
     private val _uiState = MutableStateFlow(ImeUiState())
@@ -53,6 +54,7 @@ class ImeController(
     private var currentSettings: KeyVoiceSettings = KeyVoiceSettings()
     private var llmJob: Job? = null
     private var voicePolishJob: Job? = null
+    private var selectionJob: Job? = null
     private var lastSwipeInsertedLength: Int = 0
     private var lastSwipePrependedSpace: Boolean = false
 
@@ -164,6 +166,7 @@ class ImeController(
      */
     fun onFlickChar(ch: Char) {
         dismissLastVoiceInsert()
+        clearSelectionReconvert()
         val state = _uiState.value
         if (state.isPasswordField) {
             editorBridge?.commitText(ch.toString())
@@ -198,6 +201,7 @@ class ImeController(
      */
     fun onQwertyChar(ch: Char) {
         dismissLastVoiceInsert()
+        clearSelectionReconvert()
         clearSwipeState()
         val state = _uiState.value
         if (state.isPasswordField || state.layoutMode == KeyboardLayoutMode.QWERTY_EN || state.layoutMode == KeyboardLayoutMode.SYMBOLS) {
@@ -279,6 +283,7 @@ class ImeController(
      */
     fun onDirectText(text: String) {
         dismissLastVoiceInsert()
+        clearSelectionReconvert()
         clearSwipeState()
         if (_uiState.value.hasComposing) {
             commitCurrentComposing()
@@ -506,6 +511,154 @@ class ImeController(
         if (_uiState.value.lastVoiceInsert != null) {
             voicePolishJob?.cancel()
             _uiState.update { it.copy(lastVoiceInsert = null) }
+        }
+    }
+
+    /**
+     * 任意アプリ上でユーザーがテキストを範囲選択した際に呼び出され、
+     * 選択範囲と前後文脈から LLM 変換・再変換候補をオンデマンド生成する。
+     */
+    fun onEditorSelectionChanged(
+        selectedText: String,
+        leftContext: String = "",
+        rightContext: String = "",
+    ) {
+        val state = _uiState.value
+        if (state.isPasswordField || state.hasComposing) {
+            clearSelectionReconvert()
+            return
+        }
+
+        val trimmed = selectedText.trim()
+        if (trimmed.isEmpty() || trimmed.length > 80) {
+            selectionJob?.cancel()
+            _uiState.update { cur ->
+                val prev = cur.selectionReconvert
+                if (prev?.undoOriginal != null) {
+                    cur.copy(
+                        selectionReconvert = SelectionReconvertState(
+                            undoOriginal = prev.undoOriginal,
+                            undoReplaced = prev.undoReplaced,
+                        )
+                    )
+                } else {
+                    cur.copy(selectionReconvert = null)
+                }
+            }
+            return
+        }
+
+        if (state.selectionReconvert?.selectedText == trimmed) return
+
+        selectionJob?.cancel()
+        val isPureKana = trimmed.all { ch ->
+            ch in '\u3041'..'\u3096' || ch in '\u30A1'..'\u30F6' || ch == 'ー'
+        }
+        val reading = if (isPureKana) KanaUtils.katakanaToHiragana(trimmed) else ""
+
+        // かな選択時は辞書候補を即表示し、その後 LLM（zenz / LFM）候補をマージ
+        val immediateCandidates = if (isPureKana && reading.isNotEmpty()) {
+            converter.convert(
+                ConversionRequest(
+                    reading = reading,
+                    enableFuzzy = currentSettings.enableFuzzyTyping,
+                    maxCandidates = 10,
+                )
+            ).filter { it.text != trimmed }
+        } else {
+            emptyList()
+        }
+
+        _uiState.update {
+            it.copy(
+                selectionReconvert = SelectionReconvertState(
+                    selectedText = trimmed,
+                    candidates = immediateCandidates,
+                    isThinking = true,
+                )
+            )
+        }
+
+        selectionJob = scope.launch {
+            delay(150L)
+            val llmTexts = mutableListOf<String>()
+            if (isPureKana && reading.isNotEmpty() && _uiState.value.zenzReady && currentSettings.enableZenzLlm) {
+                val zenzList = runCatching { zenzConvertCandidates(reading, leftContext) }
+                    .getOrDefault(emptyList())
+                llmTexts.addAll(zenzList)
+            }
+            // 漢字混じりの再変換、または zenz が候補を出せなかった場合は LFM / Qwen 文脈再変換へフォールバック
+            if (!isPureKana || llmTexts.isEmpty()) {
+                val ctxList = runCatching { reconvertSelectionLlm(trimmed, leftContext, rightContext) }
+                    .getOrDefault(emptyList())
+                llmTexts.addAll(ctxList)
+            }
+
+            val llmCandidates = llmTexts
+                .map { it.trim() }
+                .filter { it.isNotEmpty() && it != trimmed }
+                .distinct()
+                .mapIndexed { idx, text ->
+                    Candidate(
+                        text = text,
+                        reading = reading,
+                        score = 100 + idx * 10,
+                        source = CandidateSource.LOCAL_LLM,
+                    )
+                }
+
+            _uiState.update { cur ->
+                val active = cur.selectionReconvert
+                if (active?.selectedText != trimmed) {
+                    cur
+                } else {
+                    val merged = converter.mergeExternalCandidates(active.candidates, llmCandidates, maxCandidates = 12)
+                    cur.copy(
+                        selectionReconvert = active.copy(
+                            candidates = merged,
+                            isThinking = false,
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * 選択範囲に対する LLM 変換候補をタップして選択箇所だけを差し替える。
+     */
+    fun onSelectReconvertCandidate(candidate: Candidate) {
+        val active = _uiState.value.selectionReconvert ?: return
+        val original = active.selectedText
+        if (original.isEmpty()) return
+        selectionJob?.cancel()
+        editorBridge?.commitText(candidate.text)
+        if (!_uiState.value.isPasswordField && candidate.reading.isNotEmpty()) {
+            converter.learnSelection(candidate.reading, candidate.text)
+            scope.launch { onPersistHistory() }
+        }
+        _uiState.update {
+            it.copy(
+                selectionReconvert = SelectionReconvertState(
+                    undoOriginal = original,
+                    undoReplaced = candidate.text,
+                )
+            )
+        }
+    }
+
+    fun undoLastSelectionReconvert() {
+        val active = _uiState.value.selectionReconvert ?: return
+        val original = active.undoOriginal ?: return
+        val replaced = active.undoReplaced ?: return
+        replacePrecedingExact(replaced, original)
+        _uiState.update { it.copy(selectionReconvert = null) }
+    }
+
+    fun clearSelectionReconvert() {
+        if (_uiState.value.selectionReconvert != null) {
+            selectionJob?.cancel()
+            _uiState.update { it.copy(selectionReconvert = null) }
         }
     }
 

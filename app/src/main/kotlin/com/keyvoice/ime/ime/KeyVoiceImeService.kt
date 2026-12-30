@@ -82,6 +82,9 @@ class KeyVoiceImeService :
             polishVoice = { raw ->
                 app.polishVoiceOnDemand(raw).text
             },
+            reconvertSelectionLlm = { selected, left, right ->
+                app.reconvertSelectionWithLlm(selected, left, right)
+            },
             onPersistHistory = {
                 app.settingsRepository.saveUserHistory(app.converter.dictionary.exportUserHistory())
             },
@@ -180,6 +183,17 @@ class KeyVoiceImeService :
                         performHaptic()
                         controller.onSelectCandidate(cand)
                     },
+                    onSelectReconvertCandidate = { cand ->
+                        performHaptic()
+                        controller.onSelectReconvertCandidate(cand)
+                    },
+                    onUndoSelectionReconvert = {
+                        performHaptic()
+                        controller.undoLastSelectionReconvert()
+                    },
+                    onDismissSelectionReconvert = {
+                        controller.clearSelectionReconvert()
+                    },
                     onRevertLiveToHiragana = {
                         performHaptic()
                         controller.revertLiveToHiragana()
@@ -272,6 +286,29 @@ class KeyVoiceImeService :
     override fun onFinishInputView(finishingInput: Boolean) {
         super.onFinishInputView(finishingInput)
         voiceController.cancelSession()
+        controller.clearSelectionReconvert()
+    }
+
+    override fun onUpdateSelection(
+        oldSelStart: Int,
+        oldSelEnd: Int,
+        newSelStart: Int,
+        newSelEnd: Int,
+        candidatesStart: Int,
+        candidatesEnd: Int,
+    ) {
+        super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+        val ic = currentInputConnection ?: return
+        if (newSelStart >= 0 && newSelEnd >= 0 && newSelStart != newSelEnd) {
+            val selected = ic.getSelectedText(0)?.toString().orEmpty()
+            if (selected.isNotBlank()) {
+                val left = ic.getTextBeforeCursor(32, 0)?.toString().orEmpty()
+                val right = ic.getTextAfterCursor(32, 0)?.toString().orEmpty()
+                controller.onEditorSelectionChanged(selected, left, right)
+                return
+            }
+        }
+        controller.onEditorSelectionChanged("", "", "")
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {

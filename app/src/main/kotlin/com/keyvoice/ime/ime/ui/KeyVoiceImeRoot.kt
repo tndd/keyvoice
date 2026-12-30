@@ -72,6 +72,9 @@ fun KeyVoiceImeRoot(
     onEnter: () -> Unit,
     onShift: () -> Unit,
     onSelectCandidate: (Candidate) -> Unit,
+    onSelectReconvertCandidate: (Candidate) -> Unit,
+    onUndoSelectionReconvert: () -> Unit,
+    onDismissSelectionReconvert: () -> Unit,
     onRevertLiveToHiragana: () -> Unit,
     onSwitchLayout: (KeyboardLayoutMode) -> Unit,
     onCycleLayout: () -> Unit,
@@ -99,17 +102,28 @@ fun KeyVoiceImeRoot(
             Column(modifier = Modifier.fillMaxWidth()) {
                 HorizontalDivider(color = colors.divider, thickness = 1.dp)
 
-                // 上部常設バーは廃止。候補・AI処理・音声直後の任意整形がある時だけオンデマンド表示する
+                // 上部常設バーは廃止。変換候補・選択再変換・音声直後の任意整形がある時だけオンデマンド表示する
                 val showCandidateStrip = state.inputMode == InputMode.KEYBOARD &&
                     (state.candidates.isNotEmpty() || state.isLlmThinking)
+                val selectionReconvert = state.selectionReconvert
+                val showSelectionStrip = state.inputMode == InputMode.KEYBOARD &&
+                    !showCandidateStrip && selectionReconvert?.isVisible == true
                 val showPostVoiceStrip = state.inputMode == InputMode.KEYBOARD &&
-                    !showCandidateStrip && state.lastVoiceInsert != null
+                    !showCandidateStrip && !showSelectionStrip && state.lastVoiceInsert != null
 
                 if (showCandidateStrip) {
                     OnDemandCandidateStrip(
                         state = state,
                         onSelectCandidate = onSelectCandidate,
                         onRevertLiveToHiragana = onRevertLiveToHiragana,
+                    )
+                    HorizontalDivider(color = colors.divider, thickness = 1.dp)
+                } else if (showSelectionStrip && selectionReconvert != null) {
+                    SelectionReconvertStrip(
+                        reconvert = selectionReconvert,
+                        onSelectCandidate = onSelectReconvertCandidate,
+                        onUndo = onUndoSelectionReconvert,
+                        onDismiss = onDismissSelectionReconvert,
                     )
                     HorizontalDivider(color = colors.divider, thickness = 1.dp)
                 } else if (showPostVoiceStrip) {
@@ -290,6 +304,112 @@ fun KeyVoiceImeRoot(
                             .padding(start = 10.dp, bottom = 58.dp),
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SelectionReconvertStrip(
+    reconvert: com.keyvoice.ime.ime.SelectionReconvertState,
+    onSelectCandidate: (Candidate) -> Unit,
+    onUndo: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = KeyVoiceColors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(42.dp)
+            .background(colors.surfaceBar)
+            .padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        if (reconvert.undoOriginal != null) {
+            Row(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(colors.actionKey)
+                    .clickable(onClick = onUndo)
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.Undo,
+                    contentDescription = "戻す",
+                    tint = colors.textPrimary,
+                    modifier = Modifier.size(13.dp),
+                )
+                Text("戻す", color = colors.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            }
+            Spacer(Modifier.weight(1f))
+            Box(
+                modifier = Modifier
+                    .size(26.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onDismiss),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "閉じる",
+                    tint = colors.textSecondary,
+                    modifier = Modifier.size(14.dp),
+                )
+            }
+            return
+        }
+
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(7.dp))
+                .background(colors.aiContainer)
+                .padding(horizontal = 7.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.AutoAwesome,
+                contentDescription = null,
+                tint = colors.secondaryAccent,
+                modifier = Modifier.size(12.dp),
+            )
+            Text(
+                text = "再変換",
+                color = colors.secondaryAccent,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+
+        LazyRow(
+            modifier = Modifier.weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            contentPadding = PaddingValues(horizontal = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (reconvert.isThinking) {
+                item(key = "sel_thinking") {
+                    Text(
+                        text = "LLM候補を生成中…",
+                        color = colors.secondaryAccent,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    )
+                }
+            }
+            items(
+                items = reconvert.candidates.mapIndexed { idx, c -> idx to c },
+                key = { (_, c) -> "sel_${c.text}_${c.source}" },
+            ) { (idx, cand) ->
+                CandidateChip(
+                    candidate = cand,
+                    selected = idx == 0,
+                    onClick = { onSelectCandidate(cand) },
+                )
             }
         }
     }
