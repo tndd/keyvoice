@@ -13,10 +13,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,12 +26,16 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -71,9 +77,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -81,18 +91,24 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import kotlinx.coroutines.delay
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -108,7 +124,7 @@ import com.keyvoice.ime.data.WideLayoutMode
 import kotlinx.coroutines.launch
 
 /**
- * アイコンの白基調＋ロイヤルブルー（#2E66E6）＋ソフトラベンダー（#7B78F2）に統一した商用ライトテーマ。
+ * アイコンの白基調＋ロイヤルブルー（#2E66E6）＋ソフトラベンダー（#7B78F2）に統一したライトテーマ。
  */
 private val KeyVoiceBrandLightScheme = lightColorScheme(
     primary = Color(0xFF2E66E6),
@@ -132,21 +148,89 @@ private val KeyVoiceBrandLightScheme = lightColorScheme(
     onError = Color(0xFFFFFFFF),
 )
 
-private val SuccessBg = Color(0xFFE8F8EE)
-private val SuccessFg = Color(0xFF15803D)
-private val NeutralPillBg = Color(0xFFEEF2FA)
-private val WarningCardBg = Color(0xFFFFF8EB)
-private val WarningBorder = Color(0xFFF3D49A)
-private val WarningTitle = Color(0xFF92400E)
-private val WarningText = Color(0xFF78350F)
+/**
+ * やや灰色っぽい黒（チャコールグレー）＋同じロイヤルブルー＆ラベンダー差し色のダークテーマ。
+ */
+private val KeyVoiceBrandDarkScheme = darkColorScheme(
+    primary = Color(0xFF527EF9),
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFF233359),
+    onPrimaryContainer = Color(0xFFD6E3FF),
+    secondary = Color(0xFFA8A5F8),
+    onSecondary = Color(0xFF181A1F),
+    secondaryContainer = Color(0xFF2C2B4A),
+    onSecondaryContainer = Color(0xFFE3E2FF),
+    tertiary = Color(0xFF22C55E),
+    background = Color(0xFF16181C),
+    onBackground = Color(0xFFF1F3F7),
+    surface = Color(0xFF202328),
+    onSurface = Color(0xFFF1F3F7),
+    surfaceVariant = Color(0xFF2A2E35),
+    onSurfaceVariant = Color(0xFFA0A7B4),
+    outline = Color(0xFF454B57),
+    outlineVariant = Color(0xFF323741),
+    error = Color(0xFFF87171),
+    onError = Color(0xFF16181C),
+)
+
+@Immutable
+private data class AppExtraColors(
+    val successBg: Color,
+    val successFg: Color,
+    val neutralPillBg: Color,
+    val warningCardBg: Color,
+    val warningBorder: Color,
+    val warningTitle: Color,
+    val warningText: Color,
+)
+
+private val LightExtraColors = AppExtraColors(
+    successBg = Color(0xFFE8F8EE),
+    successFg = Color(0xFF15803D),
+    neutralPillBg = Color(0xFFEEF2FA),
+    warningCardBg = Color(0xFFFFF8EB),
+    warningBorder = Color(0xFFF3D49A),
+    warningTitle = Color(0xFF92400E),
+    warningText = Color(0xFF78350F),
+)
+
+private val DarkExtraColors = AppExtraColors(
+    successBg = Color(0xFF1B3325),
+    successFg = Color(0xFF6EE7B7),
+    neutralPillBg = Color(0xFF2A2E35),
+    warningCardBg = Color(0xFF2F2414),
+    warningBorder = Color(0xFF6B4F1D),
+    warningTitle = Color(0xFFFDE68A),
+    warningText = Color(0xFFFCD34D),
+)
+
+private val LocalAppExtraColors = staticCompositionLocalOf { LightExtraColors }
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val app = application as KeyVoiceApp
         setContent {
-            MaterialTheme(colorScheme = KeyVoiceBrandLightScheme) {
-                KeyVoiceMainScreen(app = app)
+            val darkTheme = isSystemInDarkTheme()
+            val colorScheme = if (darkTheme) KeyVoiceBrandDarkScheme else KeyVoiceBrandLightScheme
+            val extraColors = if (darkTheme) DarkExtraColors else LightExtraColors
+            val view = LocalView.current
+            if (!view.isInEditMode) {
+                SideEffect {
+                    val barColor = colorScheme.surface.toArgb()
+                    @Suppress("DEPRECATION")
+                    window.statusBarColor = barColor
+                    @Suppress("DEPRECATION")
+                    window.navigationBarColor = barColor
+                    val controller = WindowCompat.getInsetsController(window, view)
+                    controller.isAppearanceLightStatusBars = !darkTheme
+                    controller.isAppearanceLightNavigationBars = !darkTheme
+                }
+            }
+            CompositionLocalProvider(LocalAppExtraColors provides extraColors) {
+                MaterialTheme(colorScheme = colorScheme) {
+                    KeyVoiceMainScreen(app = app)
+                }
             }
         }
     }
@@ -293,6 +377,7 @@ private fun KeyVoiceMainScreen(app: KeyVoiceApp) {
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
         ) {
             when (selectedTab) {
                 0 -> HomeAndTestTab(
@@ -363,6 +448,7 @@ private fun KeyVoiceMainScreen(app: KeyVoiceApp) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun HomeAndTestTab(
     settings: KeyVoiceSettings,
@@ -375,6 +461,12 @@ private fun HomeAndTestTab(
     onRequestMic: () -> Unit,
     onGoToModels: () -> Unit,
 ) {
+    val extra = LocalAppExtraColors.current
+    val scope = rememberCoroutineScope()
+    val scrollState = rememberScrollState()
+    val testFieldRequester = remember { BringIntoViewRequester() }
+    val passwordFieldRequester = remember { BringIntoViewRequester() }
+
     var testText by remember { mutableStateOf("") }
     var passwordTestText by remember { mutableStateOf("") }
     val isInstalled: (ModelId) -> Boolean = { modelStates[it] is ModelDownloadState.Installed }
@@ -385,7 +477,8 @@ private fun HomeAndTestTab(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .imePadding()
+            .verticalScroll(scrollState)
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
@@ -411,14 +504,14 @@ private fun HomeAndTestTab(
                 Box(
                     modifier = Modifier
                         .clip(CircleShape)
-                        .background(if (completedSteps == 4) SuccessBg else MaterialTheme.colorScheme.primaryContainer)
+                        .background(if (completedSteps == 4) extra.successBg else MaterialTheme.colorScheme.primaryContainer)
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                 ) {
                     Text(
                         text = "$completedSteps / 4",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (completedSteps == 4) SuccessFg else MaterialTheme.colorScheme.primary,
+                        color = if (completedSteps == 4) extra.successFg else MaterialTheme.colorScheme.primary,
                     )
                 }
             }
@@ -429,7 +522,7 @@ private fun HomeAndTestTab(
                     .fillMaxWidth()
                     .height(6.dp)
                     .clip(CircleShape),
-                color = if (completedSteps == 4) SuccessFg else MaterialTheme.colorScheme.primary,
+                color = if (completedSteps == 4) extra.successFg else MaterialTheme.colorScheme.primary,
                 trackColor = MaterialTheme.colorScheme.surfaceVariant,
             )
 
@@ -545,7 +638,17 @@ private fun HomeAndTestTab(
             OutlinedTextField(
                 value = testText,
                 onValueChange = { testText = it },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .bringIntoViewRequester(testFieldRequester)
+                    .onFocusChanged { focusState ->
+                        if (focusState.isFocused) {
+                            scope.launch {
+                                delay(280)
+                                testFieldRequester.bringIntoView()
+                            }
+                        }
+                    },
                 label = { Text("日本語・英字・音声入力テスト") },
                 shape = RoundedCornerShape(12.dp),
                 colors = OutlinedTextFieldDefaults.colors(
@@ -558,7 +661,17 @@ private fun HomeAndTestTab(
             OutlinedTextField(
                 value = passwordTestText,
                 onValueChange = { passwordTestText = it },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .bringIntoViewRequester(passwordFieldRequester)
+                    .onFocusChanged { focusState ->
+                        if (focusState.isFocused) {
+                            scope.launch {
+                                delay(280)
+                                passwordFieldRequester.bringIntoView()
+                            }
+                        }
+                    },
                 label = { Text("パスワード欄（AI・学習・スワイプ自動停止）") },
                 shape = RoundedCornerShape(12.dp),
                 colors = OutlinedTextFieldDefaults.colors(
@@ -581,6 +694,8 @@ private fun HomeAndTestTab(
                 }
             }
         }
+
+        Spacer(Modifier.height(12.dp))
     }
 }
 
@@ -737,10 +852,11 @@ private fun ModelsTab(
 
         // 旧モデルクリーンアップ案内
         if (legacySenseVoiceSizeBytes > 0L) {
+            val extra = LocalAppExtraColors.current
             val legacyMb = (legacySenseVoiceSizeBytes / (1024L * 1024L)).coerceAtLeast(1L)
             Card(
-                colors = CardDefaults.cardColors(containerColor = WarningCardBg),
-                border = BorderStroke(1.dp, WarningBorder),
+                colors = CardDefaults.cardColors(containerColor = extra.warningCardBg),
+                border = BorderStroke(1.dp, extra.warningBorder),
                 shape = RoundedCornerShape(16.dp),
             ) {
                 Column(
@@ -753,18 +869,18 @@ private fun ModelsTab(
                         text = "旧音声モデル（SenseVoice Small）が残っています",
                         fontWeight = FontWeight.Bold,
                         fontSize = 14.sp,
-                        color = WarningTitle,
+                        color = extra.warningTitle,
                     )
                     Text(
                         text = "旧バージョンの不要なファイル（約 ${legacyMb} MB）を削除して空き容量を増やせます。",
                         fontSize = 12.sp,
-                        color = WarningText,
+                        color = extra.warningText,
                     )
                     OutlinedButton(
                         onClick = onDeleteLegacySenseVoice,
                         shape = RoundedCornerShape(10.dp),
                     ) {
-                        Text("旧モデルを削除（約 ${legacyMb} MB）", color = WarningTitle)
+                        Text("旧モデルを削除（約 ${legacyMb} MB）", color = extra.warningTitle)
                     }
                 }
             }
@@ -903,6 +1019,7 @@ private fun ModelCard(
                 }
 
                 is ModelDownloadState.Installed -> {
+                    val extra = LocalAppExtraColors.current
                     val mb = (state.sizeBytes / (1024 * 1024)).coerceAtLeast(1L)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -912,14 +1029,14 @@ private fun ModelCard(
                         Row(
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .background(SuccessBg)
+                                .background(extra.successBg)
                                 .padding(horizontal = 10.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.CheckCircle,
                                 contentDescription = null,
-                                tint = SuccessFg,
+                                tint = extra.successFg,
                                 modifier = Modifier.size(15.dp),
                             )
                             Spacer(Modifier.width(5.dp))
@@ -927,7 +1044,7 @@ private fun ModelCard(
                                 text = "導入済み (${mb} MB)",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = SuccessFg,
+                                color = extra.successFg,
                             )
                         }
                         IconButton(onClick = onDelete) {
@@ -1329,6 +1446,7 @@ private fun SummaryRow(
     value: String,
     active: Boolean,
 ) {
+    val extra = LocalAppExtraColors.current
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1342,7 +1460,7 @@ private fun SummaryRow(
         Box(
             modifier = Modifier
                 .clip(CircleShape)
-                .background(if (active) MaterialTheme.colorScheme.primaryContainer else NeutralPillBg)
+                .background(if (active) MaterialTheme.colorScheme.primaryContainer else extra.neutralPillBg)
                 .padding(horizontal = 10.dp, vertical = 4.dp),
         ) {
             Text(
@@ -1362,6 +1480,7 @@ private fun SetupCheckRow(
     actionLabel: String,
     onClick: () -> Unit,
 ) {
+    val extra = LocalAppExtraColors.current
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -1374,7 +1493,7 @@ private fun SetupCheckRow(
             Icon(
                 imageVector = if (done) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
                 contentDescription = null,
-                tint = if (done) SuccessFg else MaterialTheme.colorScheme.outline,
+                tint = if (done) extra.successFg else MaterialTheme.colorScheme.outline,
                 modifier = Modifier.size(20.dp),
             )
             Spacer(Modifier.width(10.dp))
@@ -1390,11 +1509,11 @@ private fun SetupCheckRow(
             Box(
                 modifier = Modifier
                     .clip(CircleShape)
-                    .background(SuccessBg)
+                    .background(extra.successBg)
                     .clickable(onClick = onClick)
                     .padding(horizontal = 10.dp, vertical = 5.dp),
             ) {
-                Text(actionLabel, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = SuccessFg)
+                Text(actionLabel, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = extra.successFg)
             }
         } else {
             FilledTonalButton(
