@@ -23,8 +23,8 @@ import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.automirrored.rounded.KeyboardReturn
 import androidx.compose.material.icons.rounded.ArrowLeft
 import androidx.compose.material.icons.rounded.ArrowRight
-import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.SpaceBar
+import com.keyvoice.ime.ui.KeyVoiceIcons
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -169,14 +169,14 @@ fun FlickKeyboard(
                         .height(rowHeight),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    // 左アクション列: [マイク] [◀] [123]
+                    // 左アクション列: [音声入力] [◀] [123]
                     when (rowIdx) {
                         0 -> ActionKeyBox(
                             modifier = Modifier.weight(0.92f).fillMaxHeight(),
                             onClick = onToggleVoice,
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.GraphicEq,
+                                imageVector = KeyVoiceIcons.VoiceWave,
                                 contentDescription = "音声入力",
                                 tint = colors.textPrimary,
                                 modifier = Modifier.size(22.dp),

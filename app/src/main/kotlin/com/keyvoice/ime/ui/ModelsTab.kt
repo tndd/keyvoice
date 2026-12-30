@@ -27,9 +27,7 @@ import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Keyboard
-import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -102,7 +100,7 @@ fun ModelsTab(
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Mic,
+                            imageVector = KeyVoiceIcons.VoiceWave,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(18.dp),
@@ -277,8 +275,8 @@ fun ModelsTab(
             val modelsInCategory = ModelId.entries.filter { it.category == category }
             val installedCount = modelsInCategory.count { installed(it) }
             val categoryIcon = when (category) {
-                ModelCategory.ASR -> Icons.Rounded.Mic
-                ModelCategory.VOICE_ASSIST -> Icons.Rounded.GraphicEq
+                ModelCategory.ASR -> KeyVoiceIcons.VoiceWave
+                ModelCategory.VOICE_ASSIST -> KeyVoiceIcons.VoiceWaveSimple
                 ModelCategory.SPEECH_POLISH -> Icons.Rounded.AutoFixHigh
                 ModelCategory.KEYBOARD_AI -> Icons.Rounded.Keyboard
             }

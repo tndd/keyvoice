@@ -27,11 +27,10 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardReturn
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Keyboard
-import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Stop
+import com.keyvoice.ime.ui.KeyVoiceIcons
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -186,7 +185,7 @@ fun VoicePanel(
                             }
                             CompactVoicePill(
                                 label = "もう一度",
-                                icon = Icons.Rounded.Mic,
+                                icon = KeyVoiceIcons.VoiceWave,
                                 background = colors.primaryContainer,
                                 contentColor = colors.primaryAccent,
                                 onClick = onStartVoice,
@@ -488,7 +487,7 @@ private fun IdleMicOrbHero(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.GraphicEq,
+                    imageVector = KeyVoiceIcons.VoiceWave,
                     contentDescription = "録音開始",
                     tint = if (asrReady) colors.onPrimaryAccent else colors.textSecondary,
                     modifier = Modifier.size(28.dp),

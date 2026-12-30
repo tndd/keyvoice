@@ -17,10 +17,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Stop
+import com.keyvoice.ime.ui.KeyVoiceIcons
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -104,7 +103,7 @@ fun VoiceComparison(policy: MemoryPolicy) {
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.GraphicEq,
+                        imageVector = KeyVoiceIcons.VoiceWave,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.secondary,
                         modifier = Modifier.size(18.dp),
@@ -173,7 +172,7 @@ fun VoiceComparison(policy: MemoryPolicy) {
                             onClick = { permission.launch(Manifest.permission.RECORD_AUDIO) },
                             shape = RoundedCornerShape(12.dp),
                         ) {
-                            Icon(Icons.Rounded.Mic, contentDescription = null, modifier = Modifier.size(17.dp))
+                            Icon(KeyVoiceIcons.VoiceWave, contentDescription = null, modifier = Modifier.size(17.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(if (session.canReplay) "録り直す" else "録音して試す")
                         }

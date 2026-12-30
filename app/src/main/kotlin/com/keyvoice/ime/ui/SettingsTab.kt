@@ -30,10 +30,8 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardReturn
 import androidx.compose.material.icons.rounded.ArrowLeft
 import androidx.compose.material.icons.rounded.ArrowRight
 import androidx.compose.material.icons.rounded.DragHandle
-import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Memory
-import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.SpaceBar
 import androidx.compose.material.icons.rounded.Tune
@@ -144,7 +142,7 @@ fun SettingsTab(
         // 2. 音声入力
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             SectionHeader(
-                icon = Icons.Rounded.Mic,
+                icon = KeyVoiceIcons.VoiceWave,
                 title = "音声入力",
                 subtitle = "起動動作とリアルタイム句点ルールを設定",
                 accentColor = MaterialTheme.colorScheme.primary,
@@ -599,7 +597,7 @@ private fun KeyboardPreviewKeysGrid(
                         contentAlignment = Alignment.Center,
                     ) {
                         when (label) {
-                            "voice" -> Icon(Icons.Rounded.GraphicEq, contentDescription = "音声", tint = tint, modifier = Modifier.size((21f * fontScale).dp))
+                            "voice" -> Icon(KeyVoiceIcons.VoiceWave, contentDescription = "音声", tint = tint, modifier = Modifier.size((21f * fontScale).dp))
                             "bs" -> Icon(Icons.AutoMirrored.Rounded.Backspace, contentDescription = "削除", tint = tint, modifier = Modifier.size((20f * fontScale).dp))
                             "left" -> Icon(Icons.Rounded.ArrowLeft, contentDescription = "左", tint = tint, modifier = Modifier.size((24f * fontScale).dp))
                             "right" -> Icon(Icons.Rounded.ArrowRight, contentDescription = "右", tint = tint, modifier = Modifier.size((24f * fontScale).dp))
