@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.keyvoice.ai.asr.MemoryPolicy
 import com.keyvoice.ai.asr.PausePunctuationMode
+import com.keyvoice.ai.llm.SpeechPolishStyle
 import com.keyvoice.ai.model.ModelId
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -17,13 +18,14 @@ private val Context.keyVoiceDataStore by preferencesDataStore(name = "keyvoice_s
 class SettingsRepository(private val context: Context) {
 
     private object Keys {
-        val ENABLE_LIVE_CONVERSION = booleanPreferencesKey("enable_live_conversion")
+        val ENABLE_LIVE_CONVERSION = booleanPreferencesKey("enable_live_conversion_v2")
         val ENABLE_FUZZY = booleanPreferencesKey("enable_fuzzy")
         val ENABLE_ZENZ_LLM = booleanPreferencesKey("enable_zenz_llm")
         val ENABLE_ENGLISH_SWIPE = booleanPreferencesKey("enable_english_swipe")
         val ENABLE_JAPANESE_SWIPE = booleanPreferencesKey("enable_japanese_swipe")
         val ASR = stringPreferencesKey("asr")
         val POLISH = stringPreferencesKey("polish")
+        val POLISH_STYLE = stringPreferencesKey("polish_style")
         val VAD = booleanPreferencesKey("voice_vad")
         val PREVIEW = booleanPreferencesKey("preview")
         val PAUSE_PUNCTUATION = stringPreferencesKey("pause_punctuation")
@@ -40,13 +42,16 @@ class SettingsRepository(private val context: Context) {
 
     private fun readSettings(prefs: androidx.datastore.preferences.core.Preferences) =
         KeyVoiceSettings(
-            enableLiveConversion = prefs[Keys.ENABLE_LIVE_CONVERSION] ?: true,
+            enableLiveConversion = prefs[Keys.ENABLE_LIVE_CONVERSION] ?: false,
             enableFuzzyTyping = prefs[Keys.ENABLE_FUZZY] ?: true,
             enableZenzLlm = prefs[Keys.ENABLE_ZENZ_LLM] ?: true,
             enableEnglishSwipe = prefs[Keys.ENABLE_ENGLISH_SWIPE] ?: true,
             enableJapaneseSwipe = prefs[Keys.ENABLE_JAPANESE_SWIPE] ?: true,
             asr = ModelId.entries.find { it.isAsr && it.id == prefs[Keys.ASR] },
             polish = PolishMode.entries.find { it.name == prefs[Keys.POLISH] } ?: PolishMode.RAW,
+            polishStyle = prefs[Keys.POLISH_STYLE]
+                ?.let { runCatching { SpeechPolishStyle.valueOf(it) }.getOrNull() }
+                ?: SpeechPolishStyle.SMART_EDIT,
             useVad = prefs[Keys.VAD] ?: true,
             preview = prefs[Keys.PREVIEW] ?: false,
             pausePunctuation = prefs[Keys.PAUSE_PUNCTUATION]
@@ -78,6 +83,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.ENABLE_JAPANESE_SWIPE] = updated.enableJapaneseSwipe
             prefs[Keys.ASR] = updated.asr?.id.orEmpty()
             prefs[Keys.POLISH] = updated.polish.name
+            prefs[Keys.POLISH_STYLE] = updated.polishStyle.name
             prefs[Keys.VAD] = updated.useVad
             prefs[Keys.PREVIEW] = updated.preview
             prefs[Keys.PAUSE_PUNCTUATION] = updated.pausePunctuation.name

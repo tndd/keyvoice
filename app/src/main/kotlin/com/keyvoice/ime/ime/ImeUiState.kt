@@ -15,12 +15,16 @@ data class LastVoiceInsert(
     val polishedText: String? = null,
     val isPolishedApplied: Boolean = false,
     val isPolishing: Boolean = false,
+    val statusMessage: String = "",
 )
 
 data class SelectionReconvertState(
     val selectedText: String = "",
+    val leftContext: String = "",
+    val rightContext: String = "",
     val candidates: List<Candidate> = emptyList(),
     val isThinking: Boolean = false,
+    val hasTriggeredLlm: Boolean = false,
     val undoOriginal: String? = null,
     val undoReplaced: String? = null,
 ) {
@@ -34,12 +38,13 @@ data class ImeUiState(
     val wideLayoutMode: WideLayoutMode = WideLayoutMode.FLICK_WITH_VOICE_DOCK,
     val keyboardHeightScale: Float = 1.0f,
     val isWideScreen: Boolean = false,
-    val isLiveConversionEnabled: Boolean = true,
+    val isLiveConversionEnabled: Boolean = false,
     val isEnglishSwipeEnabled: Boolean = true,
     val isJapaneseSwipeEnabled: Boolean = true,
     val composingKana: String = "",
     val liveConvertedText: String = "",
     val selectedCandidateIndex: Int = 0,
+    val isCandidateCycling: Boolean = false,
     val userCycledCandidate: Boolean = false,
     val pendingRomaji: String = "",
     val rawRomajiBuffer: String = "",
@@ -55,10 +60,10 @@ data class ImeUiState(
     val asrReady: Boolean = false,
 ) {
     val displayComposing: String
-        get() = if (isLiveConversionEnabled && liveConvertedText.isNotEmpty()) {
-            liveConvertedText + pendingRomaji
-        } else {
-            composingKana + pendingRomaji
+        get() = when {
+            isCandidateCycling && liveConvertedText.isNotEmpty() -> liveConvertedText + pendingRomaji
+            isLiveConversionEnabled && liveConvertedText.isNotEmpty() -> liveConvertedText + pendingRomaji
+            else -> composingKana + pendingRomaji
         }
 
     val hasComposing: Boolean

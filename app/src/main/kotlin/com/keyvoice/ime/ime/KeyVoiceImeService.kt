@@ -30,9 +30,9 @@ import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.keyvoice.ai.asr.VoiceSessionController
 import com.keyvoice.ai.asr.VoiceSessionState
-import com.keyvoice.ime.data.KeyVoiceSettings
 import com.keyvoice.ime.KeyVoiceApp
 import com.keyvoice.ime.MainActivity
+import com.keyvoice.ime.data.KeyVoiceSettings
 import com.keyvoice.ime.ime.ui.KeyVoiceImeRoot
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -81,7 +81,7 @@ class KeyVoiceImeService :
                 app.llmEngine.convertWithZenzCandidates(reading, leftCtx, maxCandidates = 4)
             },
             polishVoice = { raw ->
-                app.polishVoiceOnDemand(raw).text
+                app.polishVoiceOnDemand(raw)
             },
             reconvertSelectionLlm = { selected, left, right ->
                 app.reconvertSelectionWithLlm(selected, left, right)
@@ -104,6 +104,13 @@ class KeyVoiceImeService :
             }
         }
 
+        // バックグラウンドでのモデル導入・削除もキーボードへ即反映
+        serviceScope.launch {
+            app.modelManager.states.collect {
+                refreshCapabilitiesAndScreen()
+            }
+        }
+
         serviceScope.launch {
             voiceController.state.collect { voiceState ->
                 if (voiceState is VoiceSessionState.Ready) {
@@ -112,6 +119,7 @@ class KeyVoiceImeService :
                         rawText = voiceState.rawText,
                         polishedText = voiceState.polishedText,
                         alreadyPolished = voiceState.wasPolished,
+                        statusMessage = voiceState.status,
                     )
                     voiceController.resetToIdle()
                 } else {
@@ -192,6 +200,10 @@ class KeyVoiceImeService :
                         performHaptic()
                         controller.onSelectReconvertCandidate(cand)
                     },
+                    onTriggerSelectionLlmReconvert = {
+                        performHaptic()
+                        controller.triggerSelectionLlmReconvert()
+                    },
                     onUndoSelectionReconvert = {
                         performHaptic()
                         controller.undoLastSelectionReconvert()
@@ -233,7 +245,8 @@ class KeyVoiceImeService :
                     },
                     onStopVoice = {
                         performHaptic()
-                        voiceController.stopListening(withPolish = false)
+                        // 設定の整形モード（LFM / Qwen / ルール / RAW）に従って確定する
+                        voiceController.stopListening(withPolish = null)
                     },
                     onStopVoiceAndPolish = {
                         performHaptic()
@@ -327,7 +340,7 @@ class KeyVoiceImeService :
     }
 
     override fun onDestroy() {
-        voiceController.cancelSession()
+        voiceController.close()
         serviceScope.cancel()
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
@@ -392,6 +405,21 @@ class KeyVoiceImeService :
                 ic.commitText("", 1)
             } else {
                 ic.deleteSurroundingText(1, 0)
+            }
+        }
+
+        override fun replacePrecedingText(deleteLength: Int, replacement: String) {
+            val ic = currentInputConnection ?: return
+            ic.beginBatchEdit()
+            try {
+                if (deleteLength > 0) {
+                    ic.deleteSurroundingText(deleteLength, 0)
+                }
+                if (replacement.isNotEmpty()) {
+                    ic.commitText(replacement, 1)
+                }
+            } finally {
+                ic.endBatchEdit()
             }
         }
 

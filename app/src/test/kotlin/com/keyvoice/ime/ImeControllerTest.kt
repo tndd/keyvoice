@@ -1,5 +1,6 @@
 package com.keyvoice.ime
 
+import com.keyvoice.ai.llm.PolishResult
 import com.keyvoice.converter.CandidateSource
 import com.keyvoice.converter.EnglishSwipeDecoder
 import com.keyvoice.converter.Japanese12KeySwipeDecoder
@@ -149,10 +150,61 @@ class ImeControllerTest {
         controller.editorBridge = bridge
         controller.applySettings(KeyVoiceSettings(enableLiveConversion = true))
 
-        // 18文字以上の長文を連続入力すると前半文節が自動確定される
-        "きょうはいいいてんきなのでこうえんにいく".forEach { controller.onFlickChar(it) }
+        // 36文字以上の超長文を連続入力すると前半文節が自動確定される
+        "きょうはてんきがいいのであしたのかいぎのしりょうをかくにんしてこうえんにいきます".forEach { controller.onFlickChar(it) }
         assertTrue("Expected head segment to auto-commit, committed='${bridge.committed}'", bridge.committed.isNotEmpty())
-        assertTrue("Expected remaining composing tail", controller.uiState.value.composingKana.length < 18)
+        assertTrue("Expected remaining composing tail", controller.uiState.value.composingKana.length < 36)
+    }
+
+    @Test
+    fun normalConversionCyclesCandidatesOnSpaceAndCancelsOnBackspace() = runTest {
+        val converter = KanaKanjiConverter(TrieDictionary.loadBundled())
+        val bridge = FakeBridge()
+        val controller = ImeController(converter = converter, scope = this)
+        controller.editorBridge = bridge
+        // デフォルト（ライブ変換オフ）で通常変換が邪魔されないこと
+        controller.applySettings(KeyVoiceSettings())
+
+        "かんじ".forEach { controller.onFlickChar(it) }
+        assertEquals("かんじ", bridge.composing)
+        assertEquals(false, controller.uiState.value.isCandidateCycling)
+
+        // 1回目の Space で1位候補「漢字」をプレビュー（即確定しない）
+        controller.onSpace()
+        assertEquals("", bridge.committed.toString())
+        assertEquals("漢字", bridge.composing)
+        assertEquals(true, controller.uiState.value.isCandidateCycling)
+
+        // 2回目の Space で次候補「感じ」へサイクル
+        controller.onSpace()
+        assertEquals("感じ", bridge.composing)
+
+        // Backspace で変換サイクルを解除してひらがな読みへ戻す
+        controller.onBackspace()
+        assertEquals("かんじ", bridge.composing)
+        assertEquals(false, controller.uiState.value.isCandidateCycling)
+
+        // もう一度 Space -> Enter で明示確定
+        controller.onSpace()
+        controller.onEnter()
+        assertEquals("漢字", bridge.committed.toString())
+    }
+
+    @Test
+    fun liveConversionImplicitCommitDoesNotPolluteUserHistory() = runTest {
+        val converter = KanaKanjiConverter(TrieDictionary.loadBundled())
+        val bridge = FakeBridge()
+        val controller = ImeController(converter = converter, scope = this)
+        controller.editorBridge = bridge
+        controller.applySettings(KeyVoiceSettings(enableLiveConversion = true))
+
+        "にほんご".forEach { controller.onFlickChar(it) }
+        controller.onEnter()
+        assertEquals("日本語", bridge.committed.toString())
+        assertTrue(
+            "Implicit live commit should not pollute user history",
+            converter.dictionary.exportUserHistory().isEmpty(),
+        )
     }
 
     @Test
@@ -273,7 +325,8 @@ class ImeControllerTest {
             converter = converter,
             scope = this,
             polishVoice = { raw ->
-                if (raw == "えーと明日の会議です") "明日の会議です。" else raw
+                if (raw == "えーと明日の会議です") PolishResult("明日の会議です。", "LFM 2.5 JP AI校正済み")
+                else PolishResult(raw, "変更なし")
             },
         )
         controller.editorBridge = bridge
@@ -283,11 +336,12 @@ class ImeControllerTest {
         assertEquals("えーと明日の会議です", bridge.committed.toString())
         assertEquals(false, controller.uiState.value.lastVoiceInsert?.isPolishedApplied)
 
-        // 2. 任意で「整形」をタップ -> 整形済みへ差し替え
+        // 2. 任意で「整形」をタップ -> 整形済みへ差し替え＆ステータス反映
         controller.togglePolishLastVoiceInsert()
         advanceTimeBy(50)
         assertEquals("明日の会議です。", bridge.committed.toString())
         assertEquals(true, controller.uiState.value.lastVoiceInsert?.isPolishedApplied)
+        assertEquals("LFM 2.5 JP AI校正済み", controller.uiState.value.lastVoiceInsert?.statusMessage)
 
         // 3. もう一度タップ（「戻す」）-> 原文へ復元
         controller.togglePolishLastVoiceInsert()
@@ -296,13 +350,15 @@ class ImeControllerTest {
     }
 
     @Test
-    fun selectionReconvertGeneratesLlmCandidatesReplacesAndSupportsUndo() = runTest {
+    fun selectionReconvertGeneratesLlmCandidatesOnlyOnExplicitTriggerAndSupportsUndo() = runTest {
         val converter = KanaKanjiConverter(TrieDictionary.loadBundled())
         val bridge = FakeBridge()
+        var llmCalls = 0
         val controller = ImeController(
             converter = converter,
             scope = this,
             reconvertSelectionLlm = { selected, left, right ->
+                llmCalls++
                 if (selected == "意外" && left.endsWith("それ") && right.startsWith("の方法")) {
                     listOf("以外", "いがい")
                 } else {
@@ -312,13 +368,19 @@ class ImeControllerTest {
         )
         controller.editorBridge = bridge
 
-        // 漢字の誤変換箇所「意外」を選択 -> 前後文脈付きで LLM 再変換候補が返る
+        // 漢字の範囲選択だけでは LFM を勝手に起動しない（コピペ時の負荷防止）
         controller.onEditorSelectionChanged(
             selectedText = "意外",
             leftContext = "それ",
             rightContext = "の方法も検討したい",
         )
+        advanceTimeBy(300)
+        assertEquals(0, llmCalls)
+
+        // ユーザーが「AI再変換」を明示タップしたときのみ LLM 候補を生成
+        controller.triggerSelectionLlmReconvert()
         advanceTimeBy(200)
+        assertEquals(1, llmCalls)
 
         val reconvert = controller.uiState.value.selectionReconvert
         assertTrue("Expected LLM reconversion candidates", reconvert != null && reconvert.candidates.any { it.text == "以外" && it.source == CandidateSource.LOCAL_LLM })

@@ -3,6 +3,7 @@ package com.keyvoice.ime.data
 import com.keyvoice.ai.asr.MemoryPolicy
 import com.keyvoice.ai.asr.PausePunctuationMode
 import com.keyvoice.ai.asr.RecognitionPlan
+import com.keyvoice.ai.llm.SpeechPolishStyle
 import com.keyvoice.ai.model.ModelId
 
 enum class PolishMode(val label: String, val model: ModelId? = null) {
@@ -46,7 +47,7 @@ enum class WideLayoutMode(val label: String, val description: String) {
 }
 
 data class KeyVoiceSettings(
-    val enableLiveConversion: Boolean = true,
+    val enableLiveConversion: Boolean = false,
     val enableFuzzyTyping: Boolean = true,
     val enableZenzLlm: Boolean = true,
     val enableEnglishSwipe: Boolean = true,
@@ -56,6 +57,7 @@ data class KeyVoiceSettings(
     val useVad: Boolean = true,
     val pausePunctuation: PausePunctuationMode = PausePunctuationMode.STANDARD,
     val polish: PolishMode = PolishMode.RAW,
+    val polishStyle: SpeechPolishStyle = SpeechPolishStyle.SMART_EDIT,
     val memoryPolicy: MemoryPolicy = MemoryPolicy.KEEP_WARM_FOLD,
     val defaultLayout: KeyboardLayoutMode = KeyboardLayoutMode.FLICK_12KEY,
     val wideLayout: WideLayoutMode = WideLayoutMode.FLICK_WITH_VOICE_DOCK,
