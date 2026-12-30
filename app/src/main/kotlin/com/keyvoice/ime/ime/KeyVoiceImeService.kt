@@ -386,6 +386,12 @@ class KeyVoiceImeService :
         }
     }
 
+    private var anchor: android.view.inputmethod.CursorAnchorInfo? = null
+
+    override fun onUpdateCursorAnchorInfo(info: android.view.inputmethod.CursorAnchorInfo?) {
+        anchor = info?.takeIf { !controller.uiState.value.isPasswordField }
+    }
+
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         clips.prune()
@@ -405,6 +411,10 @@ class KeyVoiceImeService :
         val isNumericOnly = inputClass == InputType.TYPE_CLASS_NUMBER ||
             inputClass == InputType.TYPE_CLASS_PHONE
 
+        anchor = null
+        if (!isPassword && !isNumericOnly) {
+            editor?.requestCursorUpdates(android.view.inputmethod.InputConnection.CURSOR_UPDATE_MONITOR)
+        }
         val editor = info?.let { it.packageName to it.fieldId }
         val sameEditor = editor != null && activeEditor == editor
         activeEditor = editor
@@ -438,6 +448,8 @@ class KeyVoiceImeService :
 
     override fun onFinishInputView(finishingInput: Boolean) {
         super.onFinishInputView(finishingInput)
+        connection?.requestCursorUpdates(0)
+        anchor = null
         connection = null
         if (finishingInput && !changingConfiguration) {
             activeEditor = null
@@ -550,6 +562,7 @@ class KeyVoiceImeService :
 
         override fun compose(text: String, cursor: Int) {
             val ic = editor ?: return
+            anchor = null
             val start = history.composingStart ?: ic.cursor()
             ic.beginBatchEdit()
             try {
@@ -619,7 +632,19 @@ class KeyVoiceImeService :
             return editor?.getTextBeforeCursor(maxChars, 0)?.toString().orEmpty()
         }
 
-        override fun moveLine(direction: Int) = relocate(direction, true)
+        override fun visualOffset(text: String, offset: Int, direction: Int): Int? {
+            val start = history.composingStart ?: return null
+            return anchor?.visualTarget(text, start, offset, direction)
+        }
+
+        // 確定済みなら入力先のレイアウトに上下移動を委ねる。
+        override fun moveLine(direction: Int) {
+            val ic = editor ?: return
+            val key = if (direction < 0) KeyEvent.KEYCODE_DPAD_UP else KeyEvent.KEYCODE_DPAD_DOWN
+            if (ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, key))) {
+                ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, key))
+            } else relocate(direction, true)
+        }
         override fun moveCursor(delta: Int) = relocate(delta, false)
 
         private fun relocate(delta: Int, vertical: Boolean) {
