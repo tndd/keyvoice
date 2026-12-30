@@ -247,8 +247,14 @@ fun SettingsTab(
     }
 }
 
-private const val BASE_KEYBOARD_HEIGHT_DP = 246f
+private const val KEY_ROW_BASE_HEIGHT_DP = 54f
+private const val KEY_ROW_COUNT = 4
+private const val KEY_VERTICAL_INSETS_DP = 30f // 上下padding(6*2) + 行間(6*3)
+private const val SCALABLE_KEYS_HEIGHT_DP = KEY_ROW_BASE_HEIGHT_DP * KEY_ROW_COUNT
 private const val TOP_STRIP_HEIGHT_DP = 42f
+
+internal fun calculateTotalKeyboardHeightDp(scale: Float): Int =
+    (SCALABLE_KEYS_HEIGHT_DP * scale + KEY_VERTICAL_INSETS_DP + TOP_STRIP_HEIGHT_DP).roundToInt()
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -272,7 +278,7 @@ private fun KeyboardHeightAdjuster(
         KeyboardHeightLevel.MAX_PERCENT,
     )
     val scale = displayPercent / 100f
-    val totalRealKeyboardDp = (BASE_KEYBOARD_HEIGHT_DP * scale + TOP_STRIP_HEIGHT_DP).roundToInt()
+    val totalRealKeyboardDp = calculateTotalKeyboardHeightDp(scale)
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         // 数値表示＋標準リセット
@@ -348,7 +354,7 @@ private fun KeyboardHeightAdjuster(
                                 onVerticalDrag = { change, dragAmountPx ->
                                     change.consume()
                                     val dragDp = with(density) { dragAmountPx.toDp().value }
-                                    val effectiveBase = BASE_KEYBOARD_HEIGHT_DP * widthRatio
+                                    val effectiveBase = SCALABLE_KEYS_HEIGHT_DP * widthRatio
                                     val deltaPercent = (-dragDp / effectiveBase) * 100f
                                     draftPercent = (draftPercent + deltaPercent).coerceIn(minPct, maxPct)
                                 },
@@ -452,13 +458,16 @@ fun FullSizeKeyboardHeightOverlay(
     val minPct = KeyboardHeightLevel.MIN_PERCENT.toFloat()
     val maxPct = KeyboardHeightLevel.MAX_PERCENT.toFloat()
     var draftPercent by remember { mutableFloatStateOf(currentPercent.toFloat()) }
+    LaunchedEffect(currentPercent) {
+        draftPercent = currentPercent.toFloat()
+    }
     val displayPercent = draftPercent.roundToInt().coerceIn(
         KeyboardHeightLevel.MIN_PERCENT,
         KeyboardHeightLevel.MAX_PERCENT,
     )
     val scale = displayPercent / 100f
-    val realRowHeight = (54f * scale).dp
-    val totalRealDp = (BASE_KEYBOARD_HEIGHT_DP * scale + TOP_STRIP_HEIGHT_DP).roundToInt()
+    val realRowHeight = (KEY_ROW_BASE_HEIGHT_DP * scale).dp
+    val totalRealDp = calculateTotalKeyboardHeightDp(scale)
 
     Box(
         modifier = Modifier
@@ -490,7 +499,7 @@ fun FullSizeKeyboardHeightOverlay(
                             onVerticalDrag = { change, dragAmountPx ->
                                 change.consume()
                                 val dragDp = with(density) { dragAmountPx.toDp().value }
-                                val deltaPercent = (-dragDp / BASE_KEYBOARD_HEIGHT_DP) * 100f
+                                val deltaPercent = (-dragDp / SCALABLE_KEYS_HEIGHT_DP) * 100f
                                 draftPercent = (draftPercent + deltaPercent).coerceIn(minPct, maxPct)
                             },
                         )
