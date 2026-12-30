@@ -31,6 +31,8 @@ interface ImeEditorBridge {
     fun deleteBackward()
     fun sendEnterAction()
     fun getPrecedingContext(maxChars: Int = 32): String
+    fun selected(): String = ""
+    fun following(): String = ""
     fun moveCursor(delta: Int) {}
     fun replacePrecedingText(deleteLength: Int, replacement: String) {
         repeat(deleteLength) { deleteBackward() }
@@ -159,6 +161,13 @@ class ImeController(
             -> KeyboardLayoutMode.FLICK_12KEY
         }
         setLayoutMode(next)
+    }
+
+    fun finishCompositionForEdit() {
+        val current = _uiState.value
+        if (!current.hasComposing) return
+        if (!current.isCandidateCycling && !current.isLiveConversionEnabled && current.candidates.isNotEmpty()) onSpace()
+        commitCurrentComposing(explicitCommit = false)
     }
 
     fun onMoveCursor(delta: Int) {

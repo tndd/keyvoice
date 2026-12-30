@@ -132,6 +132,7 @@ fun FlickKeyboard(
     onBackspace: () -> Unit,
     onMoveCursor: (Int) -> Unit,
     onSpace: () -> Unit,
+    edits: com.keyvoice.ime.ime.CorrectionSession,
     onEnter: () -> Unit,
     onCycleLayout: () -> Unit,
     onSwitchNumpad: () -> Unit,
@@ -174,6 +175,7 @@ fun FlickKeyboard(
                         0 -> ActionKeyBox(
                             modifier = Modifier.weight(0.92f).fillMaxHeight(),
                             onClick = onToggleVoice,
+                    onHold = { edits.start(com.keyvoice.ime.ime.VoiceAction.COMMAND) },
                         ) {
                             Icon(
                                 imageVector = KeyVoiceIcons.VoiceWave,
@@ -256,6 +258,7 @@ fun FlickKeyboard(
                         2 -> ActionKeyBox(
                             modifier = Modifier.weight(0.92f).fillMaxHeight(),
                             onClick = onSpace,
+                    editing = edits,
                             background = if (hasComposing) colors.primaryContainer else colors.actionKey,
                         ) {
                             if (hasComposing) {
@@ -766,12 +769,16 @@ private fun resolveFlickDirection(
 @Composable
 internal fun ActionKeyBox(
     onClick: () -> Unit,
+    editing: com.keyvoice.ime.ime.CorrectionSession? = null,
+    onHold: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     shape: Shape = RoundedCornerShape(10.dp),
     background: Color = KeyVoiceColors.actionKey,
     pressedBackground: Color = KeyVoiceColors.actionKeyPressed,
     content: @Composable () -> Unit,
 ) {
+    val scope = rememberCoroutineScope()
+    val hold by rememberUpdatedState(onHold)
     val currentOnClick by rememberUpdatedState(onClick)
     var pressed by remember { mutableStateOf(false) }
 
@@ -781,12 +788,42 @@ internal fun ActionKeyBox(
             .background(if (pressed) pressedBackground else background)
             .pointerInput(Unit) {
                 awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false)
+                    val down = awaitFirstDown(requireUnconsumed = false)
                     pressed = true
-                    val up = waitForUpOrCancellation()
-                    pressed = false
-                    if (up != null) {
-                        currentOnClick()
+                    var held = false
+                    val timer = if (editing != null || hold != null) scope.launch {
+                        delay(450)
+                        held = true
+                        if (editing != null) editing.propose() else hold?.invoke()
+                    } else null
+                    try {
+                        if (editing == null) {
+                            if (waitForUpOrCancellation() != null && !held) currentOnClick()
+                        } else {
+                            var anchor = down.position
+                            var moved = false
+                            while (true) {
+                                val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                                if (change.isConsumed) break
+                                if (!change.pressed) {
+                                    if (moved) editing.release() else if (!held) currentOnClick()
+                                    break
+                                }
+                                val delta = change.position - anchor
+                                val dx = (delta.x / 26.dp.toPx()).toInt()
+                                val dy = (delta.y / 23.dp.toPx()).toInt()
+                                if (!held && (dx != 0 || dy != 0)) {
+                                    timer?.cancel()
+                                    moved = true
+                                    anchor = change.position
+                                    editing.move(dx, dy)
+                                    change.consume()
+                                }
+                            }
+                        }
+                    } finally {
+                        timer?.cancel()
+                        pressed = false
                     }
                 }
             },
