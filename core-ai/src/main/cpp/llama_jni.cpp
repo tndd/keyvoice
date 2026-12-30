@@ -39,6 +39,115 @@ std::string jstringToStdString(JNIEnv *env, jstring jstr) {
     return result;
 }
 
+std::string runCompletion(
+        LlamaSession *session,
+        const std::string &prompt,
+        jint maxTokens,
+        jfloat temperature,
+        const std::string &stopSeq,
+        const std::string &grammar) {
+    if (prompt.empty()) {
+        return "";
+    }
+
+    std::lock_guard<std::mutex> lock(session->mu);
+    llama_memory_clear(llama_get_memory(session->ctx), true);
+
+    const int n_prompt_max = session->n_ctx - 16;
+    std::vector<llama_token> tokens(static_cast<size_t>(n_prompt_max));
+    int n_tokens = llama_tokenize(
+            session->vocab,
+            prompt.c_str(),
+            static_cast<int32_t>(prompt.size()),
+            tokens.data(),
+            static_cast<int32_t>(tokens.size()),
+            true,
+            true);
+    if (n_tokens < 0) {
+        tokens.resize(static_cast<size_t>(-n_tokens));
+        n_tokens = llama_tokenize(
+                session->vocab,
+                prompt.c_str(),
+                static_cast<int32_t>(prompt.size()),
+                tokens.data(),
+                static_cast<int32_t>(tokens.size()),
+                true,
+                true);
+    }
+    if (n_tokens <= 0) {
+        return "";
+    }
+    if (n_tokens > n_prompt_max) {
+        n_tokens = n_prompt_max;
+    }
+    tokens.resize(static_cast<size_t>(n_tokens));
+
+    llama_batch promptBatch = llama_batch_get_one(tokens.data(), n_tokens);
+    if (llama_decode(session->ctx, promptBatch) != 0) {
+        LOGE("llama_decode failed for prompt");
+        return "";
+    }
+
+    llama_sampler_chain_params sparams = llama_sampler_chain_default_params();
+    llama_sampler *sampler = llama_sampler_chain_init(sparams);
+    if (!grammar.empty()) {
+        llama_sampler *grammarSampler = llama_sampler_init_grammar(
+                session->vocab,
+                grammar.c_str(),
+                "root");
+        if (grammarSampler != nullptr) {
+            llama_sampler_chain_add(sampler, grammarSampler);
+        } else {
+            LOGE("Failed to initialize GBNF grammar sampler");
+        }
+    }
+    if (temperature <= 0.01f) {
+        llama_sampler_chain_add(sampler, llama_sampler_init_greedy());
+    } else {
+        llama_sampler_chain_add(sampler, llama_sampler_init_top_k(20));
+        llama_sampler_chain_add(sampler, llama_sampler_init_top_p(0.9f, 1));
+        llama_sampler_chain_add(sampler, llama_sampler_init_temp(temperature));
+        llama_sampler_chain_add(sampler, llama_sampler_init_dist(42));
+    }
+
+    std::string output;
+    const int limit = std::max(1, std::min(static_cast<int>(maxTokens), session->n_ctx - n_tokens - 2));
+    char pieceBuf[256];
+
+    for (int step = 0; step < limit; ++step) {
+        llama_token nextToken = llama_sampler_sample(sampler, session->ctx, -1);
+        if (llama_vocab_is_eog(session->vocab, nextToken)) {
+            break;
+        }
+
+        int pieceLen = llama_token_to_piece(
+                session->vocab,
+                nextToken,
+                pieceBuf,
+                sizeof(pieceBuf) - 1,
+                0,
+                false);
+        if (pieceLen > 0) {
+            output.append(pieceBuf, static_cast<size_t>(pieceLen));
+            if (!stopSeq.empty()) {
+                auto pos = output.find(stopSeq);
+                if (pos != std::string::npos) {
+                    output.erase(pos);
+                    break;
+                }
+            }
+        }
+
+        llama_batch nextBatch = llama_batch_get_one(&nextToken, 1);
+        if (llama_decode(session->ctx, nextBatch) != 0) {
+            break;
+        }
+    }
+
+    llama_sampler_free(sampler);
+    return output;
+}
+
 } // namespace
 
 extern "C" {
@@ -109,96 +218,37 @@ Java_com_keyvoice_ai_llm_LlamaNative_nativeComplete(
         return env->NewStringUTF("");
     }
     auto *session = reinterpret_cast<LlamaSession *>(handle);
-    const std::string prompt = jstringToStdString(env, jPrompt);
-    const std::string stopSeq = jstringToStdString(env, jStopSeq);
-    if (prompt.empty()) {
+    const std::string output = runCompletion(
+            session,
+            jstringToStdString(env, jPrompt),
+            maxTokens,
+            temperature,
+            jstringToStdString(env, jStopSeq),
+            "");
+    return env->NewStringUTF(output.c_str());
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_keyvoice_ai_llm_LlamaNative_nativeCompleteWithGrammar(
+        JNIEnv *env,
+        jobject,
+        jlong handle,
+        jstring jPrompt,
+        jint maxTokens,
+        jfloat temperature,
+        jstring jStopSeq,
+        jstring jGrammar) {
+    if (handle == 0) {
         return env->NewStringUTF("");
     }
-
-    std::lock_guard<std::mutex> lock(session->mu);
-    llama_memory_clear(llama_get_memory(session->ctx), true);
-
-    const int n_prompt_max = session->n_ctx - 16;
-    std::vector<llama_token> tokens(static_cast<size_t>(n_prompt_max));
-    int n_tokens = llama_tokenize(
-            session->vocab,
-            prompt.c_str(),
-            static_cast<int32_t>(prompt.size()),
-            tokens.data(),
-            static_cast<int32_t>(tokens.size()),
-            true,
-            true);
-    if (n_tokens < 0) {
-        tokens.resize(static_cast<size_t>(-n_tokens));
-        n_tokens = llama_tokenize(
-                session->vocab,
-                prompt.c_str(),
-                static_cast<int32_t>(prompt.size()),
-                tokens.data(),
-                static_cast<int32_t>(tokens.size()),
-                true,
-                true);
-    }
-    if (n_tokens <= 0) {
-        return env->NewStringUTF("");
-    }
-    if (n_tokens > n_prompt_max) {
-        n_tokens = n_prompt_max;
-    }
-    tokens.resize(static_cast<size_t>(n_tokens));
-
-    llama_batch promptBatch = llama_batch_get_one(tokens.data(), n_tokens);
-    if (llama_decode(session->ctx, promptBatch) != 0) {
-        LOGE("llama_decode failed for prompt");
-        return env->NewStringUTF("");
-    }
-
-    llama_sampler_chain_params sparams = llama_sampler_chain_default_params();
-    llama_sampler *sampler = llama_sampler_chain_init(sparams);
-    if (temperature <= 0.01f) {
-        llama_sampler_chain_add(sampler, llama_sampler_init_greedy());
-    } else {
-        llama_sampler_chain_add(sampler, llama_sampler_init_top_k(20));
-        llama_sampler_chain_add(sampler, llama_sampler_init_top_p(0.9f, 1));
-        llama_sampler_chain_add(sampler, llama_sampler_init_temp(temperature));
-        llama_sampler_chain_add(sampler, llama_sampler_init_dist(42));
-    }
-
-    std::string output;
-    const int limit = std::max(1, std::min(static_cast<int>(maxTokens), session->n_ctx - n_tokens - 2));
-    char pieceBuf[256];
-
-    for (int step = 0; step < limit; ++step) {
-        llama_token nextToken = llama_sampler_sample(sampler, session->ctx, -1);
-        if (llama_vocab_is_eog(session->vocab, nextToken)) {
-            break;
-        }
-
-        int pieceLen = llama_token_to_piece(
-                session->vocab,
-                nextToken,
-                pieceBuf,
-                sizeof(pieceBuf) - 1,
-                0,
-                false);
-        if (pieceLen > 0) {
-            output.append(pieceBuf, static_cast<size_t>(pieceLen));
-            if (!stopSeq.empty()) {
-                auto pos = output.find(stopSeq);
-                if (pos != std::string::npos) {
-                    output.erase(pos);
-                    break;
-                }
-            }
-        }
-
-        llama_batch nextBatch = llama_batch_get_one(&nextToken, 1);
-        if (llama_decode(session->ctx, nextBatch) != 0) {
-            break;
-        }
-    }
-
-    llama_sampler_free(sampler);
+    auto *session = reinterpret_cast<LlamaSession *>(handle);
+    const std::string output = runCompletion(
+            session,
+            jstringToStdString(env, jPrompt),
+            maxTokens,
+            temperature,
+            jstringToStdString(env, jStopSeq),
+            jstringToStdString(env, jGrammar));
     return env->NewStringUTF(output.c_str());
 }
 

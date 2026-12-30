@@ -83,22 +83,24 @@ class LocalLlmEngine(
                     ?: return@withLock null
                 polishHandle = LlamaNative.nativeLoadModel(
                     modelPath = modelFile.absolutePath,
-                    nCtx = 512,
+                    nCtx = 768,
                     nThreads = nThreads,
                 )
                 if (polishHandle == 0L) return@withLock null
             }
 
             val prompt = buildPolishPrompt(rawTranscript)
-            val maxTokens = (rawTranscript.length * 2 + 24).coerceIn(32, 192)
-            val raw = LlamaNative.nativeComplete(
+            val grammar = buildPunctuationGrammar(rawTranscript)
+            val maxTokens = (rawTranscript.length * 2 + 32).coerceIn(48, 256)
+            val raw = LlamaNative.nativeCompleteWithGrammar(
                 handle = polishHandle,
                 prompt = prompt,
                 maxTokens = maxTokens,
-                temperature = 0.1f,
+                temperature = 0.0f,
                 stopSeq = "<|im_end|>",
+                grammar = grammar,
             )
-            // 例文を先頭行に復唱するモデルでは既知の例文だけを除外し、残りも本文照合に通す。
+            // 既知の例文復唱を除外し、残りは本文照合に通す。
             raw.trim().removePrefix(POLISH_EXAMPLE).trim().ifBlank { null }
         }
     }
@@ -158,12 +160,68 @@ class LocalLlmEngine(
 
         fun buildPolishPrompt(rawTranscript: String): String = buildString {
             append("<|im_start|>system\n")
-            append("次の文に句読点を付けてください。元の文字を変えず、出力は日本語の本文だけにしてください。<|im_end|>\n")
+            append("あなたは日本語音声文字起こしの句読点補完器です。")
+            append("元の文字は1文字も変えず、自然な位置に「、」と文末の「。」だけを補って本文のみを出力してください。<|im_end|>\n")
             append("<|im_start|>user\n明日は会議があります資料を持ってきてください<|im_end|>\n")
             append("<|im_start|>assistant\n$POLISH_EXAMPLE<|im_end|>\n")
+            append("<|im_start|>user\n今日は天気がいいので少し散歩してきました<|im_end|>\n")
+            append("<|im_start|>assistant\n今日は天気がいいので、少し散歩してきました。<|im_end|>\n")
+            append("<|im_start|>user\nはいわかりましたあとで連絡します<|im_end|>\n")
+            append("<|im_start|>assistant\nはい、わかりました。あとで連絡します。<|im_end|>\n")
             append("<|im_start|>user\n")
             append(rawTranscript)
             append("<|im_end|>\n<|im_start|>assistant\n")
+        }
+
+        /**
+         * 元の文字列を一切改変せず、許可された境界への「、」「。」挿入のみを許容する GBNF 文法を生成する。
+         * これにより小型 LLM の本文書き換え・説明文付加・例文復唱による不採用を根本的に防ぐ。
+         */
+        fun buildPunctuationGrammar(source: String): String {
+            if (source.isEmpty()) return ""
+            val punctChars = "、。！？!?…"
+            val sb = StringBuilder()
+            sb.append("p ::= \"、\" | \"。\"\n")
+            sb.append("endp ::= \"。\"\n")
+            sb.append("root ::= ")
+            var run = StringBuilder()
+            fun flushRun() {
+                if (run.isNotEmpty()) {
+                    sb.append('"')
+                    for (ch in run) {
+                        when (ch) {
+                            '\\' -> sb.append("\\\\")
+                            '"' -> sb.append("\\\"")
+                            '\n' -> sb.append("\\n")
+                            '\r' -> sb.append("\\r")
+                            '\t' -> sb.append("\\t")
+                            else -> sb.append(ch)
+                        }
+                    }
+                    sb.append("\" ")
+                    run = StringBuilder()
+                }
+            }
+            for (i in source.indices) {
+                val c = source[i]
+                run.append(c)
+                val next = source.getOrNull(i + 1)
+                if (next == null) {
+                    flushRun()
+                    if (c !in punctChars) {
+                        sb.append("endp?")
+                    }
+                } else {
+                    val canInsertPunct = c !in punctChars &&
+                        next !in punctChars &&
+                        !(c.code < 128 && next.code < 128)
+                    if (canInsertPunct) {
+                        flushRun()
+                        sb.append("p? ")
+                    }
+                }
+            }
+            return sb.toString().trimEnd()
         }
 
         private fun hiraganaToKatakana(text: String): String {

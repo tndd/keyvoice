@@ -10,7 +10,7 @@ class SpeechTextPostProcessor(
     suspend fun process(rawText: String, model: ModelId?): PolishResult {
         val cleaned = cleanByRules(rawText)
         if (model == null) return PolishResult(cleaned, "ルール整形")
-        val candidate = if (cleaned.length <= 140 && "<|" !in cleaned) {
+        val candidate = if (cleaned.length <= 200 && "<|" !in cleaned) {
             llmEngine?.polishSpeechWithLlm(cleaned, model)
         } else null
         val name = model.displayName.substringBefore(" (")
@@ -25,15 +25,16 @@ class SpeechTextPostProcessor(
             val text = candidate.trim().replace(spacesBetweenJapaneseRegex, "")
             var pos = 0
             var additions = 0
+            val maxAdditions = (source.length / 4 + 2).coerceAtLeast(2)
             for (c in text) {
                 if (source.getOrNull(pos) == c) {
                     pos++
                     continue
                 }
-                if (c !in "、。" || pos == 0 || ++additions > source.length / 5 + 1) return null
+                if (c !in "、。" || pos == 0 || ++additions > maxAdditions) return null
                 val before = source[pos - 1]
                 val after = source.getOrNull(pos)
-                if (before in "、。！？" || after != null && after in "、。！？") return null
+                if (before in "、。！？!?" || after != null && after in "、。！？!?") return null
                 if (before.code < 128 && after != null && after.code < 128) return null
             }
             return text.takeIf { pos == source.length && !Regex("[、。]{2}").containsMatchIn(it) }

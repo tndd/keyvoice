@@ -1,5 +1,7 @@
 package com.keyvoice.ai.asr
 
+import com.k2fsa.sherpa.onnx.EndpointConfig
+import com.k2fsa.sherpa.onnx.EndpointRule
 import com.k2fsa.sherpa.onnx.OfflineNemoEncDecCtcModelConfig
 import com.k2fsa.sherpa.onnx.OnlineModelConfig
 import com.k2fsa.sherpa.onnx.OnlineRecognizer
@@ -34,10 +36,26 @@ enum class MemoryPolicy(val idleUnloadMillis: Long, val label: String) {
     LOW_MEMORY(idleUnloadMillis = 0L, label = "省メモリ（終了時即解放）"),
 }
 
+/**
+ * 発話中の「間（無音ポーズ）」を自動で句点「。」へ変換するモード。
+ * リアルタイム音声認識（Nemotron）およびオフライン無音分割（Parakeet / Silero VAD）で利用する。
+ */
+enum class PausePunctuationMode(
+    val label: String,
+    val description: String,
+    val silenceSeconds: Float,
+) {
+    OFF("オフ", "間による自動句点を行わない", 0f),
+    SHORT("短め（0.65秒）", "短い息継ぎでも「。」で区切る", 0.65f),
+    STANDARD("標準（0.95秒）", "自然な間で「。」を自動挿入（推奨）", 0.95f),
+    LONG("長め（1.35秒）", "長めのポーズのときだけ「。」を挿入", 1.35f),
+}
+
 data class RecognitionPlan(
     val model: ModelId,
     val preview: Boolean = false,
     val useVad: Boolean = false,
+    val pausePunctuation: PausePunctuationMode = PausePunctuationMode.OFF,
 ) {
     init { require(model.isAsr) }
     val streaming get() = model == ModelId.NEMOTRON || preview
@@ -95,7 +113,24 @@ class SherpaOnnxAsrEngine(
                     ),
                     tokens = root.resolve("tokens.txt").path, numThreads = numThreads,
                 )
-                online = OnlineRecognizer(null, OnlineRecognizerConfig(modelConfig = config, enableEndpoint = false))
+                val endpointEnabled = plan.pausePunctuation != PausePunctuationMode.OFF
+                val endpointConfig = if (endpointEnabled) {
+                    EndpointConfig(
+                        rule1 = EndpointRule(mustContainNonSilence = false, minTrailingSilence = 3.5f, minUtteranceLength = 0f),
+                        rule2 = EndpointRule(mustContainNonSilence = true, minTrailingSilence = plan.pausePunctuation.silenceSeconds, minUtteranceLength = 0f),
+                        rule3 = EndpointRule(mustContainNonSilence = false, minTrailingSilence = 0f, minUtteranceLength = 25f),
+                    )
+                } else {
+                    EndpointConfig()
+                }
+                online = OnlineRecognizer(
+                    null,
+                    OnlineRecognizerConfig(
+                        modelConfig = config,
+                        endpointConfig = endpointConfig,
+                        enableEndpoint = endpointEnabled,
+                    ),
+                )
             }
             loaded = plan
         } catch (failure: Throwable) {
@@ -135,6 +170,8 @@ class SherpaOnnxAsrEngine(
                 val samples = FloatArray(16000 * 60)
                 var count = 0
                 val committed = mutableListOf<String>()
+                val liveCommitted = mutableListOf<String>()
+                val pausePunct = plan.pausePunctuation != PausePunctuationMode.OFF
                 var lastPreview = 0
                 suspend fun drainVad() {
                     val detector = vad ?: return
@@ -144,7 +181,10 @@ class SherpaOnnxAsrEngine(
                         detector.pop()
                         check(text.isNotBlank()) { "聞き取れない区間があります。発話区切りをオフにして再度お試しください。" }
                         committed.add(text)
-                        if (live == null) onPreview(committed.joinToString(""))
+                        if (live == null) {
+                            val previewText = if (pausePunct) buildPunctuatedSegments(committed) else committed.joinToString("")
+                            onPreview(previewText)
+                        }
                     }
                 }
                 for (chunk in audio) {
@@ -155,7 +195,17 @@ class SherpaOnnxAsrEngine(
                         stream.acceptWaveform(chunk, 16000)
                         while (live.isReady(stream)) {
                             live.decode(stream)
-                            onPreview(cleanAsrOutput(live.getResult(stream).text))
+                        }
+                        val currentText = cleanAsrOutput(live.getResult(stream).text)
+                        if (pausePunct && live.isEndpoint(stream)) {
+                            if (currentText.isNotBlank()) {
+                                liveCommitted.add(appendPeriodIfNeeded(currentText))
+                            }
+                            live.reset(stream)
+                            stream.setOption("language", "ja")
+                            onPreview(liveCommitted.joinToString(""))
+                        } else {
+                            onPreview((liveCommitted + currentText).filter { it.isNotBlank() }.joinToString(""))
                         }
                     } else if (plan.model == ModelId.MOONSHINE_BASE_JA && vad == null &&
                         count - lastPreview >= 19200) {
@@ -171,20 +221,37 @@ class SherpaOnnxAsrEngine(
                     stream.acceptWaveform(FloatArray(16000), 16000)
                     stream.inputFinished()
                     while (live.isReady(stream)) live.decode(stream)
-                    return@withLock cleanAsrOutput(live.getResult(stream).text)
+                    val tail = cleanAsrOutput(live.getResult(stream).text)
+                    val segments = (liveCommitted + tail).filter { it.isNotBlank() }
+                    return@withLock if (pausePunct) buildPunctuatedSegments(segments) else segments.joinToString("")
                 }
                 vad?.flush()
                 drainVad()
                 // 発話なしの判定後に全録音を渡すと、環境音から無関係な文章が生成される。
-                if (vad != null) return@withLock committed.joinToString("")
+                if (vad != null) {
+                    return@withLock if (pausePunct) buildPunctuatedSegments(committed) else committed.joinToString("")
+                }
                 val recording = samples.copyOf(count)
-                if (plan.model != ModelId.PARAKEET) return@withLock decode(recording)
-                val parts = splitOnLongPauses(recording)
+                if (plan.model != ModelId.PARAKEET) {
+                    val decoded = decode(recording)
+                    return@withLock if (pausePunct) appendPeriodIfNeeded(decoded) else decoded
+                }
+                val silenceSamples = if (pausePunct) {
+                    (16000f * plan.pausePunctuation.silenceSeconds).toInt().coerceAtLeast(8000)
+                } else {
+                    16000
+                }
+                val parts = splitOnLongPauses(recording, minSilenceSamples = silenceSamples)
                 val texts = parts.map {
                     currentCoroutineContext().ensureActive()
                     decode(it)
                 }
-                if (parts.size > 1 && texts.any { it.isBlank() }) decode(recording) else texts.joinToString("")
+                if (parts.size > 1 && texts.any { it.isBlank() }) {
+                    val decoded = decode(recording)
+                    if (pausePunct) appendPeriodIfNeeded(decoded) else decoded
+                } else {
+                    if (pausePunct) buildPunctuatedSegments(texts) else texts.joinToString("")
+                }
             } finally {
                 stream?.release()
             }
@@ -204,14 +271,37 @@ class SherpaOnnxAsrEngine(
     }
 
     companion object {
-        // Parakeet は長い無音を挟むと前半を落とす場合がある。音声を捨てず、約1秒以上の静音の中央で区切る。
-        internal fun splitOnLongPauses(samples: FloatArray): List<FloatArray> {
+        private const val TERMINAL_PUNCTUATION = "。！？!?…、,.：:"
+
+        /**
+         * セグメント末尾に句点「。」がなければ補完する。
+         */
+        fun appendPeriodIfNeeded(text: String): String {
+            val trimmed = text.trim()
+            if (trimmed.isEmpty()) return ""
+            return if (trimmed.last() in TERMINAL_PUNCTUATION) trimmed else "$trimmed。"
+        }
+
+        /**
+         * 間で区切られた発話セグメント群に句点「。」を補完して結合する。
+         */
+        fun buildPunctuatedSegments(segments: List<String>): String {
+            return segments
+                .mapNotNull { seg -> appendPeriodIfNeeded(seg).takeIf { it.isNotEmpty() } }
+                .joinToString("")
+        }
+
+        // Parakeet は長い無音を挟むと前半を落とす場合がある。音声を捨てず、一定以上の静音の中央で区切る。
+        internal fun splitOnLongPauses(
+            samples: FloatArray,
+            minSilenceSamples: Int = 16000,
+        ): List<FloatArray> {
             val result = mutableListOf<FloatArray>()
             var start = 0
             var lastSound = -1
             for (i in samples.indices) {
                 if (kotlin.math.abs(samples[i]) < 0.01f) continue
-                if (lastSound >= 0 && i - lastSound >= 16000) {
+                if (lastSound >= 0 && i - lastSound >= minSilenceSamples) {
                     val middle = (lastSound + i) / 2
                     result.add(samples.copyOfRange(start, middle))
                     start = middle

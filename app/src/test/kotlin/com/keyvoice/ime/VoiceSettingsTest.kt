@@ -1,5 +1,6 @@
 package com.keyvoice.ime
 
+import com.keyvoice.ai.asr.PausePunctuationMode
 import com.keyvoice.ai.asr.RecognitionPlan
 import com.keyvoice.ai.model.ModelId
 import com.keyvoice.ime.data.KeyVoiceSettings
@@ -13,6 +14,7 @@ class VoiceSettingsTest {
     fun oldInstallKeepsMoonshineAndStartsWithRawText() {
         val settings = KeyVoiceSettings()
         assertEquals(PolishMode.RAW, settings.polish)
+        assertEquals(PausePunctuationMode.STANDARD, settings.pausePunctuation)
         assertEquals(ModelId.MOONSHINE_BASE_JA, settings.recognitionPlan { true }?.model)
         assertNull(settings.recognitionPlan { it.isPolish })
     }
@@ -20,9 +22,17 @@ class VoiceSettingsTest {
     @Test
     fun unlockedPreviewAndFallbackDependOnCompleteModels() {
         val settings = KeyVoiceSettings(asr = ModelId.PARAKEET, preview = true)
-        assertEquals(RecognitionPlan(ModelId.PARAKEET), settings.recognitionPlan { it == ModelId.PARAKEET })
-        assertEquals(RecognitionPlan(ModelId.PARAKEET, preview = true, useVad = true),
-            settings.recognitionPlan { true })
-        assertEquals(RecognitionPlan(ModelId.NEMOTRON), settings.recognitionPlan { it == ModelId.NEMOTRON })
+        assertEquals(
+            RecognitionPlan(ModelId.PARAKEET, pausePunctuation = PausePunctuationMode.STANDARD),
+            settings.recognitionPlan { it == ModelId.PARAKEET },
+        )
+        assertEquals(
+            RecognitionPlan(ModelId.PARAKEET, preview = true, useVad = true, pausePunctuation = PausePunctuationMode.STANDARD),
+            settings.recognitionPlan { true },
+        )
+        assertEquals(
+            RecognitionPlan(ModelId.NEMOTRON, pausePunctuation = PausePunctuationMode.STANDARD),
+            settings.recognitionPlan { it == ModelId.NEMOTRON },
+        )
     }
 }
