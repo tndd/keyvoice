@@ -498,6 +498,22 @@ class ImeControllerTest {
     }
 
     @Test
+    fun compositionUndoRetainsOtherSegmentsAndSelection() = runTest {
+        val (c,b) = setup(false)
+        "かな".forEach(c::onFlickChar)
+        c.onDirectText("、")
+        c.onMoveCursor(-1)
+        c.onFlickChar('た')
+        c.onFlickChar('い')
+        c.undoComposition()
+        assertEquals("かなた、", b.composing)
+        c.undoComposition()
+        assertEquals("かな、", b.composing)
+        assertEquals(2, c.composingRegion().second)
+        assertTrue(b.committed.isEmpty())
+    }
+
+    @Test
     fun manualSurfaceAndInteriorEdits() = runTest {
         for (live in listOf(false, true)) {
             val (c,b) = setup(live)

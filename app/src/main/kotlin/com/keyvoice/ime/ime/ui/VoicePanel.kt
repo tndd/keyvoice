@@ -411,7 +411,7 @@ private fun ListeningWaveformHero(
                         .clip(CircleShape)
                         .background(
                             Brush.verticalGradient(
-                                listOf(colors.secondaryAccent, colors.secondaryAccent)
+                                listOf(androidx.compose.ui.graphics.Color(0xFFA8A5F8), colors.secondaryAccent)
                             )
                         )
                 )
@@ -478,7 +478,7 @@ private fun IdleMicOrbHero(
                     .clip(CircleShape)
                     .background(
                         if (asrReady) {
-                            Brush.linearGradient(listOf(colors.secondaryAccent, colors.secondaryAccent))
+                            Brush.linearGradient(listOf(androidx.compose.ui.graphics.Color(0xFFA8A5F8), colors.secondaryAccent))
                         } else {
                             Brush.linearGradient(listOf(colors.actionKey, colors.actionKey))
                         }

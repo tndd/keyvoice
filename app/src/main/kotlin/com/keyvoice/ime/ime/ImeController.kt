@@ -67,7 +67,35 @@ class ImeController(
     val uiState: StateFlow<ImeUiState> = _uiState.asStateFlow()
 
     var editorBridge: ImeEditorBridge? = null
-    private val session = CompositionSession()
+    private var session = CompositionSession()
+    private val undoSteps = ArrayDeque<Pair<CompositionSession, ImeUiState>>()
+
+    private fun checkpoint() {
+        val state = _uiState.value
+        if (state.isPasswordField) return
+        if (!state.hasComposing) undoSteps.clear()
+        undoSteps.addLast(session.snapshot() to state.copy(lastVoiceInsert = null, selectionReconvert = null))
+        if (undoSteps.size > 32) undoSteps.removeFirst()
+    }
+
+    internal fun composingRegion(): Pair<String, Int> {
+        val active = _uiState.value.displayComposing
+        return session.text(active) to (session.prefix.length + active.length)
+    }
+
+    fun undoComposition() {
+        val (before, old) = undoSteps.removeLastOrNull() ?: return
+        llmJob?.cancel()
+        session = before
+        _uiState.update {
+            it.copy(composingKana = old.composingKana, pendingRomaji = old.pendingRomaji,
+                rawRomajiBuffer = old.rawRomajiBuffer, candidates = old.candidates,
+                liveConvertedText = old.liveConvertedText, isCandidateCycling = old.isCandidateCycling,
+                userCycledCandidate = old.userCycledCandidate, selectedCandidateIndex = old.selectedCandidateIndex,
+                hasSegments = before.hasContext, isLlmThinking = false)
+        }
+        render(old.displayComposing)
+    }
     private var restore: Segment? = null
     private var learned: Segment? = null
     private var englishWord = ""
@@ -90,6 +118,8 @@ class ImeController(
 
     fun invalidateRecent() {
         restore = null
+        learned = null
+        englishWord = ""
         session.immediateSwipe = false
         clearSwipeState()
     }
@@ -238,6 +268,7 @@ class ImeController(
      * 手動選択した表記を未確定文に残して次の文節を開始する。
      */
     fun onFlickChar(ch: Char) {
+        checkpoint()
         dismissLastVoiceInsert()
         clearSelectionReconvert()
         var state = _uiState.value
@@ -262,11 +293,13 @@ class ImeController(
      * 「゛゜小」キーによる直前文字の濁点/半濁点/小書きトグル。
      */
     fun onCycleModifier() {
+        invalidateRecent()
         val state = _uiState.value
         if (state.composingKana.isEmpty()) return
         val last = state.composingKana.last()
         val toggled = KanaUtils.cycleModifier(last) ?: return
-        val nextKana = state.composingKana.take(state.composingKana.step(state.composingKana.length, -1)) + toggled
+        checkpoint()
+        val nextKana = state.composingKana.dropLast(1) + toggled
         updateComposingAndConvert(
             composingKana = nextKana,
             pendingRomaji = state.pendingRomaji,
@@ -298,7 +331,7 @@ class ImeController(
             return
         }
 
-        restore = null
+        checkpoint()
         if (state.isCandidateCycling || state.userCycledCandidate || session.swipe) {
             freeze()
             state = _uiState.value
@@ -332,6 +365,7 @@ class ImeController(
         val decoded = japaneseSwipeDecoder.decode(path, keyCenters, maxCandidates = 8)
         if (decoded.isEmpty()) return
 
+        checkpoint()
         restore = null
         freeze()
         session.swipe = true
@@ -436,6 +470,7 @@ class ImeController(
         clearSwipeState()
         restore = null
         val current = _uiState.value
+        if (current.hasComposing) checkpoint()
         if (current.isCandidateCycling || current.userCycledCandidate || session.swipe) freeze()
         val state = _uiState.value
         if (state.hasComposing && !state.isPasswordField) {
@@ -470,6 +505,7 @@ class ImeController(
             editorBridge?.replacePrecedingText(text.length, "")
             return
         }
+        checkpoint()
         freeze()
         if (!session.prefix.endsWith(text)) return
         session.eraseText(text.length)
@@ -512,6 +548,7 @@ class ImeController(
             return
         }
 
+        checkpoint()
         if (session.immediateSwipe) {
             session.swipe = false
             session.immediateSwipe = false
@@ -567,9 +604,10 @@ class ImeController(
     /**
      * 変換／スペースキー。
      * 通常変換・ライブ変換のいずれでも未確定中は候補を順番にサイクル表示し、
-     * Enter または次入力・候補タップで確定する（1位即確定による誤確定を防止）。
+     * Enter または候補タップで確定する（1位即確定による誤確定を防止）。
      */
     fun onSpace() {
+        if (_uiState.value.hasComposing) checkpoint()
         restore = null
         if (_uiState.value.displayComposing.isEmpty() && session.hasContext) {
             val previous = session.pop() ?: return
@@ -579,10 +617,7 @@ class ImeController(
         }
         val state = _uiState.value
         if (state.hasComposing) {
-            if (state.candidates.isEmpty()) {
-                commitCurrentComposing(explicitCommit = false)
-                return
-            }
+            if (state.candidates.isEmpty()) return
             val nextIndex = if (!isLiveModeActive(state) && !state.isCandidateCycling) {
                 0
             } else {
@@ -651,7 +686,7 @@ class ImeController(
         }
         llmJob?.cancel()
         val pending = state.trailing.takeUnless { candidate.text == state.rawRomajiBuffer }.orEmpty()
-        commitSegment(Segment(candidate.reading, candidate.text, session.swipe),
+        commitSegment(Segment(if (session.swipe) candidate.reading else state.lookupReading, candidate.text, session.swipe),
             state.allowLearning && candidate.source != CandidateSource.LITERAL)
         if (pending.isNotEmpty()) updateComposingAndConvert("", pending, pending)
     }
@@ -772,6 +807,11 @@ class ImeController(
         }
     }
 
+    fun discardComposition() {
+        invalidateRecent()
+        clearComposingInternal(commitToEditor = true)
+    }
+
     fun onEditorSelectionChanged(selectedText: String, leftContext: String = "", rightContext: String = "") =
         selection.onEditorSelectionChanged(selectedText, leftContext, rightContext)
 
@@ -815,12 +855,13 @@ class ImeController(
                 scope.launch { onPersistHistory() }
             }
         }
-        clearComposingInternal(commitToEditor = false)
+        clearComposingInternal(commitToEditor = true)
     }
 
     private fun clearComposingInternal(commitToEditor: Boolean) {
         llmJob?.cancel()
         session.reset()
+        undoSteps.clear()
         lastSwipeInsertedLength = 0
         lastSwipePrependedSpace = false
         if (!commitToEditor) {
@@ -897,7 +938,7 @@ class ImeController(
     }
 
     private fun precedingContext(state: ImeUiState): String {
-        val composing = state.displayComposing
+        val composing = session.prefix + state.displayComposing
         return editorBridge?.getPrecedingContext(32 + composing.length).orEmpty()
             .removeSuffix(composing).takeLast(32)
     }

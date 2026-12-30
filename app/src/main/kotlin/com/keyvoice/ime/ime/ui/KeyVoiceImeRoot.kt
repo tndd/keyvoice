@@ -196,6 +196,7 @@ fun KeyVoiceImeRoot(
                         }
                         showCandidateStrip -> {
                             OnDemandCandidateStrip(
+                                undo = undo,
                                 state = state,
                                 expanded = expanded,
                                 onToggle = { expanded = !expanded },
@@ -719,6 +720,7 @@ private fun PostVoicePolishStrip(
 
 @Composable
 private fun OnDemandCandidateStrip(
+    undo: () -> Unit,
     expanded: Boolean,
     onToggle: () -> Unit,
     state: ImeUiState,
@@ -801,6 +803,11 @@ private fun OnDemandCandidateStrip(
             }
         }
         if (state.candidates.isNotEmpty()) {
+            if (state.hasComposing) {
+                Box(Modifier.size(42.dp).clickable(onClick = undo), contentAlignment = Alignment.Center) {
+                    Text("↶", fontSize = 22.sp, color = KeyVoiceColors.textPrimary)
+                }
+            }
             Box(Modifier.size(42.dp).clickable(onClick = onToggle), contentAlignment = Alignment.Center) {
                 Icon(
                     if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,

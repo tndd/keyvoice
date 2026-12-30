@@ -29,6 +29,12 @@ internal class CompositionSession {
         immediateSwipe = false
     }
     fun pop() = left.removeLastOrNull()
+
+    fun snapshot(): CompositionSession = CompositionSession().also {
+        it.left.addAll(left)
+        it.right.addAll(right)
+        it.swipe = swipe
+    }
     fun reset() {
         left.clear()
         right.clear()
