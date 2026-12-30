@@ -11,12 +11,16 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -30,15 +34,19 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material3.Button
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -50,15 +58,19 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
@@ -72,6 +84,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -83,32 +96,56 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.keyvoice.ai.asr.MemoryPolicy
+import com.keyvoice.ai.asr.PausePunctuationMode
+import com.keyvoice.ai.model.ModelCategory
 import com.keyvoice.ai.model.ModelDownloadState
 import com.keyvoice.ai.model.ModelId
 import com.keyvoice.ime.data.KeyVoiceSettings
-import com.keyvoice.ime.data.PolishMode
 import com.keyvoice.ime.data.KeyboardLayoutMode
+import com.keyvoice.ime.data.PolishMode
 import com.keyvoice.ime.data.WideLayoutMode
 import kotlinx.coroutines.launch
 
-private val KeyVoiceDarkScheme = darkColorScheme(
-    primary = Color(0xFF38BDF8),
-    onPrimary = Color(0xFF0F172A),
-    secondary = Color(0xFF10B981),
-    background = Color(0xFF0B1120),
-    surface = Color(0xFF151F32),
-    surfaceVariant = Color(0xFF1E293B),
-    onBackground = Color(0xFFF8FAFC),
-    onSurface = Color(0xFFF8FAFC),
+/**
+ * アイコンの白基調＋ロイヤルブルー（#2E66E6）＋ソフトラベンダー（#7B78F2）に統一した商用ライトテーマ。
+ */
+private val KeyVoiceBrandLightScheme = lightColorScheme(
+    primary = Color(0xFF2E66E6),
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFFE8F0FF),
+    onPrimaryContainer = Color(0xFF1542B5),
+    secondary = Color(0xFF7B78F2),
+    onSecondary = Color(0xFFFFFFFF),
+    secondaryContainer = Color(0xFFEFEFFE),
+    onSecondaryContainer = Color(0xFF4744B8),
+    tertiary = Color(0xFF16A34A),
+    background = Color(0xFFF6F8FC),
+    onBackground = Color(0xFF0F172A),
+    surface = Color(0xFFFFFFFF),
+    onSurface = Color(0xFF0F172A),
+    surfaceVariant = Color(0xFFEEF2FA),
+    onSurfaceVariant = Color(0xFF52627A),
+    outline = Color(0xFFCBD6EA),
+    outlineVariant = Color(0xFFE3EAF6),
+    error = Color(0xFFDC2626),
+    onError = Color(0xFFFFFFFF),
 )
+
+private val SuccessBg = Color(0xFFE8F8EE)
+private val SuccessFg = Color(0xFF15803D)
+private val NeutralPillBg = Color(0xFFEEF2FA)
+private val WarningCardBg = Color(0xFFFFF8EB)
+private val WarningBorder = Color(0xFFF3D49A)
+private val WarningTitle = Color(0xFF92400E)
+private val WarningText = Color(0xFF78350F)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val app = application as KeyVoiceApp
         setContent {
-            MaterialTheme(colorScheme = KeyVoiceDarkScheme) {
-                KeyVoiceCompanionApp(app = app)
+            MaterialTheme(colorScheme = KeyVoiceBrandLightScheme) {
+                KeyVoiceMainScreen(app = app)
             }
         }
     }
@@ -116,15 +153,15 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun KeyVoiceCompanionApp(app: KeyVoiceApp) {
+private fun KeyVoiceMainScreen(app: KeyVoiceApp) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
 
     var selectedTab by remember { mutableIntStateOf(0) }
+    val settings by app.settingsRepository.settingsFlow.collectAsState(initial = KeyVoiceSettings())
     val modelStates by app.modelManager.states.collectAsState()
     val legacySenseVoiceSizeBytes by app.modelManager.legacySenseVoiceSizeBytes.collectAsState()
-    val settings by app.settingsRepository.settingsFlow.collectAsState(initial = KeyVoiceSettings())
 
     var imeEnabled by remember { mutableStateOf(isKeyVoiceEnabled(context)) }
     var imeSelected by remember { mutableStateOf(isKeyVoiceSelected(context)) }
@@ -146,8 +183,10 @@ private fun KeyVoiceCompanionApp(app: KeyVoiceApp) {
             if (event == Lifecycle.Event.ON_RESUME) {
                 imeEnabled = isKeyVoiceEnabled(context)
                 imeSelected = isKeyVoiceSelected(context)
-                micGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
-                    PackageManager.PERMISSION_GRANTED
+                micGranted = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.RECORD_AUDIO
+                ) == PackageManager.PERMISSION_GRANTED
                 app.modelManager.refreshStates()
             }
         }
@@ -156,52 +195,96 @@ private fun KeyVoiceCompanionApp(app: KeyVoiceApp) {
     }
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            TopAppBar(
-                title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(28.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(Color.White),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Image(
-                                painter = painterResource(id = R.drawable.ic_keyvoice_logo),
-                                contentDescription = "KeyVoice ロゴ",
-                                modifier = Modifier.size(21.dp),
-                            )
+            Column {
+                TopAppBar(
+                    title = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color.White)
+                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Image(
+                                    painter = painterResource(id = R.drawable.ic_keyvoice_logo),
+                                    contentDescription = "KeyVoice ロゴ",
+                                    modifier = Modifier.size(24.dp),
+                                )
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Column {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = "KeyVoice",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 19.sp,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.primaryContainer)
+                                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                                    ) {
+                                        Text(
+                                            text = "Offline AI",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                }
+                            }
                         }
-                        Spacer(Modifier.width(10.dp))
-                        Text("KeyVoice", fontWeight = FontWeight.Bold)
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                ),
-            )
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                    ),
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 1.dp)
+            }
         },
         bottomBar = {
-            NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                NavigationBarItem(
-                    selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
-                    icon = { Icon(Icons.Rounded.Home, contentDescription = "ホーム") },
-                    label = { Text("ホーム") },
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
-                    icon = { Icon(Icons.Rounded.Memory, contentDescription = "AIモデル") },
-                    label = { Text("AIモデル") },
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 2,
-                    onClick = { selectedTab = 2 },
-                    icon = { Icon(Icons.Rounded.Settings, contentDescription = "設定") },
-                    label = { Text("設定") },
-                )
+            Column {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 1.dp)
+                NavigationBar(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 0.dp,
+                ) {
+                    val navColors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = MaterialTheme.colorScheme.primary,
+                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    NavigationBarItem(
+                        selected = selectedTab == 0,
+                        onClick = { selectedTab = 0 },
+                        icon = { Icon(Icons.Rounded.Home, contentDescription = "ホーム") },
+                        label = { Text("ホーム", fontWeight = if (selectedTab == 0) FontWeight.SemiBold else FontWeight.Normal) },
+                        colors = navColors,
+                    )
+                    NavigationBarItem(
+                        selected = selectedTab == 1,
+                        onClick = { selectedTab = 1 },
+                        icon = { Icon(Icons.Rounded.Memory, contentDescription = "AIモデル") },
+                        label = { Text("AIモデル", fontWeight = if (selectedTab == 1) FontWeight.SemiBold else FontWeight.Normal) },
+                        colors = navColors,
+                    )
+                    NavigationBarItem(
+                        selected = selectedTab == 2,
+                        onClick = { selectedTab = 2 },
+                        icon = { Icon(Icons.Rounded.Settings, contentDescription = "設定") },
+                        label = { Text("設定", fontWeight = if (selectedTab == 2) FontWeight.SemiBold else FontWeight.Normal) },
+                        colors = navColors,
+                    )
+                }
             }
         },
     ) { innerPadding ->
@@ -212,6 +295,7 @@ private fun KeyVoiceCompanionApp(app: KeyVoiceApp) {
         ) {
             when (selectedTab) {
                 0 -> HomeAndTestTab(
+                    settings = settings,
                     imeEnabled = imeEnabled,
                     imeSelected = imeSelected,
                     micGranted = micGranted,
@@ -280,6 +364,7 @@ private fun KeyVoiceCompanionApp(app: KeyVoiceApp) {
 
 @Composable
 private fun HomeAndTestTab(
+    settings: KeyVoiceSettings,
     imeEnabled: Boolean,
     imeSelected: Boolean,
     micGranted: Boolean,
@@ -291,143 +376,214 @@ private fun HomeAndTestTab(
 ) {
     var testText by remember { mutableStateOf("") }
     var passwordTestText by remember { mutableStateOf("") }
-    val asrInstalled = modelStates.any { it.key.isAsr && it.value is ModelDownloadState.Installed }
+    val isInstalled: (ModelId) -> Boolean = { modelStates[it] is ModelDownloadState.Installed }
+    val asrInstalled = ModelId.entries.any { it.isAsr && isInstalled(it) }
+    val activePlan = settings.recognitionPlan(isInstalled)
+    val completedSteps = listOf(imeEnabled, imeSelected, micGranted, asrInstalled).count { it }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        // セットアップチェックリスト
-        Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            shape = RoundedCornerShape(16.dp),
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+        // セットアップ進捗カード
+        BrandCard {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = "クイックセットアップ",
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-                SetupCheckRow(
-                    title = "1. キーボードとして有効化",
-                    done = imeEnabled,
-                    actionLabel = if (imeEnabled) "有効済み" else "設定を開く",
-                    onClick = onOpenImeSettings,
-                )
-                SetupCheckRow(
-                    title = "2. 入力方法に KeyVoice を選択",
-                    done = imeSelected,
-                    actionLabel = if (imeSelected) "選択中" else "切替",
-                    onClick = onShowImePicker,
-                )
-                SetupCheckRow(
-                    title = "3. マイク権限を許可（ローカル音声用）",
-                    done = micGranted,
-                    actionLabel = if (micGranted) "許可済み" else "許可する",
-                    onClick = onRequestMic,
-                )
-                SetupCheckRow(
-                    title = "4. 音声認識モデルを1つ導入",
-                    done = asrInstalled,
-                    actionLabel = if (asrInstalled) "導入済み" else "モデル管理へ",
-                    onClick = onGoToModels,
-                )
+                Column {
+                    Text(
+                        text = "クイックセットアップ",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = if (completedSteps == 4) "すべての準備が完了しています" else "4ステップで完全オフライン入力を開始",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(if (completedSteps == 4) SuccessBg else MaterialTheme.colorScheme.primaryContainer)
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                ) {
+                    Text(
+                        text = "$completedSteps / 4",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (completedSteps == 4) SuccessFg else MaterialTheme.colorScheme.primary,
+                    )
+                }
             }
+
+            LinearProgressIndicator(
+                progress = { completedSteps / 4f },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .clip(CircleShape),
+                color = if (completedSteps == 4) SuccessFg else MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.surfaceVariant,
+            )
+
+            SetupCheckRow(
+                title = "キーボードとして有効化",
+                done = imeEnabled,
+                actionLabel = if (imeEnabled) "有効済み" else "設定を開く",
+                onClick = onOpenImeSettings,
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            SetupCheckRow(
+                title = "入力方法に KeyVoice を選択",
+                done = imeSelected,
+                actionLabel = if (imeSelected) "選択中" else "切り替える",
+                onClick = onShowImePicker,
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            SetupCheckRow(
+                title = "マイク権限を許可",
+                done = micGranted,
+                actionLabel = if (micGranted) "許可済み" else "許可する",
+                onClick = onRequestMic,
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            SetupCheckRow(
+                title = "音声認識モデルを導入",
+                done = asrInstalled,
+                actionLabel = if (asrInstalled) "導入済み" else "モデル管理",
+                onClick = onGoToModels,
+            )
         }
 
-        // ローカルAI構成サマリ
-        Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            shape = RoundedCornerShape(16.dp),
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+        // 現在の構成サマリ（区分別に一目で把握）
+        BrandCard {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "オンデバイス AI ステータス",
+                    text = "現在の AI 構成",
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Bold,
                 )
-                ModelId.entries.forEach { id ->
-                    val installed = modelStates[id] is ModelDownloadState.Installed
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(id.roleLabel, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                            Text(id.displayName, fontSize = 11.sp, color = Color(0xFF94A3B8))
-                        }
-                        StatusPill(installed = installed)
-                    }
+                TextButton(onClick = onGoToModels) {
+                    Text("管理・変更", fontSize = 13.sp)
+                    Icon(Icons.Rounded.ChevronRight, contentDescription = null, modifier = Modifier.size(16.dp))
                 }
             }
+
+            SummaryRow(
+                category = ModelCategory.ASR.title,
+                value = activePlan?.let { plan ->
+                    buildString {
+                        append(plan.model.displayName)
+                        if (plan.preview) append(" + 逐次表示")
+                    }
+                } ?: "未導入",
+                active = activePlan != null,
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            SummaryRow(
+                category = "間の自動句点「。」",
+                value = settings.pausePunctuation.label,
+                active = settings.pausePunctuation != PausePunctuationMode.OFF,
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            SummaryRow(
+                category = ModelCategory.SPEECH_POLISH.title,
+                value = settings.polish.label,
+                active = settings.polish != PolishMode.RAW,
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            SummaryRow(
+                category = ModelCategory.KEYBOARD_AI.title,
+                value = if (isInstalled(ModelId.ZENZ_V31_XSMALL)) {
+                    if (settings.enableZenzLlm) "zenz v3.1（有効）" else "zenz v3.1（オフ）"
+                } else {
+                    "未導入"
+                },
+                active = isInstalled(ModelId.ZENZ_V31_XSMALL) && settings.enableZenzLlm,
+            )
         }
 
         // インアプリ動作テストパッド
-        Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            shape = RoundedCornerShape(16.dp),
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+        BrandCard {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primaryContainer),
+                    contentAlignment = Alignment.Center,
+                ) {
                     Icon(
                         imageVector = Icons.Rounded.Keyboard,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(17.dp),
                     )
-                    Spacer(Modifier.width(8.dp))
-                    Text("動作テストパッド", fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 }
-                Text(
-                    text = "ライブ変換（打つそばからリアルタイム漢字変換）・曖昧変換（例:「ありがうと」「あろがとう」「きよう」）・ローカル音声入力をここで試せます。",
-                    fontSize = 12.sp,
-                    color = Color(0xFF94A3B8),
-                )
-                OutlinedTextField(
-                    value = testText,
-                    onValueChange = { testText = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("日本語・音声入力テスト欄") },
-                    minLines = 3,
-                    maxLines = 5,
-                )
-                OutlinedTextField(
-                    value = passwordTestText,
-                    onValueChange = { passwordTestText = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("パスワード欄テスト（AI・学習自動停止）") },
-                    visualTransformation = PasswordVisualTransformation(),
-                    singleLine = true,
-                )
-                if (testText.isNotEmpty() || passwordTestText.isNotEmpty()) {
-                    OutlinedButton(
-                        onClick = {
-                            testText = ""
-                            passwordTestText = ""
-                        },
-                        modifier = Modifier.align(Alignment.End),
-                    ) {
-                        Text("クリア")
-                    }
+                Spacer(Modifier.width(10.dp))
+                Column {
+                    Text("動作テストパッド", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = "フリック表示・長押し連続削除・英字スワイプ・ライブ変換・音声入力をすぐ試せます",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            OutlinedTextField(
+                value = testText,
+                onValueChange = { testText = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("日本語・英字・音声入力テスト") },
+                shape = RoundedCornerShape(12.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                    unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                ),
+                minLines = 3,
+                maxLines = 5,
+            )
+            OutlinedTextField(
+                value = passwordTestText,
+                onValueChange = { passwordTestText = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("パスワード欄（AI・学習・スワイプ自動停止）") },
+                shape = RoundedCornerShape(12.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                    unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                ),
+                visualTransformation = PasswordVisualTransformation(),
+                singleLine = true,
+            )
+            if (testText.isNotEmpty() || passwordTestText.isNotEmpty()) {
+                OutlinedButton(
+                    onClick = {
+                        testText = ""
+                        passwordTestText = ""
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.align(Alignment.End),
+                ) {
+                    Text("入力をクリア")
                 }
             }
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ModelsTab(
     modelStates: Map<ModelId, ModelDownloadState>,
@@ -439,117 +595,220 @@ private fun ModelsTab(
     settings: KeyVoiceSettings,
     onUpdate: ((KeyVoiceSettings) -> KeyVoiceSettings) -> Unit,
 ) {
+    fun installed(model: ModelId) = modelStates[model] is ModelDownloadState.Installed
+    val plan = settings.recognitionPlan(::installed)
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
+        // 音声入力のアクティブ設定カード
         Card(
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF172554)),
-            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+            shape = RoundedCornerShape(18.dp),
         ) {
             Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                fun installed(model: ModelId) = modelStates[model] is ModelDownloadState.Installed
-                val plan = settings.recognitionPlan(::installed)
-                Text("音声入力の構成", fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                Text(
-                    "まずは Parakeet JA 単体で試せます。下の一覧から追加すると選択肢が増えます。変更は次の録音から反映されます。",
-                    fontSize = 13.sp, color = Color(0xFFBFDBFE),
-                )
-                Text("確定に使うモデル", fontWeight = FontWeight.Bold)
-                if (plan == null) Text("音声認識モデルが未導入です", fontSize = 13.sp)
-                ModelId.entries.filter { it.isAsr && installed(it) }.forEach { model ->
-                    VoiceChoice(model.displayName, plan?.model == model) {
-                        onUpdate { it.copy(asr = model, preview = false) }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Mic,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    Column {
+                        Text("音声入力の構成", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Text(
+                            "選択した構成は次の録音からすぐ反映されます",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
+
+                // 1. 確定に使う音声認識モデル
+                SubsectionLabel("使用する音声認識モデル")
+                val installedAsr = ModelId.entries.filter { it.isAsr && installed(it) }
+                if (installedAsr.isEmpty()) {
+                    Text(
+                        "下の「音声認識」セクションからモデルを1つ以上ダウンロードしてください。",
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        installedAsr.forEach { model ->
+                            SelectableOptionTile(
+                                title = model.displayName,
+                                badge = model.roleLabel,
+                                selected = plan?.model == model,
+                                onClick = { onUpdate { it.copy(asr = model, preview = false) } },
+                            )
+                        }
+                    }
+                }
+
                 if (plan != null && plan.model != ModelId.NEMOTRON && installed(ModelId.NEMOTRON)) {
                     SwitchRow(
-                        title = "Nemotron で途中表示",
-                        subtitle = "録音終了時に選択したモデルで確定。2モデル分のメモリを使います。",
+                        title = "Nemotron でリアルタイム途中表示",
+                        subtitle = "録音中は Nemotron で逐次表示し、停止時に ${plan.model.displayName} で確定（2モデル分のメモリを使用）",
                         checked = plan.preview,
                         onCheckedChange = { value -> onUpdate { it.copy(preview = value) } },
                     )
                 }
                 if (plan != null && plan.model != ModelId.NEMOTRON && installed(ModelId.SILERO_VAD)) {
                     SwitchRow(
-                        title = "Silero VAD で発話を区切る",
-                        subtitle = "短い発話が抜ける場合はオフにして比較できます。",
+                        title = "Silero VAD で発話区間を検出",
+                        subtitle = "環境音による誤認識を抑制。短い語が抜ける場合はオフにして比較できます",
                         checked = plan.useVad,
                         onCheckedChange = { value -> onUpdate { it.copy(useVad = value) } },
                     )
                 }
-                HorizontalDivider()
-                Text("認識後の整形", fontWeight = FontWeight.Bold)
-                PolishMode.entries.filter { it.model == null || installed(it.model) }.forEach { mode ->
-                    VoiceChoice(mode.label, settings.polish == mode) {
-                        onUpdate { it.copy(polish = mode) }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                // 2. 間の自動句点「。」
+                SubsectionLabel("間（ポーズ）を自動で「。」に変換")
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    PausePunctuationMode.entries.forEach { mode ->
+                        ChoiceChipPill(
+                            label = mode.label,
+                            selected = settings.pausePunctuation == mode,
+                            onClick = { onUpdate { it.copy(pausePunctuation = mode) } },
+                        )
                     }
                 }
-                Text("ルールで余分な空白・フィラーを削除。LLM はさらに句読点の追加だけを許可します。", fontSize = 12.sp)
+                Text(
+                    text = settings.pausePunctuation.description + "（リアルタイム認識・無音分割の両方に対応）",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                // 3. 認識後のテキスト整形
+                SubsectionLabel("認識後のテキスト整形（句読点・フィラー）")
+                val availablePolish = PolishMode.entries.filter { it.model == null || installed(it.model) }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    availablePolish.forEach { mode ->
+                        ChoiceChipPill(
+                            label = mode.label,
+                            selected = settings.polish == mode,
+                            onClick = { onUpdate { it.copy(polish = mode) } },
+                        )
+                    }
+                }
+                Text(
+                    text = "ルールは余分な空白・フィラーを整理。LFM / Qwen は文法制約付きで原文を保ったまま「、」「。」を補完します。",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
 
-        if (settings.recognitionPlan { modelStates[it] is ModelDownloadState.Installed } != null) {
+        // 録音テスト・比較
+        if (plan != null) {
             VoiceComparison(settings.memoryPolicy)
         }
 
+        // 旧モデルクリーンアップ案内
         if (legacySenseVoiceSizeBytes > 0L) {
             val legacyMb = (legacySenseVoiceSizeBytes / (1024L * 1024L)).coerceAtLeast(1L)
             Card(
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF451A03)),
-                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = WarningCardBg),
+                border = BorderStroke(1.dp, WarningBorder),
+                shape = RoundedCornerShape(16.dp),
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(14.dp),
+                        .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
-                        text = "旧音声モデル（SenseVoice Small）が見つかりました",
+                        text = "旧音声モデル（SenseVoice Small）が残っています",
                         fontWeight = FontWeight.Bold,
                         fontSize = 14.sp,
-                        color = Color(0xFFFDE68A),
+                        color = WarningTitle,
                     )
                     Text(
-                        text = "旧バージョンの音声認識ファイルは不要です（約 ${legacyMb} MB）。削除して端末容量を解放できます。",
+                        text = "旧バージョンの不要なファイル（約 ${legacyMb} MB）を削除して空き容量を増やせます。",
                         fontSize = 12.sp,
-                        color = Color(0xFFFCD34D),
+                        color = WarningText,
                     )
-                    OutlinedButton(onClick = onDeleteLegacySenseVoice) {
-                        Text("旧モデルを削除（約 ${legacyMb} MB）", color = Color(0xFFFDE68A))
+                    OutlinedButton(
+                        onClick = onDeleteLegacySenseVoice,
+                        shape = RoundedCornerShape(10.dp),
+                    ) {
+                        Text("旧モデルを削除（約 ${legacyMb} MB）", color = WarningTitle)
                     }
                 }
             }
         }
 
-        ModelId.entries.forEach { model ->
-            val state = modelStates[model] ?: ModelDownloadState.NotInstalled
-            ModelCard(
-                model = model,
-                state = state,
-                onDownload = { onDownload(model) },
-                onImport = { onImport(model, it) },
-                onDelete = { onDelete(model) },
-            )
-        }
-    }
-}
+        // カテゴリ別に整理されたモデル一覧
+        ModelCategory.entries.forEach { category ->
+            val modelsInCategory = ModelId.entries.filter { it.category == category }
+            val installedCount = modelsInCategory.count { installed(it) }
+            val categoryIcon = when (category) {
+                ModelCategory.ASR -> Icons.Rounded.Mic
+                ModelCategory.VOICE_ASSIST -> Icons.Rounded.GraphicEq
+                ModelCategory.SPEECH_POLISH -> Icons.Rounded.AutoFixHigh
+                ModelCategory.KEYBOARD_AI -> Icons.Rounded.Keyboard
+            }
+            val accentColor = when (category) {
+                ModelCategory.ASR -> MaterialTheme.colorScheme.primary
+                ModelCategory.VOICE_ASSIST,
+                ModelCategory.SPEECH_POLISH,
+                ModelCategory.KEYBOARD_AI,
+                -> MaterialTheme.colorScheme.secondary
+            }
 
-@Composable
-private fun VoiceChoice(label: String, selected: Boolean, onSelect: () -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onSelect),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        RadioButton(selected = selected, onClick = null)
-        Text(label, modifier = Modifier.padding(12.dp), fontSize = 14.sp)
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                SectionHeader(
+                    icon = categoryIcon,
+                    title = category.title,
+                    subtitle = category.subtitle,
+                    trailingBadge = "${installedCount}/${modelsInCategory.size} 導入済み",
+                    accentColor = accentColor,
+                )
+
+                modelsInCategory.forEach { model ->
+                    val state = modelStates[model] ?: ModelDownloadState.NotInstalled
+                    ModelCard(
+                        model = model,
+                        state = state,
+                        accentColor = accentColor,
+                        onDownload = { onDownload(model) },
+                        onImport = { onImport(model, it) },
+                        onDelete = { onDelete(model) },
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -557,83 +816,125 @@ private fun VoiceChoice(label: String, selected: Boolean, onSelect: () -> Unit) 
 private fun ModelCard(
     model: ModelId,
     state: ModelDownloadState,
+    accentColor: Color,
     onDownload: () -> Unit,
     onImport: (android.net.Uri) -> Unit,
     onDelete: () -> Unit,
 ) {
+    val isInstalled = state is ModelDownloadState.Installed
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isInstalled) accentColor.copy(alpha = 0.35f) else MaterialTheme.colorScheme.outlineVariant,
+        ),
+        shape = RoundedCornerShape(16.dp),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+                verticalAlignment = Alignment.Top,
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = model.displayName,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(accentColor.copy(alpha = 0.12f))
+                                .padding(horizontal = 7.dp, vertical = 2.dp),
+                        ) {
+                            Text(
+                                text = model.roleLabel,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = accentColor,
+                            )
+                        }
+                    }
                     Text(
-                        text = model.roleLabel,
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                        text = model.displayName,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
+                        text = model.description,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                Spacer(Modifier.width(8.dp))
                 Text(
                     text = "約 ${model.approxSizeMb} MB",
-                    fontSize = 12.sp,
-                    color = Color(0xFF94A3B8),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
 
-            Text(
-                text = model.description,
-                fontSize = 12.sp,
-                color = Color(0xFFCBD5E1),
-            )
-
             when (state) {
                 is ModelDownloadState.Downloading -> {
-                    LinearProgressIndicator(
-                        progress = { state.progress },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Text(
-                        text = state.statusMessage,
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        LinearProgressIndicator(
+                            progress = { state.progress },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(CircleShape),
+                        )
+                        Text(
+                            text = state.statusMessage,
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
                 }
 
                 is ModelDownloadState.Installed -> {
-                    val mb = state.sizeBytes / (1024 * 1024)
+                    val mb = (state.sizeBytes / (1024 * 1024)).coerceAtLeast(1L)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(SuccessBg)
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             Icon(
                                 imageVector = Icons.Rounded.CheckCircle,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.secondary,
-                                modifier = Modifier.size(18.dp),
+                                tint = SuccessFg,
+                                modifier = Modifier.size(15.dp),
                             )
-                            Spacer(Modifier.width(6.dp))
-                            Text("導入済み (${mb} MB)", fontSize = 13.sp, color = MaterialTheme.colorScheme.secondary)
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                text = "導入済み (${mb} MB)",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = SuccessFg,
+                            )
                         }
                         IconButton(onClick = onDelete) {
-                            Icon(Icons.Rounded.Delete, contentDescription = "削除", tint = Color(0xFFF87171))
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = "削除",
+                                tint = MaterialTheme.colorScheme.error,
+                            )
                         }
                     }
                 }
@@ -642,33 +943,55 @@ private fun ModelCard(
                     Text(
                         text = "エラー: ${state.message}",
                         fontSize = 12.sp,
-                        color = Color(0xFFFCA5A5),
+                        color = MaterialTheme.colorScheme.error,
                     )
-                    FilledTonalButton(onClick = onDownload) {
-                        Text("再試行")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilledTonalButton(onClick = onDownload, shape = RoundedCornerShape(10.dp)) {
+                            Text("再試行")
+                        }
+                        ImportButtonIfSupported(model = model, onImport = onImport)
                     }
                 }
 
                 ModelDownloadState.NotInstalled -> {
-                    FilledTonalButton(onClick = onDownload) {
-                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("ダウンロード")
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        FilledTonalButton(onClick = onDownload, shape = RoundedCornerShape(10.dp)) {
+                            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("ダウンロード")
+                        }
+                        ImportButtonIfSupported(model = model, onImport = onImport)
                     }
-                }
-            }
-            if (model.sha256 != null && (state is ModelDownloadState.NotInstalled || state is ModelDownloadState.Error)) {
-                val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-                    if (uri != null) onImport(uri)
-                }
-                OutlinedButton(onClick = { picker.launch(arrayOf("*/*")) }) {
-                    Text(if (model.isArchiveTarBz2) "配布ファイルから導入 (.tar.bz2)" else "配布ファイルから導入 (.gguf)")
                 }
             }
         }
     }
 }
 
+@Composable
+private fun ImportButtonIfSupported(
+    model: ModelId,
+    onImport: (android.net.Uri) -> Unit,
+) {
+    if (model.sha256 == null) return
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) onImport(uri)
+    }
+    OutlinedButton(
+        onClick = { picker.launch(arrayOf("*/*")) },
+        shape = RoundedCornerShape(10.dp),
+    ) {
+        Text(
+            text = if (model.isArchiveTarBz2) "ファイル導入" else "GGUF導入",
+            fontSize = 12.sp,
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SettingsTab(
     settings: KeyVoiceSettings,
@@ -679,128 +1002,354 @@ private fun SettingsTab(
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
-        Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            shape = RoundedCornerShape(16.dp),
-        ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("AI・変換機能", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+        // 1. キーボード入力
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            SectionHeader(
+                icon = Icons.Rounded.Keyboard,
+                title = "キーボード入力",
+                subtitle = "変換・スワイプ・学習の動作を設定",
+                accentColor = MaterialTheme.colorScheme.primary,
+            )
+            BrandCard {
                 SwitchRow(
-                    title = "ライブ変換（macOS 風リアルタイム入力）",
-                    subtitle = "変換キーを押さずに打鍵しながら自動で漢字仮名交じり文へ変換（LIVEチップから即ひらがな戻し可能）",
+                    title = "ライブ変換（macOS 風リアルタイム変換）",
+                    subtitle = "打鍵しながら自動で漢字仮名交じり文へ変換。LIVEチップから即ひらがな戻し可能",
                     checked = settings.enableLiveConversion,
                     onCheckedChange = { v -> onUpdate { it.copy(enableLiveConversion = v) } },
                 )
-                HorizontalDivider(color = Color(0xFF334155))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 SwitchRow(
-                    title = "曖昧入力・Typo候補を表示（曖）",
-                    subtitle = "フリック誤爆・濁点/小書き抜け・文字転置・ローマ字Typoを従来候補と併用",
+                    title = "英字スワイプ入力（Glide Typing）",
+                    subtitle = "ABC モードでキー上をなぞって英単語を連続入力・候補バーから差し替え可能",
+                    checked = settings.enableEnglishSwipe,
+                    onCheckedChange = { v -> onUpdate { it.copy(enableEnglishSwipe = v) } },
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                SwitchRow(
+                    title = "曖昧入力・Typo 候補を表示（曖）",
+                    subtitle = "フリック誤爆・濁点抜け・文字転置・ローマ字 Typo を従来候補と併用",
                     checked = settings.enableFuzzyTyping,
                     onCheckedChange = { v -> onUpdate { it.copy(enableFuzzyTyping = v) } },
                 )
-                HorizontalDivider(color = Color(0xFF334155))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 SwitchRow(
-                    title = "ローカルLLMかな漢字変換（zenz）",
-                    subtitle = "文脈を考慮した変換候補を非同期でマージ（AIバッジ）",
+                    title = "ローカル LLM かな漢字変換（zenz）",
+                    subtitle = "直前の文脈を踏まえた変換候補を非同期で追加（AIバッジ）",
                     checked = settings.enableZenzLlm,
                     onCheckedChange = { v -> onUpdate { it.copy(enableZenzLlm = v) } },
                 )
-                HorizontalDivider(color = Color(0xFF334155))
+            }
+        }
+
+        // 2. 音声入力
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            SectionHeader(
+                icon = Icons.Rounded.Mic,
+                title = "音声入力",
+                subtitle = "起動動作とリアルタイム句点ルールを設定",
+                accentColor = MaterialTheme.colorScheme.primary,
+            )
+            BrandCard {
                 SwitchRow(
                     title = "音声入力モードを優先起動",
-                    subtitle = "キーボード起動時に最初から音声パネルを開く",
+                    subtitle = "キーボードを開いたときに最初からローカル音声パネルを表示",
                     checked = settings.startInVoiceMode,
                     onCheckedChange = { v -> onUpdate { it.copy(startInVoiceMode = v) } },
                 )
-                HorizontalDivider(color = Color(0xFF334155))
-                SwitchRow(
-                    title = "キー触覚フィードバック",
-                    subtitle = "打鍵時に軽いバイブレーションを返す",
-                    checked = settings.hapticFeedback,
-                    onCheckedChange = { v -> onUpdate { it.copy(hapticFeedback = v) } },
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                SubsectionLabel("間（ポーズ）を自動で「。」に変換")
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    PausePunctuationMode.entries.forEach { mode ->
+                        ChoiceChipPill(
+                            label = mode.label,
+                            selected = settings.pausePunctuation == mode,
+                            onClick = { onUpdate { it.copy(pausePunctuation = mode) } },
+                        )
+                    }
+                }
+                Text(
+                    text = settings.pausePunctuation.description,
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
 
-        Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            shape = RoundedCornerShape(16.dp),
-        ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Z Fold 7 ワイド画面レイアウト（>= 600dp）", fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                WideLayoutMode.entries.forEach { mode ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onUpdate { it.copy(wideLayout = mode) } }
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RadioButton(
-                            selected = settings.wideLayout == mode,
-                            onClick = { onUpdate { it.copy(wideLayout = mode) } },
-                        )
-                        Column {
-                            Text(mode.label, fontSize = 14.sp)
-                            Text(mode.description, fontSize = 11.sp, color = Color(0xFF94A3B8))
-                        }
-                    }
-                }
-            }
-        }
-
-        Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            shape = RoundedCornerShape(16.dp),
-        ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("音声モデルのメモリ保持ポリシー", fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                MemoryPolicy.entries.forEach { policy ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onUpdate { it.copy(memoryPolicy = policy) } }
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RadioButton(
-                            selected = settings.memoryPolicy == policy,
-                            onClick = { onUpdate { it.copy(memoryPolicy = policy) } },
-                        )
-                        Text(policy.label, fontSize = 14.sp)
-                    }
-                }
-            }
-        }
-
-        Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            shape = RoundedCornerShape(16.dp),
-        ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("デフォルトキーボード配列", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        // 3. レイアウト・外観・操作感
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            SectionHeader(
+                icon = Icons.Rounded.Tune,
+                title = "レイアウト・操作感",
+                subtitle = "キーボード外観は端末のライト／ダーク設定に自動追従します",
+                accentColor = MaterialTheme.colorScheme.secondary,
+            )
+            BrandCard {
+                SwitchRow(
+                    title = "キー触覚フィードバック",
+                    subtitle = "打鍵・スワイプ・フリック確定時に軽いバイブレーションを返す",
+                    checked = settings.hapticFeedback,
+                    onCheckedChange = { v -> onUpdate { it.copy(hapticFeedback = v) } },
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                SubsectionLabel("デフォルトキーボード配列")
                 listOf(
                     KeyboardLayoutMode.FLICK_12KEY,
                     KeyboardLayoutMode.QWERTY_JP,
                     KeyboardLayoutMode.QWERTY_EN,
                 ).forEach { layout ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onUpdate { it.copy(defaultLayout = layout) } }
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RadioButton(
-                            selected = settings.defaultLayout == layout,
-                            onClick = { onUpdate { it.copy(defaultLayout = layout) } },
-                        )
-                        Text(layout.label, fontSize = 14.sp)
-                    }
+                    RadioOptionRow(
+                        title = layout.label,
+                        subtitle = null,
+                        selected = settings.defaultLayout == layout,
+                        onClick = { onUpdate { it.copy(defaultLayout = layout) } },
+                    )
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                SubsectionLabel("ワイド画面レイアウト（Z Fold 等 >= 600dp）")
+                WideLayoutMode.entries.forEach { mode ->
+                    RadioOptionRow(
+                        title = mode.label,
+                        subtitle = mode.description,
+                        selected = settings.wideLayout == mode,
+                        onClick = { onUpdate { it.copy(wideLayout = mode) } },
+                    )
                 }
             }
+        }
+
+        // 4. パフォーマンス・メモリ
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            SectionHeader(
+                icon = Icons.Rounded.Memory,
+                title = "パフォーマンス・メモリ",
+                subtitle = "音声モデルの常駐時間とメモリ解放タイミングを調整",
+                accentColor = MaterialTheme.colorScheme.secondary,
+            )
+            BrandCard {
+                MemoryPolicy.entries.forEach { policy ->
+                    RadioOptionRow(
+                        title = policy.label,
+                        subtitle = null,
+                        selected = settings.memoryPolicy == policy,
+                        onClick = { onUpdate { it.copy(memoryPolicy = policy) } },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BrandCard(
+    content: @Composable () -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shape = RoundedCornerShape(18.dp),
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            content()
+        }
+    }
+}
+
+@Composable
+private fun SectionHeader(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    accentColor: Color,
+    trailingBadge: String? = null,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(accentColor.copy(alpha = 0.12f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = accentColor,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+            Column {
+                Text(
+                    text = title,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onBackground,
+                )
+                Text(
+                    text = subtitle,
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        if (trailingBadge != null) {
+            Spacer(Modifier.width(8.dp))
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .padding(horizontal = 9.dp, vertical = 3.dp),
+            ) {
+                Text(
+                    text = trailingBadge,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SubsectionLabel(text: String) {
+    Text(
+        text = text,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurface,
+    )
+}
+
+@Composable
+private fun SelectableOptionTile(
+    title: String,
+    badge: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(12.dp)
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .clickable(onClick = onClick),
+        shape = shape,
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+        border = BorderStroke(
+            width = if (selected) 1.25.dp else 1.dp,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+        ),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                RadioButton(selected = selected, onClick = null)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = title,
+                    fontSize = 14.sp,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface)
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+            ) {
+                Text(
+                    text = badge,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChoiceChipPill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(10.dp)
+    Box(
+        modifier = Modifier
+            .clip(shape)
+            .background(if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)
+            .border(
+                width = 1.dp,
+                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                shape = shape,
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+    ) {
+        Text(
+            text = label,
+            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+        )
+    }
+}
+
+@Composable
+private fun SummaryRow(
+    category: String,
+    value: String,
+    active: Boolean,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = category,
+            fontSize = 13.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Box(
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(if (active) MaterialTheme.colorScheme.primaryContainer else NeutralPillBg)
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+        ) {
+            Text(
+                text = value,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
@@ -824,33 +1373,71 @@ private fun SetupCheckRow(
             Icon(
                 imageVector = if (done) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
                 contentDescription = null,
-                tint = if (done) MaterialTheme.colorScheme.secondary else Color(0xFF64748B),
+                tint = if (done) SuccessFg else MaterialTheme.colorScheme.outline,
                 modifier = Modifier.size(20.dp),
             )
-            Spacer(Modifier.width(8.dp))
-            Text(title, fontSize = 13.sp)
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = title,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
         }
         Spacer(Modifier.width(8.dp))
-        FilledTonalButton(onClick = onClick) {
-            Text(actionLabel, fontSize = 12.sp)
+        if (done) {
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(SuccessBg)
+                    .clickable(onClick = onClick)
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+            ) {
+                Text(actionLabel, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = SuccessFg)
+            }
+        } else {
+            FilledTonalButton(
+                onClick = onClick,
+                shape = RoundedCornerShape(10.dp),
+            ) {
+                Text(actionLabel, fontSize = 12.sp)
+            }
         }
     }
 }
 
 @Composable
-private fun StatusPill(installed: Boolean) {
-    Box(
+private fun RadioOptionRow(
+    title: String,
+    subtitle: String?,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
         modifier = Modifier
-            .clip(CircleShape)
-            .background(if (installed) Color(0xFF064E3B) else Color(0xFF334155))
-            .padding(horizontal = 10.dp, vertical = 4.dp),
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text = if (installed) "導入済み" else "未導入",
-            color = if (installed) Color(0xFF6EE7B7) else Color(0xFFCBD5E1),
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Bold,
-        )
+        RadioButton(selected = selected, onClick = null)
+        Spacer(Modifier.width(8.dp))
+        Column {
+            Text(
+                text = title,
+                fontSize = 14.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            if (subtitle != null) {
+                Text(
+                    text = subtitle,
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
     }
 }
 
@@ -867,8 +1454,18 @@ private fun SwitchRow(
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(title, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-            Text(subtitle, fontSize = 11.sp, color = Color(0xFF94A3B8))
+            Text(
+                text = title,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = subtitle,
+                fontSize = 11.sp,
+                lineHeight = 15.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
