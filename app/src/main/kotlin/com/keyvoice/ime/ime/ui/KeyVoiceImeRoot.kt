@@ -1,6 +1,7 @@
 package com.keyvoice.ime.ime.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -35,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.keyvoice.converter.Candidate
 import com.keyvoice.converter.CandidateSource
+import com.keyvoice.converter.SwipePoint
 import com.keyvoice.ime.data.KeyboardLayoutMode
 import com.keyvoice.ime.data.WideLayoutMode
 import com.keyvoice.ime.ime.ImeUiState
@@ -42,15 +44,16 @@ import com.keyvoice.ime.ime.InputMode
 
 /**
  * KeyVoice IME のルートコンポーザブル。
- * 上部：ハイブリッド候補バー（従来 + 曖昧「曖」 + ローカルLLM「AI」）＋常設マイクボタン
- * 本体：音声パネル / 12キーフリック / QWERTY / Z Fold 7 ワイド画面レイアウト
+ * 端末のライト／ダークテーマに自動追従し、アイコン準拠のロイヤルブルー＆ラベンダー差し色を適用する。
  */
 @Composable
 fun KeyVoiceImeRoot(
     state: ImeUiState,
+    darkTheme: Boolean,
     onFlickChar: (Char) -> Unit,
     onCycleModifier: () -> Unit,
     onQwertyChar: (Char) -> Unit,
+    onEnglishSwipe: (path: List<SwipePoint>, keyCenters: Map<Char, SwipePoint>) -> Unit,
     onDirectText: (String) -> Unit,
     onBackspace: () -> Unit,
     onSpace: () -> Unit,
@@ -68,50 +71,92 @@ fun KeyVoiceImeRoot(
     onSwitchToNextIme: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(KeyVoiceColors.Background)
-            .navigationBarsPadding(),
-    ) {
-        TopCandidateAndToolBar(
-            state = state,
-            onSelectCandidate = onSelectCandidate,
-            onRevertLiveToHiragana = onRevertLiveToHiragana,
-            onSwitchLayout = onSwitchLayout,
-            onToggleVoiceMode = onToggleVoiceMode,
-            onOpenSettings = onOpenSettings,
-        )
+    KeyVoiceImeTheme(darkTheme = darkTheme) {
+        val colors = KeyVoiceColors
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(colors.background)
+                .navigationBarsPadding(),
+        ) {
+            HorizontalDivider(color = colors.divider, thickness = 1.dp)
 
-        HorizontalDivider(color = KeyVoiceColors.Divider, thickness = 1.dp)
+            TopCandidateAndToolBar(
+                state = state,
+                onSelectCandidate = onSelectCandidate,
+                onRevertLiveToHiragana = onRevertLiveToHiragana,
+                onSwitchLayout = onSwitchLayout,
+                onToggleVoiceMode = onToggleVoiceMode,
+                onOpenSettings = onOpenSettings,
+            )
 
-        when {
-            state.inputMode == InputMode.VOICE -> {
-                VoicePanel(
-                    voiceState = state.voiceState,
-                    asrReady = state.asrReady,
-                    isDockMode = false,
-                    onStartVoice = onStartVoice,
-                    onStopVoice = onStopVoice,
-                    onCancelVoice = onCancelVoice,
-                    onCommitText = onCommitVoiceText,
-                    onBackToKeyboard = onToggleVoiceMode,
-                    onOpenSettings = onOpenSettings,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(236.dp),
-                )
-            }
+            HorizontalDivider(color = colors.divider, thickness = 1.dp)
 
-            // Z Fold 7 ワイド画面: 左 12キーフリック ＋ 右 常時音声ドック
-            state.isWideScreen &&
-                state.wideLayoutMode == WideLayoutMode.FLICK_WITH_VOICE_DOCK &&
+            when {
+                state.inputMode == InputMode.VOICE -> {
+                    VoicePanel(
+                        voiceState = state.voiceState,
+                        asrReady = state.asrReady,
+                        isDockMode = false,
+                        onStartVoice = onStartVoice,
+                        onStopVoice = onStopVoice,
+                        onCancelVoice = onCancelVoice,
+                        onCommitText = onCommitVoiceText,
+                        onBackToKeyboard = onToggleVoiceMode,
+                        onOpenSettings = onOpenSettings,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(242.dp),
+                    )
+                }
+
+                // Z Fold 7 ワイド画面: 左 12キーフリック ＋ 右 常時音声ドック
+                state.isWideScreen &&
+                    state.wideLayoutMode == WideLayoutMode.FLICK_WITH_VOICE_DOCK &&
+                    state.layoutMode == KeyboardLayoutMode.FLICK_12KEY -> {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(244.dp),
+                    ) {
+                        FlickKeyboard(
+                            hasComposing = state.hasComposing,
+                            onFlickChar = onFlickChar,
+                            onDirectText = onDirectText,
+                            onCycleModifier = onCycleModifier,
+                            onBackspace = onBackspace,
+                            onSpace = onSpace,
+                            onEnter = onEnter,
+                            onCycleLayout = onCycleLayout,
+                            onSwitchSymbols = { onSwitchLayout(KeyboardLayoutMode.SYMBOLS) },
+                            onToggleVoice = onStartVoice,
+                            onSwitchToNextIme = onSwitchToNextIme,
+                            modifier = Modifier.weight(1.35f),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .width(1.dp)
+                                .height(244.dp)
+                                .background(colors.divider)
+                        )
+                        VoicePanel(
+                            voiceState = state.voiceState,
+                            asrReady = state.asrReady,
+                            isDockMode = true,
+                            onStartVoice = onStartVoice,
+                            onStopVoice = onStopVoice,
+                            onCancelVoice = onCancelVoice,
+                            onCommitText = onCommitVoiceText,
+                            onBackToKeyboard = {},
+                            onOpenSettings = onOpenSettings,
+                            modifier = Modifier
+                                .weight(0.95f)
+                                .height(244.dp),
+                        )
+                    }
+                }
+
                 state.layoutMode == KeyboardLayoutMode.FLICK_12KEY -> {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(238.dp),
-                ) {
                     FlickKeyboard(
                         hasComposing = state.hasComposing,
                         onFlickChar = onFlickChar,
@@ -122,76 +167,41 @@ fun KeyVoiceImeRoot(
                         onEnter = onEnter,
                         onCycleLayout = onCycleLayout,
                         onSwitchSymbols = { onSwitchLayout(KeyboardLayoutMode.SYMBOLS) },
-                        onToggleVoice = onStartVoice,
+                        onToggleVoice = onToggleVoiceMode,
                         onSwitchToNextIme = onSwitchToNextIme,
-                        modifier = Modifier.weight(1.35f),
-                    )
-                    Box(
-                        modifier = Modifier
-                            .width(1.dp)
-                            .height(238.dp)
-                            .background(KeyVoiceColors.Divider)
-                    )
-                    VoicePanel(
-                        voiceState = state.voiceState,
-                        asrReady = state.asrReady,
-                        isDockMode = true,
-                        onStartVoice = onStartVoice,
-                        onStopVoice = onStopVoice,
-                        onCancelVoice = onCancelVoice,
-                        onCommitText = onCommitVoiceText,
-                        onBackToKeyboard = {},
-                        onOpenSettings = onOpenSettings,
-                        modifier = Modifier
-                            .weight(0.95f)
-                            .height(238.dp),
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
-            }
 
-            state.layoutMode == KeyboardLayoutMode.FLICK_12KEY -> {
-                FlickKeyboard(
-                    hasComposing = state.hasComposing,
-                    onFlickChar = onFlickChar,
-                    onDirectText = onDirectText,
-                    onCycleModifier = onCycleModifier,
-                    onBackspace = onBackspace,
-                    onSpace = onSpace,
-                    onEnter = onEnter,
-                    onCycleLayout = onCycleLayout,
-                    onSwitchSymbols = { onSwitchLayout(KeyboardLayoutMode.SYMBOLS) },
-                    onToggleVoice = onToggleVoiceMode,
-                    onSwitchToNextIme = onSwitchToNextIme,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-
-            else -> {
-                val useSplit = state.isWideScreen && state.wideLayoutMode == WideLayoutMode.SPLIT_QWERTY
-                QwertyKeyboard(
-                    layoutMode = state.layoutMode,
-                    splitMode = useSplit,
-                    shiftActive = state.shiftActive,
-                    hasComposing = state.hasComposing,
-                    onQwertyChar = onQwertyChar,
-                    onDirectText = onDirectText,
-                    onBackspace = onBackspace,
-                    onSpace = onSpace,
-                    onEnter = onEnter,
-                    onShift = onShift,
-                    onCycleLayout = onCycleLayout,
-                    onToggleSymbols = {
-                        val next = if (state.layoutMode == KeyboardLayoutMode.SYMBOLS) {
-                            KeyboardLayoutMode.QWERTY_JP
-                        } else {
-                            KeyboardLayoutMode.SYMBOLS
-                        }
-                        onSwitchLayout(next)
-                    },
-                    onToggleVoice = onToggleVoiceMode,
-                    onSwitchToNextIme = onSwitchToNextIme,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                else -> {
+                    val useSplit = state.isWideScreen && state.wideLayoutMode == WideLayoutMode.SPLIT_QWERTY
+                    QwertyKeyboard(
+                        layoutMode = state.layoutMode,
+                        splitMode = useSplit,
+                        shiftActive = state.shiftActive,
+                        hasComposing = state.hasComposing,
+                        englishSwipeEnabled = state.isEnglishSwipeEnabled,
+                        onQwertyChar = onQwertyChar,
+                        onEnglishSwipe = onEnglishSwipe,
+                        onDirectText = onDirectText,
+                        onBackspace = onBackspace,
+                        onSpace = onSpace,
+                        onEnter = onEnter,
+                        onShift = onShift,
+                        onCycleLayout = onCycleLayout,
+                        onToggleSymbols = {
+                            val next = if (state.layoutMode == KeyboardLayoutMode.SYMBOLS) {
+                                KeyboardLayoutMode.QWERTY_JP
+                            } else {
+                                KeyboardLayoutMode.SYMBOLS
+                            }
+                            onSwitchLayout(next)
+                        },
+                        onToggleVoice = onToggleVoiceMode,
+                        onSwitchToNextIme = onSwitchToNextIme,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             }
         }
     }
@@ -206,19 +216,20 @@ private fun TopCandidateAndToolBar(
     onToggleVoiceMode: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
+    val colors = KeyVoiceColors
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .height(46.dp)
-            .background(KeyVoiceColors.SurfaceBar)
-            .padding(horizontal = 6.dp),
+            .background(colors.surfaceBar)
+            .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (state.candidates.isNotEmpty() && state.inputMode == InputMode.KEYBOARD) {
             LazyRow(
                 modifier = Modifier.weight(1f),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                contentPadding = PaddingValues(horizontal = 4.dp),
+                contentPadding = PaddingValues(horizontal = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (state.isLiveConversionEnabled && state.composingKana.length >= 2) {
@@ -226,21 +237,22 @@ private fun TopCandidateAndToolBar(
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(Color(0xFF065F46))
+                                .background(colors.livePillBg)
+                                .border(0.75.dp, colors.primaryAccent.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
                                 .clickable { onRevertLiveToHiragana() }
-                                .padding(horizontal = 7.dp, vertical = 5.dp),
+                                .padding(horizontal = 8.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
                                 text = "LIVE",
-                                color = Color(0xFF6EE7B7),
+                                color = colors.livePillTag,
                                 fontSize = 9.sp,
                                 fontWeight = FontWeight.Bold,
                             )
                             Spacer(Modifier.width(4.dp))
                             Text(
                                 text = state.composingKana,
-                                color = Color.White,
+                                color = colors.livePillText,
                                 fontSize = 11.sp,
                             )
                         }
@@ -250,7 +262,7 @@ private fun TopCandidateAndToolBar(
                     item(key = "llm_thinking") {
                         Text(
                             text = "AI…",
-                            color = KeyVoiceColors.PrimaryAccent,
+                            color = colors.primaryAccent,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(horizontal = 4.dp),
@@ -263,7 +275,7 @@ private fun TopCandidateAndToolBar(
                 ) { (index, candidate) ->
                     CandidateChip(
                         candidate = candidate,
-                        selected = state.isLiveConversionEnabled && index == state.selectedCandidateIndex,
+                        selected = index == state.selectedCandidateIndex && (state.isLiveConversionEnabled || !state.hasComposing),
                         onClick = { onSelectCandidate(candidate) },
                     )
                 }
@@ -273,7 +285,7 @@ private fun TopCandidateAndToolBar(
             Row(
                 modifier = Modifier.weight(1f),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 ModePill(
                     label = "かな12",
@@ -301,7 +313,7 @@ private fun TopCandidateAndToolBar(
                     Icon(
                         imageVector = Icons.Rounded.Settings,
                         contentDescription = "設定",
-                        tint = KeyVoiceColors.TextSecondary,
+                        tint = colors.textSecondary,
                         modifier = Modifier.size(18.dp),
                     )
                 }
@@ -310,13 +322,13 @@ private fun TopCandidateAndToolBar(
 
         Spacer(Modifier.width(6.dp))
 
-        // 右端の常設ローカル音声切替ボタン（本丸アクセス）
+        // 右端の常設ローカル音声切替ボタン（アイコンのロイヤルブルー）
         Box(
             modifier = Modifier
                 .size(34.dp)
                 .clip(CircleShape)
                 .background(
-                    if (state.inputMode == InputMode.VOICE) KeyVoiceColors.VoiceActive else KeyVoiceColors.PrimaryAccent
+                    if (state.inputMode == InputMode.VOICE) colors.voiceActive else colors.primaryAccent
                 )
                 .clickable { onToggleVoiceMode() },
             contentAlignment = Alignment.Center,
@@ -324,7 +336,7 @@ private fun TopCandidateAndToolBar(
             Icon(
                 imageVector = if (state.inputMode == InputMode.VOICE) Icons.Rounded.Keyboard else Icons.Rounded.Mic,
                 contentDescription = "ローカル音声切替",
-                tint = Color(0xFF0F172A),
+                tint = colors.onPrimaryAccent,
                 modifier = Modifier.size(19.dp),
             )
         }
@@ -337,10 +349,17 @@ private fun CandidateChip(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
+    val colors = KeyVoiceColors
+    val shape = RoundedCornerShape(9.dp)
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(if (selected) KeyVoiceColors.ActionKey else KeyVoiceColors.KeyBackground)
+            .clip(shape)
+            .background(if (selected) colors.primaryContainer else colors.keyBackground)
+            .border(
+                width = 0.75.dp,
+                color = if (selected) colors.primaryAccent.copy(alpha = 0.45f) else colors.keyBorder,
+                shape = shape,
+            )
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -352,9 +371,9 @@ private fun CandidateChip(
                     .clip(RoundedCornerShape(4.dp))
                     .background(
                         if (candidate.source == CandidateSource.LOCAL_LLM) {
-                            KeyVoiceColors.BadgeAiBg
+                            colors.badgeAiBg
                         } else {
-                            KeyVoiceColors.BadgeFuzzyBg
+                            colors.badgeFuzzyBg
                         }
                     )
                     .padding(horizontal = 4.dp, vertical = 1.dp),
@@ -370,9 +389,9 @@ private fun CandidateChip(
         }
         Text(
             text = candidate.text,
-            color = KeyVoiceColors.TextPrimary,
+            color = if (selected) colors.primaryAccent else colors.textPrimary,
             fontSize = 15.sp,
-            fontWeight = if (candidate.source == CandidateSource.LOCAL_LLM) FontWeight.Bold else FontWeight.Normal,
+            fontWeight = if (selected || candidate.source == CandidateSource.LOCAL_LLM) FontWeight.SemiBold else FontWeight.Normal,
         )
     }
 }
@@ -383,18 +402,19 @@ private fun ModePill(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
+    val colors = KeyVoiceColors
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(14.dp))
-            .background(if (selected) KeyVoiceColors.ActionKey else Color.Transparent)
+            .background(if (selected) colors.primaryContainer else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(horizontal = 9.dp, vertical = 5.dp),
+            .padding(horizontal = 10.dp, vertical = 5.dp),
     ) {
         Text(
             text = label,
-            color = if (selected) KeyVoiceColors.PrimaryAccent else KeyVoiceColors.TextSecondary,
+            color = if (selected) colors.primaryAccent else colors.textSecondary,
             fontSize = 12.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
         )
     }
 }
