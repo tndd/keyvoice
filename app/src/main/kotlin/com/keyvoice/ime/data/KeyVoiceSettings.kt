@@ -31,7 +31,7 @@ enum class KeyboardHeightLevel(val percent: Int, val label: String) {
     val scale: Float get() = percent / 100f
 
     companion object {
-        const val MIN_PERCENT = 75
+        const val MIN_PERCENT = 62
         const val MAX_PERCENT = 135
         const val DEFAULT_PERCENT = 100
         fun clampPercent(percent: Int): Int = percent.coerceIn(MIN_PERCENT, MAX_PERCENT)
@@ -69,7 +69,12 @@ data class KeyVoiceSettings(
     val defaultLayout: KeyboardLayoutMode = KeyboardLayoutMode.FLICK_12KEY,
     val wideLayout: WideLayoutMode = WideLayoutMode.FLICK_WITH_VOICE_DOCK,
     val keyboardHeight: KeyboardHeightLevel = KeyboardHeightLevel.STANDARD,
-    val flickDistanceDp: Int = 26,
+    val flickDistanceDp: Int = 20,
+    val dialDiameter: Int = 114,
+    val dialOpacity: Int = 100,
+    val dialDistance: Int = 100,
+    val separateScreens: Boolean = false,
+    val screen: String = "",
     val keyboardHeightPercent: Int = KeyboardHeightLevel.DEFAULT_PERCENT,
     val startInVoiceMode: Boolean = false,
     val hapticFeedback: Boolean = true,

@@ -194,6 +194,15 @@ fun SettingsTab(
                     onCheckedChange = { v -> onUpdate { it.copy(hapticFeedback = v) } },
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                if (settings.screen.isNotEmpty()) {
+                    SwitchRow(
+                        title = "Fold の画面別設定",
+                        subtitle = if (!settings.separateScreens) "共通設定を使用中" else
+                            if (settings.screen == "inner") "内側画面を編集中" else "カバー画面を編集中",
+                        checked = settings.separateScreens,
+                        onCheckedChange = { enabled -> onUpdate { it.copy(separateScreens = enabled) } },
+                    )
+                }
                 var distance by remember(settings.flickDistanceDp) {
                     mutableFloatStateOf(settings.flickDistanceDp.toFloat())
                 }
@@ -209,6 +218,14 @@ fun SettingsTab(
                     },
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                SubsectionLabel("フリックガイド（0.5秒後に表示）")
+                DialAdjuster("直径", settings.dialDiameter, 90..156, "dp") { n -> onUpdate { it.copy(dialDiameter = n) } }
+                DialAdjuster("背景の不透明度", settings.dialOpacity, 45..100, "%") { n -> onUpdate { it.copy(dialOpacity = n) } }
+                DialAdjuster("表示距離（1段 = 100%）", settings.dialDistance, 50..180, "%") { n -> onUpdate { it.copy(dialDistance = n) } }
+                com.keyvoice.ime.ime.ui.DialPreview(settings)
+                androidx.compose.material3.TextButton(onClick = {
+                    onUpdate { it.copy(dialDiameter = 114, dialOpacity = 100, dialDistance = 100) }
+                }) { Text("ガイドを標準に戻す") }
                 SubsectionLabel("キーボードの縦幅（高さ）")
                 KeyboardHeightAdjuster(
                     currentPercent = settings.keyboardHeightPercent,
@@ -264,7 +281,7 @@ fun SettingsTab(
     }
 }
 
-private const val KEY_ROW_BASE_HEIGHT_DP = 54f
+private const val KEY_ROW_BASE_HEIGHT_DP = 64.8f
 private const val KEY_ROW_COUNT = 4
 private const val KEY_VERTICAL_INSETS_DP = 30f // 上下padding(6*2) + 行間(6*3)
 private const val SCALABLE_KEYS_HEIGHT_DP = KEY_ROW_BASE_HEIGHT_DP * KEY_ROW_COUNT
@@ -645,4 +662,13 @@ private fun KeyboardPreviewKeysGrid(
             }
         }
     }
+}
+
+@Composable
+private fun DialAdjuster(label: String, value: Int, range: IntRange, unit: String, save: (Int) -> Unit) {
+    var draft by remember(value) { mutableFloatStateOf(value.toFloat()) }
+    SubsectionLabel("$label　${draft.roundToInt()} $unit")
+    Slider(value = draft, onValueChange = { draft = it },
+        valueRange = range.first.toFloat()..range.last.toFloat(),
+        onValueChangeFinished = { save(draft.roundToInt()) })
 }

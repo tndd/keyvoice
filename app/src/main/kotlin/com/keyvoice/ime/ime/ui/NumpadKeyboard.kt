@@ -52,7 +52,7 @@ fun NumpadKeyboard(
     heightScale: Float,
     onDirectText: (String) -> Unit,
     onBackspace: () -> Unit,
-    onMoveCursor: (Int) -> Unit,
+    onMoveCursor: (Int, Boolean) -> Unit,
     onSpace: () -> Unit,
     onEnter: () -> Unit,
     onBackToKana: () -> Unit,
@@ -87,7 +87,7 @@ fun NumpadKeyboard(
                         Icon(
                             imageVector = KeyVoiceIcons.VoiceWave,
                             contentDescription = "音声入力",
-                            tint = colors.textPrimary,
+                            tint = colors.secondaryAccent,
                             modifier = Modifier.size(22.dp),
                         )
                     }
@@ -100,7 +100,7 @@ fun NumpadKeyboard(
                             imageVector = Icons.Rounded.ArrowLeft,
                             contentDescription = "カーソル左",
                             tint = colors.textPrimary,
-                            modifier = Modifier.size(26.dp),
+                            modifier = Modifier.size(38.dp),
                         )
                     }
 
@@ -170,7 +170,7 @@ fun NumpadKeyboard(
                             imageVector = Icons.Rounded.ArrowRight,
                             contentDescription = "カーソル右",
                             tint = colors.textPrimary,
-                            modifier = Modifier.size(26.dp),
+                            modifier = Modifier.size(38.dp),
                         )
                     }
 

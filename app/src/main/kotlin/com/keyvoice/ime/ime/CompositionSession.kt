@@ -58,6 +58,11 @@ internal class CompositionSession {
     fun erase(count: Int) {
         var end = prefix.length
         repeat(count) { end = prefix.step(end, -1) }
+        eraseText(prefix.length - end)
+    }
+
+    fun eraseText(length: Int) {
+        val end = prefix.length - length
         val after = right.toList()
         move(end)
         right.clear()

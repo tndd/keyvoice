@@ -12,13 +12,46 @@ import com.keyvoice.ai.llm.SpeechPolishStyle
 import com.keyvoice.ai.model.ModelId
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlin.math.roundToInt
+
+internal fun migrateHeight(raw: Int, migrated: Boolean): Int =
+    KeyboardHeightLevel.clampPercent(if (migrated || raw == 100) raw else (raw / 1.2f).roundToInt())
+
+// ウィンドウ幅は分割表示でも変化する。対応端末の物理パネルの縦横比のみ使用する。
+internal fun panel(model: String, width: Int, height: Int): String {
+    if (!model.startsWith("SM-F966") || minOf(width, height) <= 0) return ""
+    val ratio = minOf(width, height).toFloat() / maxOf(width, height)
+    return when {
+        ratio < 0.56f -> "cover"
+        ratio > 0.75f -> "inner"
+        else -> ""
+    }
+}
 
 private val Context.keyVoiceDataStore by preferencesDataStore(name = "keyvoice_settings")
 
 class SettingsRepository(private val context: Context) {
 
+    private val currentPanel = MutableStateFlow("")
+    init {
+        val manager = context.getSystemService(android.hardware.display.DisplayManager::class.java)
+        fun refresh() {
+            val mode = manager.getDisplay(android.view.Display.DEFAULT_DISPLAY)?.mode
+            currentPanel.value = if (mode == null) "" else panel(android.os.Build.MODEL, mode.physicalWidth, mode.physicalHeight)
+        }
+        refresh()
+        manager.registerDisplayListener(object : android.hardware.display.DisplayManager.DisplayListener {
+            override fun onDisplayAdded(id: Int) = refresh()
+            override fun onDisplayRemoved(id: Int) = refresh()
+            override fun onDisplayChanged(id: Int) = refresh()
+        }, android.os.Handler(android.os.Looper.getMainLooper()))
+    }
+
     private object Keys {
+        val NEW_SCALE = booleanPreferencesKey("height_scale_v2")
+        val SEPARATE = booleanPreferencesKey("separate_panels")
         val ENABLE_LIVE_CONVERSION = booleanPreferencesKey("enable_live_conversion_v2")
         val ENABLE_FUZZY = booleanPreferencesKey("enable_fuzzy")
         val ENABLE_ZENZ_LLM = booleanPreferencesKey("enable_zenz_llm")
@@ -41,15 +74,19 @@ class SettingsRepository(private val context: Context) {
         val USER_HISTORY = stringPreferencesKey("user_history_tsv")
     }
 
-    val settingsFlow: Flow<KeyVoiceSettings> = context.keyVoiceDataStore.data.map(::readSettings)
+    val settingsFlow: Flow<KeyVoiceSettings> = context.keyVoiceDataStore.data.combine(currentPanel) { prefs, screen -> readSettings(prefs, screen) }
 
-    private fun readSettings(prefs: androidx.datastore.preferences.core.Preferences): KeyVoiceSettings {
+    private fun readSettings(prefs: androidx.datastore.preferences.core.Preferences, screen: String): KeyVoiceSettings {
+        val migrated = prefs[Keys.NEW_SCALE] == true
+        val separate = prefs[Keys.SEPARATE] == true
+        val prefix = if (separate && screen.isNotEmpty()) screen + "_" else ""
+        fun number(key: String, fallback: Int) = prefs[intPreferencesKey(prefix + key)]
+            ?: prefs[intPreferencesKey(key)] ?: fallback
         val legacyHeight = prefs[Keys.KEYBOARD_HEIGHT]
             ?.let { runCatching { KeyboardHeightLevel.valueOf(it) }.getOrNull() }
             ?: KeyboardHeightLevel.STANDARD
-        val heightPercent = KeyboardHeightLevel.clampPercent(
-            prefs[Keys.KEYBOARD_HEIGHT_PERCENT] ?: legacyHeight.percent
-        )
+        val heightPercent = migrateHeight(number(Keys.KEYBOARD_HEIGHT_PERCENT.name, legacyHeight.percent), migrated)
+        val distance = number(Keys.FLICK_DISTANCE.name, 20)
         return KeyVoiceSettings(
             enableLiveConversion = prefs[Keys.ENABLE_LIVE_CONVERSION] ?: false,
             enableFuzzyTyping = prefs[Keys.ENABLE_FUZZY] ?: true,
@@ -69,14 +106,19 @@ class SettingsRepository(private val context: Context) {
             memoryPolicy = prefs[Keys.MEMORY_POLICY]
                 ?.let { runCatching { MemoryPolicy.valueOf(it) }.getOrNull() }
                 ?: MemoryPolicy.KEEP_WARM_FOLD,
-            defaultLayout = prefs[Keys.DEFAULT_LAYOUT]
+            defaultLayout = (prefs[stringPreferencesKey(prefix + Keys.DEFAULT_LAYOUT.name)] ?: prefs[Keys.DEFAULT_LAYOUT])
                 ?.let { runCatching { KeyboardLayoutMode.valueOf(it) }.getOrNull() }
                 ?: KeyboardLayoutMode.FLICK_12KEY,
             wideLayout = prefs[Keys.WIDE_LAYOUT]
                 ?.let { runCatching { WideLayoutMode.valueOf(it) }.getOrNull() }
                 ?: WideLayoutMode.FLICK_WITH_VOICE_DOCK,
             keyboardHeight = legacyHeight,
-            flickDistanceDp = (prefs[Keys.FLICK_DISTANCE] ?: 26).coerceIn(10, 42),
+            flickDistanceDp = if (!migrated && distance == 26) 20 else distance.coerceIn(10, 42),
+            dialDiameter = number("diameter", 114).coerceIn(90, 156),
+            dialOpacity = number("opacity", 100).coerceIn(45, 100),
+            dialDistance = number("distance", 100).coerceIn(50, 180),
+            screen = screen,
+            separateScreens = separate,
             keyboardHeightPercent = heightPercent,
             startInVoiceMode = prefs[Keys.START_IN_VOICE_MODE] ?: false,
             hapticFeedback = prefs[Keys.HAPTIC_FEEDBACK] ?: true,
@@ -84,8 +126,28 @@ class SettingsRepository(private val context: Context) {
     }
 
     suspend fun update(transform: (KeyVoiceSettings) -> KeyVoiceSettings) {
+        val screen = currentPanel.value
         context.keyVoiceDataStore.edit { prefs ->
-            val updated = transform(readSettings(prefs))
+            val previous = readSettings(prefs, screen)
+            val updated = transform(previous)
+            fun save(prefix: String, value: KeyVoiceSettings) {
+                prefs[stringPreferencesKey(prefix + Keys.DEFAULT_LAYOUT.name)] = value.defaultLayout.name
+                prefs[intPreferencesKey(prefix + Keys.FLICK_DISTANCE.name)] = value.flickDistanceDp
+                prefs[intPreferencesKey(prefix + Keys.KEYBOARD_HEIGHT_PERCENT.name)] = KeyboardHeightLevel.clampPercent(value.keyboardHeightPercent)
+                prefs[intPreferencesKey(prefix + "diameter")] = value.dialDiameter
+                prefs[intPreferencesKey(prefix + "opacity")] = value.dialOpacity
+                prefs[intPreferencesKey(prefix + "distance")] = value.dialDistance
+            }
+            if (updated.separateScreens && !previous.separateScreens) {
+                save("", previous)
+                for (key in listOf("inner_", "cover_")) {
+                    if (prefs[intPreferencesKey(key + "diameter")] == null) save(key, previous)
+                }
+            } else if (updated.separateScreens == previous.separateScreens) {
+                save(if (updated.separateScreens && screen.isNotEmpty()) screen + "_" else "", updated)
+            }
+            prefs[Keys.NEW_SCALE] = true
+            prefs[Keys.SEPARATE] = updated.separateScreens
             prefs[Keys.ENABLE_LIVE_CONVERSION] = updated.enableLiveConversion
             prefs[Keys.ENABLE_FUZZY] = updated.enableFuzzyTyping
             prefs[Keys.ENABLE_ZENZ_LLM] = updated.enableZenzLlm
@@ -98,11 +160,8 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.PREVIEW] = updated.preview
             prefs[Keys.PAUSE_PUNCTUATION] = updated.pausePunctuation.name
             prefs[Keys.MEMORY_POLICY] = updated.memoryPolicy.name
-            prefs[Keys.DEFAULT_LAYOUT] = updated.defaultLayout.name
             prefs[Keys.WIDE_LAYOUT] = updated.wideLayout.name
             prefs[Keys.KEYBOARD_HEIGHT] = updated.keyboardHeight.name
-            prefs[Keys.FLICK_DISTANCE] = updated.flickDistanceDp
-            prefs[Keys.KEYBOARD_HEIGHT_PERCENT] = KeyboardHeightLevel.clampPercent(updated.keyboardHeightPercent)
             prefs[Keys.START_IN_VOICE_MODE] = updated.startInVoiceMode
             prefs[Keys.HAPTIC_FEEDBACK] = updated.hapticFeedback
         }

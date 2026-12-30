@@ -445,7 +445,7 @@ fun QwertyKeyboard(
                 Icon(
                     imageVector = KeyVoiceIcons.VoiceWave,
                     contentDescription = "音声入力",
-                    tint = colors.textPrimary,
+                    tint = colors.secondaryAccent,
                     modifier = Modifier.size(20.dp),
                 )
             }

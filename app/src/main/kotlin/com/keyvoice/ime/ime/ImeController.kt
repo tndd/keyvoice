@@ -108,6 +108,10 @@ class ImeController(
             state.copy(
                 wideLayoutMode = settings.wideLayout,
                 flickDistanceDp = settings.flickDistanceDp,
+                dialDiameter = settings.dialDiameter,
+                dialOpacity = settings.dialOpacity,
+                dialDistance = settings.dialDistance,
+                haptics = settings.hapticFeedback,
                 keyboardHeightScale = settings.keyboardHeightScale,
                 isLiveConversionEnabled = settings.enableLiveConversion && !state.isPasswordField,
                 isEnglishSwipeEnabled = settings.enableEnglishSwipe && !state.isPasswordField,
@@ -439,6 +443,34 @@ class ImeController(
             commitCurrentComposing(explicitCommit = state.isCandidateCycling || state.userCycledCandidate)
         }
         editorBridge?.commitText(text)
+    }
+
+    private fun deletionSource(): String {
+        val state = _uiState.value
+        if (state.isPasswordField || editorBridge?.selected()?.isNotEmpty() == true) return ""
+        return if (state.hasComposing) session.prefix + state.displayComposing
+            else editorBridge?.getPrecedingContext(1024).orEmpty()
+    }
+
+    fun previewDelete(count: Int): String {
+        val source = deletionSource()
+        var start = source.length
+        repeat(count) { start = source.step(start, -1) }
+        return source.substring(start)
+    }
+
+    fun deleteRange(text: String) {
+        if (text.isEmpty() || !deletionSource().endsWith(text)) return
+        invalidateRecent()
+        if (!_uiState.value.hasComposing) {
+            editorBridge?.replacePrecedingText(text.length, "")
+            return
+        }
+        freeze()
+        if (!session.prefix.endsWith(text)) return
+        session.eraseText(text.length)
+        _uiState.update { it.copy(hasSegments = session.hasContext) }
+        render("")
     }
 
     fun onBackspace(ordinary: Boolean = false) {
