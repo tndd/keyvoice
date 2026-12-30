@@ -114,7 +114,7 @@ class ImeController(
         isNumericOnly: Boolean = false,
         allowLearning: Boolean = true,
     ) {
-        clearComposingInternal(commitToEditor = false)
+        clearComposingInternal(commitToEditor = true)
         dismissLastVoiceInsert()
         clearSelectionReconvert()
         clearSwipeState()
@@ -669,20 +669,11 @@ class ImeController(
      */
     private fun commitCurrentComposing(explicitCommit: Boolean) {
         val state = _uiState.value
-        val reading = if (state.pendingRomaji == "n") state.composingKana + "ん" else state.composingKana
-        val useConverted = (state.isCandidateCycling || isLiveModeActive(state)) && state.liveConvertedText.isNotEmpty()
-        val flushed = if (useConverted) {
-            val suffix = if (state.pendingRomaji == "n") "" else state.pendingRomaji
-            state.liveConvertedText + suffix
-        } else if (state.pendingRomaji == "n") {
-            state.composingKana + "ん"
-        } else {
-            state.composingKana + state.pendingRomaji
-        }
-
+        val reading = state.lookupReading
+        val flushed = state.committedText
         if (flushed.isNotEmpty()) {
             editorBridge?.commitText(flushed)
-            if (explicitCommit && state.allowLearning && reading.length >= 2 && flushed != reading) {
+            if (explicitCommit && state.allowLearning && state.trailing.isEmpty() && reading.length >= 2 && flushed != reading) {
                 converter.learnSelection(reading, flushed)
                 scope.launch { onPersistHistory() }
             }

@@ -91,6 +91,21 @@ class CorrectionSessionTest {
         assertTrue(dict.exportUserHistory().isEmpty())
     }
 
+    @Test fun undoAlsoRevertsOnlyTheLatestLearning() = runTest {
+        val editor = Editor("資料")
+        val ime = ImeController(converter, this).apply { editorBridge = editor }
+        val edits = CorrectionSession(ime, converter, this, { _, _, _ -> emptyList() }, { _, _ -> null }, {})
+        dict.recordSelection("しりょう", "試料")
+        val original = dict.exportUserHistory()
+        edits.openVoice("資料", "試料")
+        edits.focus(0)
+        edits.apply("試料")
+        assertNotEquals(original, dict.exportUserHistory())
+        edits.apply("資料", undo = true)
+        assertEquals(original, dict.exportUserHistory())
+        assertEquals("資料", editor.text)
+    }
+
     @Test fun selectedTextKeepsWhitespaceAndRefreshesContext() = runTest {
         val editor = Editor("昨日")
         val ime = ImeController(converter, this).apply { editorBridge = editor }

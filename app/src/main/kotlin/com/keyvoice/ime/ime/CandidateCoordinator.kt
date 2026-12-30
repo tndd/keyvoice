@@ -10,7 +10,7 @@ internal object CandidateCoordinator {
         converter: KanaKanjiConverter, state: ImeUiState, reading: String, texts: List<String>,
     ): ImeUiState {
         val done = state.copy(isLlmThinking = false)
-        val current = state.composingKana + if (state.pendingRomaji == "n") "ん" else ""
+        val current = state.lookupReading
         if (reading != current || texts.isEmpty() || state.isPasswordField) return done
         val extra = texts.mapIndexed { index, text ->
             Candidate(text = text, reading = reading, score = 100 + index * 10, source = CandidateSource.LOCAL_LLM)

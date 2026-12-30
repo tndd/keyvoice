@@ -53,12 +53,14 @@ class CorrectionSession(
     var action by mutableStateOf<VoiceAction?>(null)
         private set
     var record: () -> Unit = {}
+    private var learned = emptyList<Pair<String, String>>()
     private var preview = ""
 
     fun clear() {
         job?.cancel()
         state = null
         action = null
+        learned = emptyList()
         preview = ""
     }
 
@@ -86,7 +88,11 @@ class CorrectionSession(
         val selected = ic.selected()
         val preceding = ic.getPrecedingContext(maxOf(360, voice?.length ?: 0))
         val text = selected.ifEmpty {
-            voice ?: (if (composing) original.displayComposing.takeIf { preceding.endsWith(it) } else null) ?: preceding.substringAfterLast('\n').takeLast(240)
+            when {
+                voice != null -> voice
+                composing -> original.committedText
+                else -> preceding.substringAfterLast('\n').takeLast(240)
+            }
         }
         if (text.isBlank() || (selected.isEmpty() && !preceding.endsWith(text))) return false
         val prefix = ic.getPrecedingContext(text.length + 32)
@@ -94,7 +100,7 @@ class CorrectionSession(
             parts = words.split(text), selected = selected.isNotEmpty(),
             before = (if (selected.isEmpty()) prefix.dropLast(text.length) else prefix).takeLast(32),
             after = ic.following(), alternate = preview,
-            options = if (composing && text == original.displayComposing && original.trailing.isEmpty()) {
+            options = if (composing && text == original.committedText && original.trailing.isEmpty()) {
                 (listOf(text) + original.candidates.map { it.text }).distinct()
             } else emptyList(),
         )
@@ -142,6 +148,14 @@ class CorrectionSession(
         return true
     }
 
+    fun cycleModifier(): Boolean {
+        val s = state ?: return false
+        val filter = s.filter ?: return false
+        val next = filter.lastOrNull()?.let(KanaUtils::cycleModifier) ?: return true
+        focus(s.index, filter.dropLast(1) + next)
+        return true
+    }
+
     fun backspace(): Boolean {
         val s = state ?: return false
         val current = s.filter ?: return false
@@ -152,6 +166,7 @@ class CorrectionSession(
     fun move(dx: Int, dy: Int) {
         if (state == null && !open()) return
         val s = state ?: return
+        if (!valid(s)) return clear()
         val initial = if (s.index < 0) s.parts.indexOfLast { p -> p.any(Char::isLetterOrDigit) }.coerceAtLeast(0) else s.index
         if (dx != 0 || s.index < 0) focus((initial + dx).coerceIn(s.parts.indices))
         val current = state ?: return
@@ -162,7 +177,7 @@ class CorrectionSession(
 
     fun release() {
         val s = state ?: return
-        if (s.choice > 0) apply(s.options[s.choice])
+        if (s.choice > 0) s.options.getOrNull(s.choice)?.let { apply(it) }
     }
 
     fun propose() {
@@ -208,13 +223,14 @@ class CorrectionSession(
         val pending = s.copy(busy = true, message = "")
         state = pending
         job = scope.launch {
-            val items = runCatching { generate() }.getOrDefault(emptyList())
+            val generated = runCatching { generate() }.getOrDefault(emptyList())
+            val items = generated
                 .filter { it.isNotBlank() && it != s.target }.distinct()
             ensureActive()
             if (state != pending) return@launch
             if (!valid(s)) return@launch clear()
             state = s.copy(
-                busy = false, choice = if (items.isNotEmpty()) 1 else 0,
+                busy = false, choice = if (items.isNotEmpty() && generated.firstOrNull() != s.target) 1 else 0,
                 options = (listOf(s.target) + items + s.options).distinct(),
                 message = if (items.isEmpty()) "候補なし・モデル設定を確認" else "タップで適用",
             )
@@ -231,13 +247,19 @@ class CorrectionSession(
         ime.clearSelectionReconvert()
         val ic = bridge ?: return
         if (s.selected) ic.commitText(replacement) else ic.replacePrecedingText(s.text.length, replacement)
+        if (undo && learned.isNotEmpty()) {
+            learned.forEach { (key, surface) -> converter.dictionary.undoLearning(key, surface) }
+            persist()
+        }
+        learned = emptyList()
         if (!undo && s.index >= 0 && ime.uiState.value.allowLearning &&
             value.length <= 48 && value.none(Char::isISOControl) && s.target.length <= 32 && s.target.any(Char::isLetter)
         ) {
             val reading = KanaUtils.katakanaToHiragana(s.target)
             val input = s.filter?.let { RomajiConverter.convert(it, flushTrailingN = true).confirmedKana }
-            listOfNotNull(reading, words.reading(s.target), input?.takeIf { it.length >= 2 }).distinct()
-                .forEach { converter.learnSelection(it, value) }
+            learned = listOfNotNull(reading, words.reading(s.target), input?.takeIf { it.length >= 2 })
+                .distinct().filter { r -> r.none(Char::isISOControl) }.map { it to value }
+            learned.forEach { (r, surface) -> converter.learnSelection(r, surface) }
             persist()
         }
         state = Correction(

@@ -221,6 +221,12 @@ class TrieDictionary {
 
     fun readings(surface: String): List<String> = reverse[surface].orEmpty()
 
+    fun undoLearning(reading: String, surface: String) {
+        val key = reading to surface
+        val count = userHistory[key] ?: return
+        if (count <= 1) forget(reading, surface) else userHistory[key] = count - 1
+    }
+
     fun forget(reading: String, surface: String) {
         val pair = reading to surface
         userHistory.remove(pair)

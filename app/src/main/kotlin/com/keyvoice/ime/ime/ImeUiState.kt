@@ -61,6 +61,11 @@ data class ImeUiState(
     val asrReady: Boolean = false,
 ) {
     val trailing: String get() = pendingRomaji.takeUnless { it == "n" }.orEmpty()
+    val lookupReading: String get() = composingKana + if (pendingRomaji == "n") "ん" else ""
+    val committedText: String get() = when {
+        (isCandidateCycling || isLiveConversionEnabled) && liveConvertedText.isNotEmpty() -> liveConvertedText + trailing
+        else -> lookupReading + trailing
+    }
     val displayComposing: String
         get() = when {
             isCandidateCycling && liveConvertedText.isNotEmpty() -> liveConvertedText + trailing

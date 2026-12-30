@@ -130,7 +130,10 @@ class KeyVoiceImeService :
                         alreadyPolished = voiceState.wasPolished,
                         statusMessage = voiceState.status,
                     )
-                    edits.openVoice(if (voiceState.wasPolished) voiceState.polishedText else voiceState.rawText, voiceState.alternative)
+                    edits.openVoice(
+                        if (voiceState.wasPolished) voiceState.polishedText else voiceState.rawText,
+                        voiceState.alternative,
+                    )
                     voiceController.resetToIdle()
                 } else {
                     controller.updateVoiceState(voiceState)
@@ -173,7 +176,7 @@ class KeyVoiceImeService :
                     },
                     onCycleModifier = {
                         performHaptic()
-                        controller.onCycleModifier()
+                        if (!edits.cycleModifier()) controller.onCycleModifier()
                     },
                     onQwertyChar = { ch ->
                         performHaptic()
