@@ -514,6 +514,36 @@ class ImeControllerTest {
     }
 
     @Test
+    fun cursorRoundTripPreservesWholeReading() = runTest {
+        val (c,b) = setup(false)
+        "にほんご".forEach(c::onFlickChar)
+        c.onSpace()
+        assertEquals("日本語", b.composing)
+        c.onMoveCursor(1)
+        assertEquals("にほんご", c.uiState.value.lookupReading)
+        for (delta in listOf(-1, -1, 1, 1)) c.onMoveCursor(delta)
+        assertEquals("日本語" to 3, c.composingRegion())
+        c.onSpace()
+        assertEquals("にほんご", c.uiState.value.lookupReading)
+        assertTrue(c.uiState.value.candidates.any { it.text == "日本後" })
+        assertTrue(b.committed.isEmpty())
+    }
+
+    @Test
+    fun rangeDeletionUsesVisibleRomajiAndRejectsStalePreview() = runTest {
+        for (live in listOf(false, true)) {
+            val (c,b) = setup(live)
+            c.onQwertyChar('n')
+            assertEquals("n", c.previewDelete(1))
+            c.deleteRange("ん")
+            assertEquals("n" to 1, c.composingRegion())
+            c.deleteRange("n")
+            assertEquals("" to 0, c.composingRegion())
+            assertEquals("", b.composing)
+        }
+    }
+
+    @Test
     fun manualSurfaceAndInteriorEdits() = runTest {
         for (live in listOf(false, true)) {
             val (c,b) = setup(live)

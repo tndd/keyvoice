@@ -79,8 +79,7 @@ class ImeController(
     }
 
     internal fun composingRegion(): Pair<String, Int> {
-        val active = _uiState.value.displayComposing
-        return session.text(active) to (session.prefix.length + active.length)
+        return session.region(_uiState.value.displayComposing)
     }
 
     fun undoComposition() {
@@ -100,14 +99,15 @@ class ImeController(
     private var learned: Segment? = null
     private var englishWord = ""
     private fun render(active: String) {
-        editorBridge?.compose(session.text(active), session.prefix.length + active.length)
+        val (text, offset) = session.region(active)
+        editorBridge?.compose(text, offset)
     }
 
-    private fun freeze() {
+    private fun freeze(surface: String = _uiState.value.committedText) {
         llmJob?.cancel()
         val state = _uiState.value
-        val parts = state.candidates.firstOrNull { it.text == state.committedText }?.segments.orEmpty()
-        session.freeze(state.lookupReading + state.trailing, state.committedText, parts)
+        val parts = state.candidates.firstOrNull { it.text == surface }?.segments.orEmpty()
+        session.freeze(state.lookupReading + state.trailing, surface, parts)
         _uiState.update {
             it.copy(hasSegments = session.hasContext, composingKana = "", pendingRomaji = "",
                 rawRomajiBuffer = "", liveConvertedText = "", candidates = emptyList(),
@@ -254,11 +254,12 @@ class ImeController(
             if (vertical) editorBridge?.moveLine(delta) else editorBridge?.moveCursor(delta)
             return
         }
-        freeze()
-        val text = session.text("")
-        var offset = session.prefix.length
+        val (text, current) = composingRegion()
+        var offset = current
         if (vertical) offset = lineTarget(text, offset, delta)
         else repeat(kotlin.math.abs(delta)) { offset = text.step(offset, delta) }
+        if (offset == current) return
+        freeze(_uiState.value.displayComposing)
         session.move(offset)
         render("")
     }
@@ -511,8 +512,7 @@ class ImeController(
             return
         }
         checkpoint()
-        freeze()
-        if (!session.prefix.endsWith(text)) return
+        freeze(_uiState.value.displayComposing)
         session.eraseText(text.length)
         _uiState.update { it.copy(hasSegments = session.hasContext) }
         render("")
