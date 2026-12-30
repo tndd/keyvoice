@@ -71,7 +71,7 @@ class ImeControllerTest {
     }
 
     @Test
-    fun liveConversionReplacesComposingInRealTimeAndCommitsOnPunctuation() = runTest {
+    fun liveConversionReplacesComposingInRealTimeAndKeepsPunctuationEditable() = runTest {
         val converter = KanaKanjiConverter(TrieDictionary.loadBundled())
         val bridge = FakeBridge()
         val controller = ImeController(converter = converter, scope = this)
@@ -87,10 +87,19 @@ class ImeControllerTest {
         assertEquals("にほんご", controller.uiState.value.composingKana)
         assertEquals("日本語", bridge.composing)
 
-        // 句点入力でライブ変換結果が自動確定され、句点も続く
         controller.onDirectText("。")
-        assertEquals("日本語。", bridge.committed.toString())
-        assertEquals("", bridge.composing)
+        assertEquals("にほんご。", controller.uiState.value.composingKana)
+        assertTrue(bridge.composing.endsWith("。"))
+        assertTrue(bridge.committed.isEmpty())
+        controller.onBackspace()
+        assertEquals("日本語", bridge.composing)
+        controller.setLayoutMode(KeyboardLayoutMode.NUMPAD)
+        "1@「」？！…".forEach { controller.onDirectText(it.toString()) }
+        controller.setLayoutMode(KeyboardLayoutMode.FLICK_12KEY)
+        assertEquals("にほんご1@「」？！…", controller.uiState.value.composingKana)
+        assertTrue(bridge.committed.isEmpty())
+        controller.onEnter()
+        assertTrue(bridge.committed.endsWith("1@「」？！…"))
     }
 
     @Test

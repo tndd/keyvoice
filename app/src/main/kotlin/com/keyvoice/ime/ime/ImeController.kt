@@ -151,7 +151,8 @@ class ImeController(
     }
 
     fun setLayoutMode(layout: KeyboardLayoutMode) {
-        if (_uiState.value.hasComposing) {
+        val state = _uiState.value
+        if (state.hasComposing && layout == KeyboardLayoutMode.QWERTY_EN) {
             commitCurrentComposing(explicitCommit = false)
         }
         _uiState.update { it.copy(layoutMode = layout, inputMode = InputMode.KEYBOARD) }
@@ -376,18 +377,17 @@ class ImeController(
     }
 
     /**
-     * 記号や句読点の直接入力。未確定文字列があれば確定してから挿入する。
+     * 記号や数字は未確定の読みがあればその末尾に加える。
      */
     fun onDirectText(text: String) {
+        if (text.isEmpty()) return
         dismissLastVoiceInsert()
         clearSelectionReconvert()
         clearSwipeState()
         val state = _uiState.value
-        if (state.hasComposing && !state.isPasswordField && !state.isCandidateCycling &&
-            text.length == 1 && text[0] in "、。？！…"
-        ) {
+        if (state.hasComposing && !state.isPasswordField) {
             val tail = if (state.pendingRomaji == "n") "ん" else state.pendingRomaji
-            updateComposingAndConvert(state.composingKana + tail + text, "", "")
+            updateComposingAndConvert(state.composingKana + tail + text, "", "", allowSlidingCommit = false)
             return
         }
         if (state.hasComposing) {
@@ -715,6 +715,7 @@ class ImeController(
         composingKana: String,
         pendingRomaji: String,
         rawRomajiBuffer: String,
+        allowSlidingCommit: Boolean = true,
     ) {
         val state = _uiState.value
         val liveEnabled = isLiveModeActive(state)
@@ -722,7 +723,7 @@ class ImeController(
         // ライブ変換時の長文スライディング自動確定は 36 文字以上の超長文のみに緩和
         var activeKana = composingKana
         var activeRawRomaji = rawRomajiBuffer
-        if (liveEnabled && pendingRomaji.isEmpty() && activeKana.length >= SLIDING_COMMIT_THRESHOLD) {
+        if (allowSlidingCommit && liveEnabled && pendingRomaji.isEmpty() && activeKana.length >= SLIDING_COMMIT_THRESHOLD) {
             val splitIndex = findSlidingCommitBoundary(activeKana)
             if (splitIndex in 6 until activeKana.length - 4) {
                 val headReading = activeKana.substring(0, splitIndex)
