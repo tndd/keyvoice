@@ -37,10 +37,10 @@ private val numpadDigitGrid = listOf(
 )
 
 private val numpadSymbolGrid = listOf(
-    listOf("@", "#", "/"),
-    listOf("(", ")", "-"),
-    listOf("_", ":", ";"),
-    listOf("「", "」", "・"),
+    listOf("@", "#", "&", "%", "¥"),
+    listOf("-", "_", "/", ":", ";"),
+    listOf("(", ")", "[", "]", "="),
+    listOf("「", "」", "・", "？", "！"),
 )
 
 /**
@@ -92,9 +92,9 @@ fun NumpadKeyboard(
                         )
                     }
 
-                    1 -> RepeatableActionKeyBox(
+                    1 -> CursorKeyBox(
                         modifier = Modifier.weight(0.92f).fillMaxHeight(),
-                        onTrigger = { onMoveCursor(-1) },
+                        direction = -1, onMove = onMoveCursor,
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.ArrowLeft,
@@ -162,9 +162,9 @@ fun NumpadKeyboard(
                         )
                     }
 
-                    1 -> RepeatableActionKeyBox(
+                    1 -> CursorKeyBox(
                         modifier = Modifier.weight(0.92f).fillMaxHeight(),
-                        onTrigger = { onMoveCursor(1) },
+                        direction = 1, onMove = onMoveCursor,
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.ArrowRight,

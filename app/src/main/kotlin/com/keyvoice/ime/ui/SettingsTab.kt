@@ -194,6 +194,21 @@ fun SettingsTab(
                     onCheckedChange = { v -> onUpdate { it.copy(hapticFeedback = v) } },
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                var distance by remember(settings.flickDistanceDp) {
+                    mutableFloatStateOf(settings.flickDistanceDp.toFloat())
+                }
+                SubsectionLabel("フリックの移動距離　${distance.roundToInt()} dp")
+                Slider(
+                    value = distance,
+                    onValueChange = { distance = it },
+                    valueRange = 10f..42f,
+                    steps = 15,
+                    onValueChangeFinished = {
+                        val value = distance.roundToInt()
+                        onUpdate { it.copy(flickDistanceDp = value) }
+                    },
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 SubsectionLabel("キーボードの縦幅（高さ）")
                 KeyboardHeightAdjuster(
                     currentPercent = settings.keyboardHeightPercent,

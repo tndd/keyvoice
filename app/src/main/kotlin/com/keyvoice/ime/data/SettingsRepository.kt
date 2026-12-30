@@ -34,6 +34,7 @@ class SettingsRepository(private val context: Context) {
         val DEFAULT_LAYOUT = stringPreferencesKey("default_layout")
         val WIDE_LAYOUT = stringPreferencesKey("wide_layout")
         val KEYBOARD_HEIGHT = stringPreferencesKey("keyboard_height")
+        val FLICK_DISTANCE = intPreferencesKey("flick_distance_dp")
         val KEYBOARD_HEIGHT_PERCENT = intPreferencesKey("keyboard_height_percent")
         val START_IN_VOICE_MODE = booleanPreferencesKey("start_in_voice_mode")
         val HAPTIC_FEEDBACK = booleanPreferencesKey("haptic_feedback")
@@ -75,6 +76,7 @@ class SettingsRepository(private val context: Context) {
                 ?.let { runCatching { WideLayoutMode.valueOf(it) }.getOrNull() }
                 ?: WideLayoutMode.FLICK_WITH_VOICE_DOCK,
             keyboardHeight = legacyHeight,
+            flickDistanceDp = (prefs[Keys.FLICK_DISTANCE] ?: 26).coerceIn(10, 42),
             keyboardHeightPercent = heightPercent,
             startInVoiceMode = prefs[Keys.START_IN_VOICE_MODE] ?: false,
             hapticFeedback = prefs[Keys.HAPTIC_FEEDBACK] ?: true,
@@ -99,6 +101,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.DEFAULT_LAYOUT] = updated.defaultLayout.name
             prefs[Keys.WIDE_LAYOUT] = updated.wideLayout.name
             prefs[Keys.KEYBOARD_HEIGHT] = updated.keyboardHeight.name
+            prefs[Keys.FLICK_DISTANCE] = updated.flickDistanceDp
             prefs[Keys.KEYBOARD_HEIGHT_PERCENT] = KeyboardHeightLevel.clampPercent(updated.keyboardHeightPercent)
             prefs[Keys.START_IN_VOICE_MODE] = updated.startInVoiceMode
             prefs[Keys.HAPTIC_FEEDBACK] = updated.hapticFeedback

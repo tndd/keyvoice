@@ -74,7 +74,6 @@ private data class FlickKeySpec(
     val up: Char?,
     val right: Char?,
     val down: Char?,
-    val longPressDigit: Char? = null,
     val glideKeyIndex: Int? = null,
 ) {
     fun charFor(direction: FlickDirection): Char = when (direction) {
@@ -94,30 +93,29 @@ private data class ActiveFlickOverlay(
 
 private val flickGrid: List<List<FlickKeySpec>> = listOf(
     listOf(
-        FlickKeySpec('あ', 'い', 'う', 'え', 'お', longPressDigit = '1', glideKeyIndex = 0),
-        FlickKeySpec('か', 'き', 'く', 'け', 'こ', longPressDigit = '2', glideKeyIndex = 1),
-        FlickKeySpec('さ', 'し', 'す', 'せ', 'そ', longPressDigit = '3', glideKeyIndex = 2),
+        FlickKeySpec('あ', 'い', 'う', 'え', 'お', glideKeyIndex = 0),
+        FlickKeySpec('か', 'き', 'く', 'け', 'こ', glideKeyIndex = 1),
+        FlickKeySpec('さ', 'し', 'す', 'せ', 'そ', glideKeyIndex = 2),
     ),
     listOf(
-        FlickKeySpec('た', 'ち', 'つ', 'て', 'と', longPressDigit = '4', glideKeyIndex = 3),
-        FlickKeySpec('な', 'に', 'ぬ', 'ね', 'の', longPressDigit = '5', glideKeyIndex = 4),
-        FlickKeySpec('は', 'ひ', 'ふ', 'へ', 'ほ', longPressDigit = '6', glideKeyIndex = 5),
+        FlickKeySpec('た', 'ち', 'つ', 'て', 'と', glideKeyIndex = 3),
+        FlickKeySpec('な', 'に', 'ぬ', 'ね', 'の', glideKeyIndex = 4),
+        FlickKeySpec('は', 'ひ', 'ふ', 'へ', 'ほ', glideKeyIndex = 5),
     ),
     listOf(
-        FlickKeySpec('ま', 'み', 'む', 'め', 'も', longPressDigit = '7', glideKeyIndex = 6),
-        FlickKeySpec('や', '「', 'ゆ', '」', 'よ', longPressDigit = '8', glideKeyIndex = 7),
-        FlickKeySpec('ら', 'り', 'る', 'れ', 'ろ', longPressDigit = '9', glideKeyIndex = 8),
+        FlickKeySpec('ま', 'み', 'む', 'め', 'も', glideKeyIndex = 6),
+        FlickKeySpec('や', '「', 'ゆ', '」', 'よ', glideKeyIndex = 7),
+        FlickKeySpec('ら', 'り', 'る', 'れ', 'ろ', glideKeyIndex = 8),
     ),
     listOf(
-        FlickKeySpec('わ', 'を', 'ん', 'ー', '〜', longPressDigit = '0', glideKeyIndex = 9),
+        FlickKeySpec('わ', 'を', 'ん', 'ー', '〜', glideKeyIndex = 9),
     ),
 )
 
 /**
  * フラット 12キー 5方向フリック ＋ 日本語連続グライド（スワイプ）キーボード。
  * - 左列: [マイク] [◀] [123] [あ/A (長押しで配列・設定メニュー)]
- * - 右列: [⌫] [▶] [␣/変換] [↵ (ブランドブルー丸型)]
- * - 中央キー: サブ文字なしのフラット外観 ＋ 長押し（350ms）で数字 1〜9, 0 を直接入力
+ * - 数字は専用テンキーで入力
  * - 3キー以上を連続でなぞると自動で日本語グライド軌跡へ移行して一括変換
  */
 @Composable
@@ -128,6 +126,7 @@ fun FlickKeyboard(
     onFlickChar: (Char) -> Unit,
     onJapaneseSwipe: (path: List<SwipePoint>, keyCenters: Map<Int, SwipePoint>) -> Unit = { _, _ -> },
     onDirectText: (String) -> Unit,
+    flickDistanceDp: Int,
     onCycleModifier: () -> Unit,
     onBackspace: () -> Unit,
     onMoveCursor: (Int) -> Unit,
@@ -185,9 +184,9 @@ fun FlickKeyboard(
                             )
                         }
 
-                        1 -> RepeatableActionKeyBox(
+                        1 -> CursorKeyBox(
                             modifier = Modifier.weight(0.92f).fillMaxHeight(),
-                            onTrigger = { onMoveCursor(-1) },
+                            direction = -1, onMove = onMoveCursor,
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.ArrowLeft,
@@ -210,7 +209,7 @@ fun FlickKeyboard(
                         }
                     }
 
-                    // 中央 3列フリックキー（サブ文字なし＋右上長押し数字＋日本語グライド対応）
+                    // 中央のかなキー
                     for (spec in flickGrid[rowIdx]) {
                         FlickKeyButton(
                             spec = spec,
@@ -222,7 +221,7 @@ fun FlickKeyboard(
                             onOverlayChange = { activeOverlay = it },
                             onCommitChar = onFlickChar,
                             onJapaneseSwipe = onJapaneseSwipe,
-                            onLongPressDigit = { digit -> onDirectText(digit.toString()) },
+                            flickDistanceDp = flickDistanceDp,
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight(),
@@ -243,9 +242,9 @@ fun FlickKeyboard(
                             )
                         }
 
-                        1 -> RepeatableActionKeyBox(
+                        1 -> CursorKeyBox(
                             modifier = Modifier.weight(0.92f).fillMaxHeight(),
-                            onTrigger = { onMoveCursor(1) },
+                            direction = 1, onMove = onMoveCursor,
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.ArrowRight,
@@ -334,7 +333,7 @@ fun FlickKeyboard(
                     onOverlayChange = { activeOverlay = it },
                     onCommitChar = onFlickChar,
                     onJapaneseSwipe = onJapaneseSwipe,
-                    onLongPressDigit = { digit -> onDirectText(digit.toString()) },
+                    flickDistanceDp = flickDistanceDp,
                     modifier = Modifier.weight(1f).fillMaxHeight(),
                 )
 
@@ -348,7 +347,7 @@ fun FlickKeyboard(
                     onOverlayChange = { activeOverlay = it },
                     onCommitChar = { ch -> onDirectText(ch.toString()) },
                     onJapaneseSwipe = { _, _ -> },
-                    onLongPressDigit = {},
+                    flickDistanceDp = flickDistanceDp,
                     customLabel = {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text("？", color = colors.textSecondary, fontSize = 10.sp, lineHeight = 11.sp)
@@ -442,18 +441,16 @@ private fun FlickKeyButton(
     onOverlayChange: (ActiveFlickOverlay?) -> Unit,
     onCommitChar: (Char) -> Unit,
     onJapaneseSwipe: (path: List<SwipePoint>, keyCenters: Map<Int, SwipePoint>) -> Unit,
-    onLongPressDigit: (Char) -> Unit,
+    flickDistanceDp: Int,
     modifier: Modifier = Modifier,
     customLabel: (@Composable () -> Unit)? = null,
 ) {
     val colors = KeyVoiceColors
     val density = LocalDensity.current
-    val scope = rememberCoroutineScope()
-    val thresholdPx = with(density) { 26.dp.toPx() }
+    val thresholdPx = with(density) { flickDistanceDp.dp.toPx() }
     val minTrailStepPx = with(density) { 4.dp.toPx() }
     val currentOnCommit by rememberUpdatedState(onCommitChar)
     val currentOnJapaneseSwipe by rememberUpdatedState(onJapaneseSwipe)
-    val currentOnLongPressDigit by rememberUpdatedState(onLongPressDigit)
     val currentOnOverlay by rememberUpdatedState(onOverlayChange)
     val currentContainerRoot by rememberUpdatedState(containerRootOffset)
     val currentSwipeEnabled by rememberUpdatedState(japaneseSwipeEnabled)
@@ -461,10 +458,9 @@ private fun FlickKeyButton(
     var keyTopLeftRoot by remember { mutableStateOf(Offset.Zero) }
     var keyCenterRoot by remember { mutableStateOf(Offset.Zero) }
     var activeDirection by remember { mutableStateOf<FlickDirection?>(null) }
-    var longPressDigitActive by remember { mutableStateOf(false) }
 
     val shape = RoundedCornerShape(10.dp)
-    val isPressed = activeDirection != null || longPressDigitActive
+    val isPressed = activeDirection != null
 
     Box(
         modifier = modifier
@@ -501,7 +497,6 @@ private fun FlickKeyButton(
                     }
 
                     var dir = FlickDirection.CENTER
-                    var digitCommitted = false
                     var isGliding = false
                     val visitedKeys = LinkedHashSet<Int>(6)
                     spec.glideKeyIndex?.let { visitedKeys.add(it) }
@@ -510,21 +505,8 @@ private fun FlickKeyButton(
                     localPath.add(lastTrailPt)
 
                     activeDirection = dir
-                    longPressDigitActive = false
                     currentOnOverlay(ActiveFlickOverlay(spec, dir, relativeCenter))
 
-                    val longPressJob = spec.longPressDigit?.let { digit ->
-                        scope.launch {
-                            delay(350L)
-                            if (dir == FlickDirection.CENTER && !isGliding) {
-                                digitCommitted = true
-                                longPressDigitActive = true
-                                activeDirection = null
-                                currentOnOverlay(null)
-                                currentOnLongPressDigit(digit)
-                            }
-                        }
-                    }
 
                     var releasedCleanly = false
                     try {
@@ -536,55 +518,47 @@ private fun FlickKeyButton(
                                 releasedCleanly = true
                                 break
                             }
-                            if (!digitCommitted) {
-                                val posInContainer = btnOriginInContainer + change.position
-                                if (hypot(posInContainer.x - lastTrailPt.x, posInContainer.y - lastTrailPt.y) >= minTrailStepPx) {
-                                    localPath.add(posInContainer)
-                                    lastTrailPt = posInContainer
-                                    if (isGliding) {
-                                        glideTrail.add(posInContainer)
-                                    }
+                            val posInContainer = btnOriginInContainer + change.position
+                            if (hypot(posInContainer.x - lastTrailPt.x, posInContainer.y - lastTrailPt.y) >= minTrailStepPx) {
+                                localPath.add(posInContainer)
+                                lastTrailPt = posInContainer
+                                if (isGliding) {
+                                    glideTrail.add(posInContainer)
                                 }
-
-                                // 3キー以上を通過した瞬間に通常フリックから日本語グライドへ自動移行
-                                if (currentSwipeEnabled && spec.glideKeyIndex != null && !isGliding) {
-                                    val hitIdx = findHitKanaKey(posInContainer, localKanaRects)
-                                    if (hitIdx != null) {
-                                        visitedKeys.add(hitIdx)
-                                    }
-                                    if (visitedKeys.size >= 3) {
-                                        longPressJob?.cancel()
-                                        isGliding = true
-                                        activeDirection = null
-                                        currentOnOverlay(null)
-                                        glideTrail.clear()
-                                        glideTrail.addAll(localPath)
-                                    }
+                            }
+                            // 3キー以上を通過した瞬間に通常フリックから日本語グライドへ自動移行
+                            if (currentSwipeEnabled && spec.glideKeyIndex != null && !isGliding) {
+                                val hitIdx = findHitKanaKey(posInContainer, localKanaRects)
+                                if (hitIdx != null) {
+                                    visitedKeys.add(hitIdx)
                                 }
-
-                                if (!isGliding) {
-                                    val dx = change.position.x - startPos.x
-                                    val dy = change.position.y - startPos.y
-                                    val nextDir = resolveFlickDirection(spec, dx, dy, thresholdPx)
-                                    if (nextDir != dir) {
-                                        longPressJob?.cancel()
-                                        dir = nextDir
-                                        activeDirection = dir
-                                        currentOnOverlay(ActiveFlickOverlay(spec, dir, relativeCenter))
-                                    }
+                                if (visitedKeys.size >= 3) {
+                                    isGliding = true
+                                    activeDirection = null
+                                    currentOnOverlay(null)
+                                    glideTrail.clear()
+                                    glideTrail.addAll(localPath)
+                                }
+                            }
+                            if (!isGliding) {
+                                val dx = change.position.x - startPos.x
+                                val dy = change.position.y - startPos.y
+                                val nextDir = resolveFlickDirection(spec, dx, dy, thresholdPx)
+                                if (nextDir != dir) {
+                                    dir = nextDir
+                                    activeDirection = dir
+                                    currentOnOverlay(ActiveFlickOverlay(spec, dir, relativeCenter))
                                 }
                             }
                             change.consume()
                         }
                     } finally {
-                        longPressJob?.cancel()
                         activeDirection = null
-                        longPressDigitActive = false
                         currentOnOverlay(null)
                         glideTrail.clear()
                     }
 
-                    if (releasedCleanly && !digitCommitted) {
+                    if (releasedCleanly) {
                         if (isGliding && localPath.size >= 2) {
                             val centers = localKanaRects.mapValues { (_, r) ->
                                 SwipePoint(r.center.x, r.center.y)
@@ -599,27 +573,7 @@ private fun FlickKeyButton(
             },
         contentAlignment = Alignment.Center,
     ) {
-        if (spec.longPressDigit != null && activeDirection == null && !longPressDigitActive) {
-            Text(
-                text = spec.longPressDigit.toString(),
-                color = colors.hintText,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Medium,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 3.dp, end = 6.dp),
-            )
-        }
-
         when {
-            longPressDigitActive && spec.longPressDigit != null -> {
-                Text(
-                    text = spec.longPressDigit.toString(),
-                    color = colors.primaryAccent,
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
             activeDirection != null -> {
                 Text(
                     text = spec.charFor(activeDirection!!).toString(),
@@ -922,4 +876,61 @@ internal fun RepeatableActionKeyBox(
     ) {
         content()
     }
+}
+
+@Composable
+internal fun CursorKeyBox(
+    direction: Int,
+    onMove: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val colors = KeyVoiceColors
+    val move by rememberUpdatedState(onMove)
+    val scope = rememberCoroutineScope()
+    var pressed by remember { mutableStateOf(false) }
+    Box(
+        modifier.clip(RoundedCornerShape(10.dp))
+            .background(if (pressed) colors.actionKeyPressed else colors.actionKey)
+            .pointerInput(direction) {
+                val step = 14.dp.toPx()
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    down.consume()
+                    pressed = true
+                    var anchor = down.position.x
+                    var moved = false
+                    val hold = scope.launch {
+                        delay(360)
+                        while (isActive) {
+                            moved = true
+                            move(direction)
+                            delay(60)
+                        }
+                    }
+                    try {
+                        while (true) {
+                            val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                            if (change.isConsumed) break
+                            change.consume()
+                            val count = ((change.position.x - anchor) / step).toInt()
+                            if (count != 0) {
+                                hold.cancel()
+                                moved = true
+                                move(count)
+                                anchor += count * step
+                            }
+                            if (!change.pressed) {
+                                if (!moved) move(direction)
+                                break
+                            }
+                        }
+                    } finally {
+                        hold.cancel()
+                        pressed = false
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) { content() }
 }

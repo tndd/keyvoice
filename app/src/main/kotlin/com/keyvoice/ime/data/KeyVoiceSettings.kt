@@ -69,6 +69,7 @@ data class KeyVoiceSettings(
     val defaultLayout: KeyboardLayoutMode = KeyboardLayoutMode.FLICK_12KEY,
     val wideLayout: WideLayoutMode = WideLayoutMode.FLICK_WITH_VOICE_DOCK,
     val keyboardHeight: KeyboardHeightLevel = KeyboardHeightLevel.STANDARD,
+    val flickDistanceDp: Int = 26,
     val keyboardHeightPercent: Int = KeyboardHeightLevel.DEFAULT_PERCENT,
     val startInVoiceMode: Boolean = false,
     val hapticFeedback: Boolean = true,
