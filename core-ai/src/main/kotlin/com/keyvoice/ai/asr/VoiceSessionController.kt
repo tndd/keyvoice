@@ -31,6 +31,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 data class VoiceConfiguration(
     val plan: RecognitionPlan,
+    val explicitPolish: (suspend (String) -> PolishResult)? = null,
     val autoPolish: Boolean = false,
     val polish: suspend (String) -> PolishResult,
 )
@@ -119,7 +120,8 @@ class VoiceSessionController(
                 val result = if (shouldPolish) {
                     _state.value = VoiceSessionState.Processing(raw)
                     try {
-                        config.polish(raw)
+                        if (polishOnStopOverride == true && config.explicitPolish != null) config.explicitPolish.invoke(raw)
+                    else config.polish(raw)
                     } catch (e: Exception) {
                         ensureActive()
                         PolishResult(raw, "整形失敗・原文")

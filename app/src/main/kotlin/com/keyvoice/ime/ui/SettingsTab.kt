@@ -213,7 +213,7 @@ fun SettingsTab(
                     )
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                SubsectionLabel("ワイド画面レイアウト（Z Fold 等 >= 600dp）")
+                SubsectionLabel("ワイド画面レイアウト（幅600dp以上）")
                 WideLayoutMode.entries.forEach { mode ->
                     RadioOptionRow(
                         title = mode.label,

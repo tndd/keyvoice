@@ -220,7 +220,7 @@ fun KeyVoiceImeRoot(
                         )
                     }
 
-                    // Z Fold ワイド画面: 左 12キー ＋ 右 常時音声ドック
+                    // ワイド画面: 左 12キー ＋ 右 常時音声ドック
                     state.isWideScreen &&
                         state.wideLayoutMode == WideLayoutMode.FLICK_WITH_VOICE_DOCK &&
                         state.layoutMode == KeyboardLayoutMode.FLICK_12KEY -> {

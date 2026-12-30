@@ -70,6 +70,7 @@ class KeyVoiceApp : Application() {
             }
             VoiceConfiguration(
                 plan = plan,
+                explicitPolish = ::polishVoiceOnDemand,
                 autoPolish = settings.polish != PolishMode.RAW,
             ) { raw ->
                 when (settings.polish) {

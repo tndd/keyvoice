@@ -28,8 +28,8 @@ import kotlinx.coroutines.withContext
  * 音声認識モデルのメモリ保持ポリシー。
  */
 enum class MemoryPolicy(val idleUnloadMillis: Long, val label: String) {
-    /** Galaxy Z Fold 7 向け：一定時間キャッシュしマイク押下直後の待ち時間をなくす */
-    KEEP_WARM_FOLD(idleUnloadMillis = 5 * 60 * 1000L, label = "Fold 7 高速キャッシュ（5分保持）"),
+    /** 速度優先：一定時間キャッシュしマイク押下直後の待ち時間をなくす */
+    KEEP_WARM_FOLD(idleUnloadMillis = 5 * 60 * 1000L, label = "速度優先（5分保持）"),
     /** バランス型：60秒間未使用で自動アンロード */
     BALANCED(idleUnloadMillis = 60 * 1000L, label = "バランス（60秒保持）"),
     /** 省メモリ：音声入力終了ごとに即アンロード */

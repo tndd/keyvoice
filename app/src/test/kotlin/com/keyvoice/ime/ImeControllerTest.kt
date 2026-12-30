@@ -429,4 +429,48 @@ class ImeControllerTest {
             controller.uiState.value.candidates.any { it.reading == "ありがとう" || it.text == "ありがとう" },
         )
     }
+    private fun kotlinx.coroutines.test.TestScope.setup(live:Boolean):Pair<ImeController,FakeBridge>{
+            val converter = KanaKanjiConverter(TrieDictionary.loadBundled())
+            val bridge = FakeBridge()
+            val controller = ImeController(
+                converter = converter,
+                scope = this,
+                zenzConvert = { reading, _ ->
+                    "日本"
+                },
+            )
+            controller.editorBridge = bridge
+            controller.applySettings(KeyVoiceSettings(enableLiveConversion = live))
+            controller.updateCapabilities(asrReady = true, zenzReady = true)
+            controller.setLayoutMode(KeyboardLayoutMode.QWERTY_JP)
+
+    return controller to bridge
+    }
+    @Test fun rejectsChangedTime(){
+    assertEquals(null,com.keyvoice.ai.llm.SpeechTextPostProcessor.acceptSmartEdit("明日3時に集合","明日13時に集合"))
+    }
+    @Test fun trailingNIsRenderedOnce()=runTest {
+    val (c,b)=setup(true)
+    "nihon".forEach(c::onQwertyChar)
+    advanceTimeBy(200)
+    val shown=b.composing
+    c.onEnter()
+    assertEquals(b.committed.toString(),shown)
+    }
+    @Test fun latePredictionKeepsSelection()=runTest {
+    val (c,b)=setup(false)
+    "nihongo".forEach(c::onQwertyChar)
+    c.onSpace()
+    advanceTimeBy(200)
+    val s=c.uiState.value
+    assertEquals(b.composing,s.candidates[s.selectedCandidateIndex].text)
+    }
+    @Test fun candidateKeepsPendingConsonant()=runTest {
+    val (c,b)=setup(false)
+    "nihong".forEach(c::onQwertyChar)
+    val cand=c.uiState.value.candidates.first()
+    c.onSelectCandidate(cand)
+    assertEquals(cand.text+"g",b.committed.toString()+b.composing)
+    }
+
 }

@@ -45,7 +45,7 @@ enum class WideLayoutMode(val label: String, val description: String) {
     ),
     SPLIT_QWERTY(
         label = "分割 QWERTY",
-        description = "Z Fold メイン画面で両手親指が届くエルゴノミクス分割配列",
+        description = "広い画面で両手親指が届くエルゴノミクス分割配列",
     ),
     FULL_QWERTY(
         label = "フル幅 QWERTY",

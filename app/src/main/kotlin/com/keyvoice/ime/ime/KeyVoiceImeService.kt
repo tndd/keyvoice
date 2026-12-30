@@ -300,10 +300,10 @@ class KeyVoiceImeService :
         val variation = inputType and InputType.TYPE_MASK_VARIATION
         val inputClass = inputType and InputType.TYPE_MASK_CLASS
 
-        val isPassword = variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
+        val isPassword = (inputClass == InputType.TYPE_CLASS_TEXT && (variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
             variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
-            variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD ||
-            variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD)) ||
+            (inputClass == InputType.TYPE_CLASS_NUMBER && variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD)
 
         val isNumericOnly = inputClass == InputType.TYPE_CLASS_NUMBER ||
             inputClass == InputType.TYPE_CLASS_PHONE
@@ -313,6 +313,7 @@ class KeyVoiceImeService :
             variation == InputType.TYPE_TEXT_VARIATION_URI
 
         controller.onStartInput(
+            allowLearning = (info?.imeOptions ?: 0) and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING == 0,
             isPassword = isPassword,
             isNumericOrAscii = isNumericOrAscii,
             isNumericOnly = isNumericOnly,
@@ -335,6 +336,7 @@ class KeyVoiceImeService :
     ) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
         val ic = currentInputConnection ?: return
+        if (controller.uiState.value.isPasswordField) return
         if (newSelStart >= 0 && newSelEnd >= 0 && newSelStart != newSelEnd) {
             val selected = ic.getSelectedText(0)?.toString().orEmpty()
             if (selected.isNotBlank()) {

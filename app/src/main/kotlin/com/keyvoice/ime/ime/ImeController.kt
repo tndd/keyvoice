@@ -105,8 +105,12 @@ class ImeController(
         isPassword: Boolean,
         isNumericOrAscii: Boolean,
         isNumericOnly: Boolean = false,
+        allowLearning: Boolean = true,
     ) {
         clearComposingInternal(commitToEditor = false)
+        dismissLastVoiceInsert()
+        clearSelectionReconvert()
+        clearSwipeState()
         val initialLayout = when {
             isNumericOnly && !isPassword -> KeyboardLayoutMode.NUMPAD
             isPassword || isNumericOrAscii -> KeyboardLayoutMode.QWERTY_EN
@@ -121,6 +125,7 @@ class ImeController(
             it.copy(
                 inputMode = initialMode,
                 layoutMode = initialLayout,
+                allowLearning = allowLearning && !isPassword,
                 isPasswordField = isPassword,
                 isLiveConversionEnabled = currentSettings.enableLiveConversion && !isPassword,
                 isEnglishSwipeEnabled = currentSettings.enableEnglishSwipe && !isPassword,
@@ -501,12 +506,14 @@ class ImeController(
             return
         }
         llmJob?.cancel()
+        val pending = state.trailing.takeUnless { candidate.text == state.rawRomajiBuffer }.orEmpty()
         editorBridge?.commitText(candidate.text)
-        if (!state.isPasswordField && candidate.reading.isNotEmpty() && candidate.source != CandidateSource.LITERAL) {
+        if (state.allowLearning && candidate.reading.isNotEmpty() && candidate.source != CandidateSource.LITERAL) {
             converter.learnSelection(candidate.reading, candidate.text)
             scope.launch { onPersistHistory() }
         }
         clearComposingInternal(commitToEditor = false)
+        if (pending.isNotEmpty()) updateComposingAndConvert("", pending, pending)
     }
 
     fun commitVoiceResult(text: String) {
@@ -659,7 +666,7 @@ class ImeController(
             return
         }
 
-        if (state.selectionReconvert?.selectedText == trimmed) return
+        state.selectionReconvert?.let { if (it.selectedText == selectedText && it.leftContext == leftContext && it.rightContext == rightContext) return }
 
         selectionJob?.cancel()
         val isPureKana = isPureJapaneseKana(trimmed)
@@ -680,7 +687,7 @@ class ImeController(
         _uiState.update {
             it.copy(
                 selectionReconvert = SelectionReconvertState(
-                    selectedText = trimmed,
+                    selectedText = selectedText,
                     leftContext = leftContext,
                     rightContext = rightContext,
                     candidates = immediateCandidates,
@@ -696,7 +703,7 @@ class ImeController(
      */
     fun triggerSelectionLlmReconvert() {
         val active = _uiState.value.selectionReconvert ?: return
-        val trimmed = active.selectedText
+        val trimmed = active.selectedText.trim()
         if (trimmed.isEmpty() || active.isThinking) return
 
         val isPureKana = isPureJapaneseKana(trimmed)
@@ -742,7 +749,7 @@ class ImeController(
 
             _uiState.update { cur ->
                 val latest = cur.selectionReconvert
-                if (latest?.selectedText != trimmed) {
+                if (latest?.selectedText != active.selectedText || latest.leftContext != active.leftContext || latest.rightContext != active.rightContext) {
                     cur
                 } else {
                     val merged = converter.mergeExternalCandidates(latest.candidates, llmCandidates, maxCandidates = 12)
@@ -765,8 +772,9 @@ class ImeController(
         val original = active.selectedText
         if (original.isEmpty()) return
         selectionJob?.cancel()
-        editorBridge?.commitText(candidate.text)
-        if (!_uiState.value.isPasswordField && candidate.reading.isNotEmpty() && candidate.source != CandidateSource.LITERAL) {
+        val replacement = original.takeWhile(Char::isWhitespace) + candidate.text + original.takeLastWhile(Char::isWhitespace)
+        editorBridge?.commitText(replacement)
+        if (_uiState.value.allowLearning && candidate.reading.isNotEmpty() && candidate.source != CandidateSource.LITERAL) {
             converter.learnSelection(candidate.reading, candidate.text)
             scope.launch { onPersistHistory() }
         }
@@ -774,7 +782,7 @@ class ImeController(
             it.copy(
                 selectionReconvert = SelectionReconvertState(
                     undoOriginal = original,
-                    undoReplaced = candidate.text,
+                    undoReplaced = replacement,
                 )
             )
         }
@@ -823,7 +831,7 @@ class ImeController(
 
         if (flushed.isNotEmpty()) {
             editorBridge?.commitText(flushed)
-            if (explicitCommit && !state.isPasswordField && reading.length >= 2 && flushed != reading) {
+            if (explicitCommit && state.allowLearning && reading.length >= 2 && flushed != reading) {
                 converter.learnSelection(reading, flushed)
                 scope.launch { onPersistHistory() }
             }
@@ -898,7 +906,7 @@ class ImeController(
         }
 
         val display = if (liveEnabled && liveText.isNotEmpty()) {
-            liveText + pendingRomaji
+            liveText + pendingRomaji.takeUnless { it == "n" }.orEmpty()
         } else {
             activeKana + pendingRomaji
         }
@@ -953,39 +961,13 @@ class ImeController(
                 .filter { it.isNotBlank() && it != reading }
                 .distinct()
 
-            _uiState.update { current ->
-                val currentReading = if (current.pendingRomaji == "n") current.composingKana + "ん" else current.composingKana
-                if (currentReading != reading) {
-                    current.copy(isLlmThinking = false)
-                } else if (generatedList.isNotEmpty()) {
-                    val llmCandidates = generatedList.mapIndexed { idx, text ->
-                        Candidate(
-                            text = text,
-                            reading = reading,
-                            score = 100 + idx * 10,
-                            source = CandidateSource.LOCAL_LLM,
-                        )
-                    }
-                    val topGenerated = generatedList.first()
-                    val merged = converter.mergeExternalCandidates(current.candidates, llmCandidates)
-                    val shouldApplyLive = isLiveModeActive(current) && !current.userCycledCandidate && !current.isCandidateCycling
-                    if (shouldApplyLive) {
-                        editorBridge?.setComposingText(topGenerated + current.pendingRomaji)
-                    }
-                    current.copy(
-                        candidates = merged,
-                        liveConvertedText = if (shouldApplyLive) topGenerated else current.liveConvertedText,
-                        selectedCandidateIndex = if (shouldApplyLive) {
-                            merged.indexOfFirst { it.text == topGenerated }.coerceAtLeast(0)
-                        } else {
-                            current.selectedCandidateIndex
-                        },
-                        isLlmThinking = false,
-                    )
-                } else {
-                    current.copy(isLlmThinking = false)
-                }
+            if (!kotlin.coroutines.coroutineContext[kotlinx.coroutines.Job]!!.isActive) return@launch
+            val current = _uiState.value
+            val next = CandidateCoordinator.merge(converter, current, reading, generatedList)
+            if (next.displayComposing != current.displayComposing) {
+                editorBridge?.setComposingText(next.displayComposing)
             }
+            _uiState.value = next
         }
     }
 
