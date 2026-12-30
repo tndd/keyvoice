@@ -762,7 +762,23 @@ private fun DialFace(overlay: ActiveFlickOverlay) {
                 Modifier.offset((direction.x * 36 * scale).dp, (direction.y * 36 * scale).dp).size((40 * scale).dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(
+                if (overlay.spec === arrows && direction != FlickDirection.CENTER) {
+                    val tint = if (highlighted) Color.White else colors.textPrimary
+                    val axis = Offset(direction.x.toFloat(), direction.y.toFloat())
+                    val side = Offset(-axis.y, axis.x)
+                    Canvas(Modifier.size(((if (selected) 24 else 20) * scale).dp)) {
+                        val tip = center + axis * (size.width * 0.44f)
+                        val base = center - axis * (size.width * 0.32f)
+                        val a = base + side * (size.width * 0.44f)
+                        val b = base - side * (size.width * 0.44f)
+                        drawPath(Path().apply {
+                            moveTo(tip.x, tip.y)
+                            lineTo(a.x, a.y)
+                            lineTo(b.x, b.y)
+                            close()
+                        }, tint)
+                    }
+                } else Text(
                     text = overlay.spec.charFor(direction).toString(),
                     color = if (highlighted) colors.onPrimaryAccent else colors.textPrimary,
                     fontSize = ((if (selected) 23 else 15) * scale).sp,
