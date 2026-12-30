@@ -62,6 +62,8 @@ class TrieDictionary {
     private val baseKanaIndex = HashMap<String, MutableSet<String>>(16384)
 
     /** ユーザー学習データ: (reading, surface) -> 学習回数 */
+    private val added = mutableSetOf<Pair<String, String>>()
+    private val reverse = HashMap<String, MutableList<String>>()
     private val userHistory = HashMap<Pair<String, String>, Int>()
 
     var entryCount: Int = 0
@@ -82,6 +84,7 @@ class TrieDictionary {
             }
         } else {
             list.add(DictEntry(reading, surface, cost, pos))
+            reverse.getOrPut(surface) { mutableListOf() }.add(reading)
             entryCount++
         }
         list.sortBy { it.cost }
@@ -206,6 +209,7 @@ class TrieDictionary {
         val count = (userHistory[key] ?: 0) + 1
         userHistory[key] = count
         if (exactMatch(reading).none { it.surface == surface }) {
+            added.add(key)
             insert(reading, surface, 3000, PosTag.NOUN)
         }
     }
@@ -213,6 +217,20 @@ class TrieDictionary {
     fun userBoost(reading: String, surface: String): Int {
         val count = userHistory[reading to surface] ?: return 0
         return minOf(2600, 1200 + count * 300)
+    }
+
+    fun readings(surface: String): List<String> = reverse[surface].orEmpty()
+
+    fun forget(reading: String, surface: String) {
+        val pair = reading to surface
+        userHistory.remove(pair)
+        if (!added.remove(pair)) return
+        var node = root
+        for (ch in reading) node = node.children[ch] ?: return
+        node.entries?.removeAll { it.surface == surface }
+        reverse[surface]?.remove(reading)
+        if (node.entries.isNullOrEmpty()) baseKanaIndex[KanaUtils.toBaseKana(reading)]?.remove(reading)
+        entryCount--
     }
 
     fun exportUserHistory(): List<Triple<String, String, Int>> {
@@ -224,7 +242,8 @@ class TrieDictionary {
             if (count > 0) {
                 userHistory[reading to surface] = count
                 if (exactMatch(reading).none { it.surface == surface }) {
-                    insert(reading, surface, 4200, PosTag.NOUN)
+                    added.add(reading to surface)
+                    insert(reading, surface, 3000, PosTag.NOUN)
                 }
             }
         }

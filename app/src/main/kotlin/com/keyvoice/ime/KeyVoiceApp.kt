@@ -20,6 +20,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.io.InputStream
 
 /**
@@ -55,6 +60,23 @@ class KeyVoiceApp : Application() {
     // base_dict.tsv の二重パースを防ぎ、TrieDictionary のエントリを共有する
     val japaneseSwipeDecoder: Japanese12KeySwipeDecoder by lazy {
         Japanese12KeySwipeDecoder.fromDictionary(converter.dictionary)
+    }
+
+    private val history = MutableStateFlow<List<Triple<String, String, Int>>>(emptyList())
+    val personalWords = history.asStateFlow()
+    private val writes = Mutex()
+
+    fun persistWords() {
+        history.value = converter.dictionary.exportUserHistory().sortedByDescending { it.third }
+        appScope.launch {
+            writes.withLock { settingsRepository.saveUserHistory(history.value) }
+        }
+    }
+
+    fun updateWord(reading: String, text: String, remove: Boolean) {
+        val dict = converter.dictionary
+        if (remove) dict.forget(reading, text) else dict.recordSelection(reading, text)
+        persistWords()
     }
 
     fun voiceController(
@@ -160,7 +182,11 @@ class KeyVoiceApp : Application() {
         // バックグラウンドで辞書とユーザー学習履歴を事前ウォームアップ
         appScope.launch {
             val history = settingsRepository.loadUserHistory()
-            converter.dictionary.importUserHistory(history)
+            val dict = converter.dictionary
+            withContext(Dispatchers.Main) {
+                dict.importUserHistory(history)
+                this@KeyVoiceApp.history.value = dict.exportUserHistory().sortedByDescending { it.third }
+            }
         }
     }
 }

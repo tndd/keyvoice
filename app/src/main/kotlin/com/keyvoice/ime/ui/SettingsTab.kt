@@ -102,6 +102,8 @@ fun SettingsTab(
                 accentColor = MaterialTheme.colorScheme.primary,
             )
             BrandCard {
+                PersonalWords()
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 SwitchRow(
                     title = "ライブ変換（任意・リアルタイム自動変換）",
                     subtitle = "オフ（推奨）では通常どおり変換キー・候補タップで確定。オンにすると打鍵中に自動変換します",

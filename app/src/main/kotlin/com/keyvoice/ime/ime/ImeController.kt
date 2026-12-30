@@ -894,6 +894,7 @@ class ImeController(
         val baseCandidates = converter.convert(
             ConversionRequest(
                 reading = readingForLookup,
+                precedingContext = if (state.isPasswordField) "" else precedingContext(state),
                 rawRomaji = activeRawRomaji,
                 enableFuzzy = currentSettings.enableFuzzyTyping,
             )
@@ -935,6 +936,12 @@ class ImeController(
         scheduleLocalLlmConversion(readingForLookup)
     }
 
+    private fun precedingContext(state: ImeUiState): String {
+        val composing = state.displayComposing
+        return editorBridge?.getPrecedingContext(32 + composing.length).orEmpty()
+            .removeSuffix(composing).takeLast(32)
+    }
+
     private fun scheduleLocalLlmConversion(reading: String) {
         llmJob?.cancel()
         val state = _uiState.value
@@ -948,13 +955,7 @@ class ImeController(
         llmJob = scope.launch {
             delay(debounceMs)
             _uiState.update { it.copy(isLlmThinking = true) }
-            val currentDisplay = _uiState.value.displayComposing
-            val rawBefore = editorBridge?.getPrecedingContext(32 + currentDisplay.length).orEmpty()
-            val leftContext = if (currentDisplay.isNotEmpty() && rawBefore.endsWith(currentDisplay)) {
-                rawBefore.dropLast(currentDisplay.length).takeLast(32)
-            } else {
-                rawBefore.takeLast(32)
-            }
+            val leftContext = precedingContext(_uiState.value)
             val generatedList = runCatching { zenzConvertCandidates(reading, leftContext) }
                 .getOrDefault(emptyList())
                 .map { it.trim() }

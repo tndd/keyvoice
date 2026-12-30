@@ -87,7 +87,7 @@ class KeyVoiceImeService :
                 app.reconvertSelectionWithLlm(selected, left, right)
             },
             onPersistHistory = {
-                app.settingsRepository.saveUserHistory(app.converter.dictionary.exportUserHistory())
+                app.persistWords()
             },
         )
         controller.editorBridge = createEditorBridge()
