@@ -16,6 +16,7 @@ data class ImeUiState(
     val wideLayoutMode: WideLayoutMode = WideLayoutMode.FLICK_WITH_VOICE_DOCK,
     val isWideScreen: Boolean = false,
     val isLiveConversionEnabled: Boolean = true,
+    val isEnglishSwipeEnabled: Boolean = true,
     val composingKana: String = "",
     val liveConvertedText: String = "",
     val selectedCandidateIndex: Int = 0,

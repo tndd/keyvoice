@@ -31,5 +31,14 @@ object LlamaNative {
         stopSeq: String,
     ): String
 
+    external fun nativeCompleteWithGrammar(
+        handle: Long,
+        prompt: String,
+        maxTokens: Int,
+        temperature: Float,
+        stopSeq: String,
+        grammar: String,
+    ): String
+
     external fun nativeFreeModel(handle: Long)
 }

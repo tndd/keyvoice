@@ -63,7 +63,7 @@ fun VoicePanel(
 
     Column(
         modifier = modifier
-            .background(KeyVoiceColors.Background)
+            .background(KeyVoiceColors.background)
             .padding(horizontal = if (isDockMode) 8.dp else 12.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.SpaceBetween,
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -81,9 +81,9 @@ fun VoicePanel(
                         .clip(CircleShape)
                         .background(
                             when {
-                                voiceState is VoiceSessionState.Listening -> KeyVoiceColors.VoiceActive
-                                asrReady -> KeyVoiceColors.VoiceReady
-                                else -> KeyVoiceColors.BadgeFuzzyBg
+                                voiceState is VoiceSessionState.Listening -> KeyVoiceColors.voiceActive
+                                asrReady -> KeyVoiceColors.voiceReady
+                                else -> KeyVoiceColors.badgeFuzzyBg
                             }
                         )
                 )
@@ -99,7 +99,7 @@ fun VoicePanel(
                         asrReady -> "オフライン音声 待機中"
                         else -> "音声モデル未導入"
                     },
-                    color = KeyVoiceColors.TextSecondary,
+                    color = KeyVoiceColors.textSecondary,
                     fontSize = 11.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -136,14 +136,15 @@ fun VoicePanel(
                     if (voiceState.partialText.isNotBlank()) {
                         Text(
                             text = voiceState.partialText,
-                            color = KeyVoiceColors.TextPrimary,
+                            color = KeyVoiceColors.textPrimary,
                             fontSize = 15.sp,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(KeyVoiceColors.SurfaceBar)
+                                .background(KeyVoiceColors.keyBackground)
+                                .border(0.75.dp, KeyVoiceColors.keyBorder, RoundedCornerShape(10.dp))
                                 .padding(horizontal = 10.dp, vertical = 6.dp),
                         )
                         Spacer(Modifier.height(8.dp))
@@ -157,13 +158,13 @@ fun VoicePanel(
                             modifier = Modifier
                                 .size(pulseSize)
                                 .clip(CircleShape)
-                                .background(KeyVoiceColors.VoiceActive.copy(alpha = 0.28f))
+                                .background(KeyVoiceColors.voiceActive.copy(alpha = 0.24f))
                         )
                         Box(
                             modifier = Modifier
                                 .size(60.dp)
                                 .clip(CircleShape)
-                                .background(KeyVoiceColors.VoiceActive)
+                                .background(KeyVoiceColors.voiceActive)
                                 .clickable { onStopVoice() },
                             contentAlignment = Alignment.Center,
                         ) {
@@ -178,7 +179,7 @@ fun VoicePanel(
 
                     Text(
                         text = if (voiceState.isSpeechDetected) "音声を検出中… タップで確定" else "話しかけてください",
-                        color = KeyVoiceColors.TextSecondary,
+                        color = KeyVoiceColors.textSecondary,
                         fontSize = 12.sp,
                     )
                 }
@@ -199,13 +200,13 @@ fun VoicePanel(
                             .fillMaxWidth()
                             .weight(1f)
                             .clip(RoundedCornerShape(12.dp))
-                            .background(KeyVoiceColors.SurfaceBar)
-                            .border(1.dp, KeyVoiceColors.PrimaryAccent.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+                            .background(KeyVoiceColors.keyBackground)
+                            .border(1.dp, KeyVoiceColors.primaryAccent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
                             .padding(10.dp),
                     ) {
                         Text(
                             text = selectedText,
-                            color = KeyVoiceColors.TextPrimary,
+                            color = KeyVoiceColors.textPrimary,
                             fontSize = 15.sp,
                             lineHeight = 20.sp,
                             maxLines = 4,
@@ -236,7 +237,7 @@ fun VoicePanel(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(KeyVoiceColors.VoiceReady)
+                                .background(KeyVoiceColors.primaryAccent)
                                 .clickable { onCommitText(selectedText) }
                                 .padding(horizontal = 14.dp, vertical = 8.dp),
                         ) {
@@ -244,13 +245,13 @@ fun VoicePanel(
                                 Icon(
                                     imageVector = Icons.Rounded.Check,
                                     contentDescription = "挿入",
-                                    tint = Color.White,
+                                    tint = KeyVoiceColors.onPrimaryAccent,
                                     modifier = Modifier.size(16.dp),
                                 )
                                 Spacer(Modifier.width(4.dp))
                                 Text(
                                     text = "挿入",
-                                    color = Color.White,
+                                    color = KeyVoiceColors.onPrimaryAccent,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold,
                                 )
@@ -270,7 +271,7 @@ fun VoicePanel(
                 ) {
                     Text(
                         text = voiceState.message,
-                        color = Color(0xFFFCA5A5),
+                        color = KeyVoiceColors.errorText,
                         fontSize = 12.sp,
                         maxLines = 3,
                         modifier = Modifier.padding(horizontal = 8.dp),
@@ -309,7 +310,7 @@ fun VoicePanel(
                             } else {
                                 if (voiceState is VoiceSessionState.Processing && voiceState.rawText.isBlank()) "認識を確定中..." else "テキストを整形中..."
                             },
-                            color = KeyVoiceColors.PrimaryAccent,
+                            color = KeyVoiceColors.primaryAccent,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Medium,
                         )
@@ -317,7 +318,7 @@ fun VoicePanel(
                             Spacer(Modifier.height(6.dp))
                             Text(
                                 text = voiceState.rawText,
-                                color = KeyVoiceColors.TextSecondary,
+                                color = KeyVoiceColors.textSecondary,
                                 fontSize = 12.sp,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
@@ -347,7 +348,7 @@ fun VoicePanel(
                         modifier = Modifier
                             .size(if (isDockMode) 64.dp else 72.dp)
                             .clip(CircleShape)
-                            .background(if (asrReady) KeyVoiceColors.PrimaryAccent else KeyVoiceColors.ActionKey)
+                            .background(if (asrReady) KeyVoiceColors.primaryAccent else KeyVoiceColors.actionKey)
                             .clickable {
                                 if (asrReady) onStartVoice() else onOpenSettings()
                             },
@@ -356,14 +357,14 @@ fun VoicePanel(
                         Icon(
                             imageVector = Icons.Rounded.Mic,
                             contentDescription = "ローカル音声開始",
-                            tint = Color.White,
+                            tint = if (asrReady) KeyVoiceColors.onPrimaryAccent else KeyVoiceColors.textSecondary,
                             modifier = Modifier.size(34.dp),
                         )
                     }
                     Spacer(Modifier.height(8.dp))
                     Text(
                         text = if (asrReady) "タップしてオフライン音声入力" else "タップして音声モデルを導入",
-                        color = KeyVoiceColors.TextSecondary,
+                        color = KeyVoiceColors.textSecondary,
                         fontSize = 12.sp,
                     )
                 }
@@ -392,25 +393,29 @@ private fun SmallChipButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     onClick: () -> Unit,
 ) {
+    val colors = KeyVoiceColors
+    val shape = RoundedCornerShape(9.dp)
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(KeyVoiceColors.SurfaceBar)
+            .clip(shape)
+            .background(colors.keyBackground)
+            .border(0.75.dp, colors.keyBorder, shape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 6.dp),
+            .padding(horizontal = 9.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
             imageVector = icon,
             contentDescription = label,
-            tint = KeyVoiceColors.TextPrimary,
+            tint = colors.primaryAccent,
             modifier = Modifier.size(14.dp),
         )
         Spacer(Modifier.width(4.dp))
         Text(
             text = label,
-            color = KeyVoiceColors.TextPrimary,
+            color = colors.textPrimary,
             fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
         )
     }
 }

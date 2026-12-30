@@ -117,6 +117,7 @@ class VoiceSessionController(
                     append(config.plan.model.displayName)
                     if (config.plan.preview) append(" + 逐次")
                     if (config.plan.useVad) append(" + VAD")
+                    if (config.plan.pausePunctuation != PausePunctuationMode.OFF) append(" + 間→。")
                     append(" • " + result.status)
                 }
                 _state.value = VoiceSessionState.Ready(raw, result.text, label)

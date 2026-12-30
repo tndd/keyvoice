@@ -57,4 +57,25 @@ class SpeechTextPostProcessorTest {
             LocalLlmEngine.buildZenzPrompt("てんき", leftContext = "今日は"),
         )
     }
+
+    @Test
+    fun appendsPeriodsOnPauseSegmentsWithoutDuplicatingTerminalPunctuation() {
+        assertEquals("今日は晴れです。", SherpaOnnxAsrEngine.appendPeriodIfNeeded("今日は晴れです"))
+        assertEquals("今日は晴れです。", SherpaOnnxAsrEngine.appendPeriodIfNeeded("今日は晴れです。"))
+        assertEquals("本当ですか？", SherpaOnnxAsrEngine.appendPeriodIfNeeded("本当ですか？"))
+        assertEquals(
+            "明日は会議です。資料を持っていきます。",
+            SherpaOnnxAsrEngine.buildPunctuatedSegments(listOf("明日は会議です", "", "資料を持っていきます")),
+        )
+    }
+
+    @Test
+    fun buildsPunctuationGrammarPreservingAsciiRunsAndEndingPeriod() {
+        val grammar = LocalLlmEngine.buildPunctuationGrammar("明日は15時に行きます")
+        assert(grammar.contains("""p ::= "、" | "。""""))
+        assert(grammar.contains("""endp ::= "。""""))
+        // ASCII 数字の 15 は分断されない
+        assert(grammar.contains(""""15""""))
+        assert(grammar.endsWith("endp?"))
+    }
 }

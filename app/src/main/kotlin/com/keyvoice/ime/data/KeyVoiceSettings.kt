@@ -1,6 +1,7 @@
 package com.keyvoice.ime.data
 
 import com.keyvoice.ai.asr.MemoryPolicy
+import com.keyvoice.ai.asr.PausePunctuationMode
 import com.keyvoice.ai.asr.RecognitionPlan
 import com.keyvoice.ai.model.ModelId
 
@@ -37,9 +38,11 @@ data class KeyVoiceSettings(
     val enableLiveConversion: Boolean = true,
     val enableFuzzyTyping: Boolean = true,
     val enableZenzLlm: Boolean = true,
+    val enableEnglishSwipe: Boolean = true,
     val asr: ModelId? = null,
     val preview: Boolean = false,
     val useVad: Boolean = true,
+    val pausePunctuation: PausePunctuationMode = PausePunctuationMode.STANDARD,
     val polish: PolishMode = PolishMode.RAW,
     val memoryPolicy: MemoryPolicy = MemoryPolicy.KEEP_WARM_FOLD,
     val defaultLayout: KeyboardLayoutMode = KeyboardLayoutMode.FLICK_12KEY,
@@ -55,6 +58,7 @@ data class KeyVoiceSettings(
             selected,
             preview = preview && selected != ModelId.NEMOTRON && installed(ModelId.NEMOTRON),
             useVad = useVad && selected != ModelId.NEMOTRON && installed(ModelId.SILERO_VAD),
+            pausePunctuation = pausePunctuation,
         )
     }
 }

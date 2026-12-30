@@ -1,6 +1,31 @@
 package com.keyvoice.ai.model
 
 /**
+ * モデル管理画面・設定画面で統一して使用する機能カテゴリ区分。
+ */
+enum class ModelCategory(
+    val title: String,
+    val subtitle: String,
+) {
+    ASR(
+        title = "音声認識",
+        subtitle = "話した言葉を文字へ変換するメインモデル（1つ以上導入）",
+    ),
+    VOICE_ASSIST(
+        title = "音声補助",
+        subtitle = "発話区間を判別して環境音による誤認識を抑制",
+    ),
+    SPEECH_POLISH(
+        title = "音声テキスト整形",
+        subtitle = "認識後に句読点「、」「。」を自動補完",
+    ),
+    KEYBOARD_AI(
+        title = "キーボード変換",
+        subtitle = "かな漢字変換の文脈精度を強化",
+    ),
+}
+
+/**
  * モデルを構成する個別ダウンロードファイル定義。
  */
 data class ModelFileSpec(
@@ -13,6 +38,7 @@ data class ModelFileSpec(
  */
 enum class ModelId(
     val id: String,
+    val category: ModelCategory,
     val displayName: String,
     val roleLabel: String,
     val description: String,
@@ -26,9 +52,10 @@ enum class ModelId(
 ) {
     PARAKEET(
         id = "parakeet-ja",
+        category = ModelCategory.ASR,
         displayName = "Parakeet JA",
-        roleLabel = "① 日本語音声認識",
-        description = "NVIDIA 0.6B CTC • 日本語専用。まずは整形なしで試せます。展開後 約656 MB。",
+        roleLabel = "一括・高精度",
+        description = "NVIDIA 0.6B CTC 日本語専用モデル。文脈全体を見て高精度に確定します（展開後 約656 MB）。",
         downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt_ctc-0.6b-ja-35000-int8.tar.bz2",
         approxSizeMb = 489,
         isArchiveTarBz2 = true,
@@ -43,9 +70,10 @@ enum class ModelId(
     ),
     NEMOTRON(
         id = "nemotron-3.5-ja-320",
+        category = ModelCategory.ASR,
         displayName = "Nemotron 3.5",
-        roleLabel = "② リアルタイム音声認識",
-        description = "NVIDIA 0.6B • 日本語固定、320 ms 単位で逐次認識。単体またはプレビュー専用で使えます。展開後 約682 MB。",
+        roleLabel = "リアルタイム逐次",
+        description = "NVIDIA 0.6B 日本語ストリーミングモデル。320 ms 単位で話しながら文字を表示します（展開後 約682 MB）。",
         downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-320ms-int8-2026-06-11.tar.bz2",
         approxSizeMb = 475,
         isArchiveTarBz2 = true,
@@ -58,22 +86,12 @@ enum class ModelId(
         ),
         sha256 = "5f311142337a5c161e92d49f7a3009d8607d3836f39d610bff5307c74d1d2c53",
     ),
-    LFM_JP(
-        id = "lfm2.5-1.2b-jp-202606",
-        displayName = "LFM 2.5 JP",
-        roleLabel = "③ 日本語音声整形",
-        description = "Liquid AI 1.2B • 2026年6月版 Q4_K_M。句読点を追加します。本文を変更した提案は破棄します。",
-        downloadUrl = "https://huggingface.co/LiquidAI/LFM2.5-1.2B-JP-202606-GGUF/resolve/main/LFM2.5-1.2B-JP-202606-Q4_K_M.gguf",
-        approxSizeMb = 731,
-        isArchiveTarBz2 = false,
-        fileName = "lfm-jp.gguf",
-        sha256 = "23d4d4060cb06463563f6e8644bbbc7d1cb0bfe4cf21d5edf3ccc6f515fd44bb",
-    ),
     MOONSHINE_BASE_JA(
         id = "moonshine-base-ja-quantized",
-        displayName = "Moonshine Base JA (quantized)",
-        roleLabel = "ローカル音声認識",
-        description = "日本語特化の軽量オフライン音声認識モデル（sherpa-onnx / 2026-02版）。中国語混入を防ぎつつ高速に認識します。",
+        category = ModelCategory.ASR,
+        displayName = "Moonshine Base JA",
+        roleLabel = "軽量・省容量",
+        description = "容量を抑えた日本語特化の軽量オフライン認識モデル（sherpa-onnx / 2026-02版）。",
         downloadUrl = "https://huggingface.co/csukuangfj2/sherpa-onnx-moonshine-base-ja-quantized-2026-02-27/resolve/main/encoder_model.ort",
         approxSizeMb = 135,
         isArchiveTarBz2 = false,
@@ -95,37 +113,52 @@ enum class ModelId(
     ),
     SILERO_VAD(
         id = "silero-vad-v5",
+        category = ModelCategory.VOICE_ASSIST,
         displayName = "Silero VAD v5",
         roleLabel = "発話区間検出",
-        description = "話し始め・無音区間をローカルで自動検知し、リアルタイム風音声入力を安定化します。",
+        description = "話し始めと無音区間をローカル検知し、Parakeet / Moonshine での環境音誤認識を防ぎます。",
         downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad_v5.onnx",
         approxSizeMb = 2,
         isArchiveTarBz2 = false,
         fileName = "silero_vad_v5.onnx",
     ),
-    ZENZ_V31_XSMALL(
-        id = "zenz-v3.1-xsmall",
-        displayName = "zenz v3.1 xsmall (Q5_K_M)",
-        roleLabel = "ローカルLLMかな漢字変換",
-        description = "約21MBの超軽量な日本語かな漢字変換特化LLM。文脈を考慮した変換候補を非同期で追加します。",
-        downloadUrl = "https://huggingface.co/Miwa-Keita/zenz-v3.1-xsmall-gguf/resolve/main/ggml-model-Q5_K_M.gguf",
-        approxSizeMb = 21,
+    LFM_JP(
+        id = "lfm2.5-1.2b-jp-202606",
+        category = ModelCategory.SPEECH_POLISH,
+        displayName = "LFM 2.5 JP",
+        roleLabel = "句読点補完・推奨",
+        description = "Liquid AI 1.2B 日本語モデル（Q4_K_M）。文法制約により原文を一切変えず句読点「、」「。」を補完します。",
+        downloadUrl = "https://huggingface.co/LiquidAI/LFM2.5-1.2B-JP-202606-GGUF/resolve/main/LFM2.5-1.2B-JP-202606-Q4_K_M.gguf",
+        approxSizeMb = 731,
         isArchiveTarBz2 = false,
-        fileName = "zenz-v3.1-xsmall-q5_k_m.gguf",
+        fileName = "lfm-jp.gguf",
+        sha256 = "23d4d4060cb06463563f6e8644bbbc7d1cb0bfe4cf21d5edf3ccc6f515fd44bb",
     ),
     QWEN25_05B_INSTRUCT(
         id = "qwen2.5-0.5b-instruct",
-        displayName = "Qwen 2.5 0.5B Instruct (Q4_K_M)",
-        roleLabel = "ローカルLLM音声整形",
-        description = "従来の軽量モデル。LFM と同じ条件で句読点の追加を比較できます。",
+        category = ModelCategory.SPEECH_POLISH,
+        displayName = "Qwen 2.5 0.5B",
+        roleLabel = "句読点補完・軽量",
+        description = "より軽量な 0.5B 句読点補完モデル。LFM 2.5 JP と同じ安全制約で比較できます。",
         downloadUrl = "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf",
         approxSizeMb = 491,
         isArchiveTarBz2 = false,
         fileName = "qwen2.5-0.5b-instruct-q4_k_m.gguf",
+    ),
+    ZENZ_V31_XSMALL(
+        id = "zenz-v3.1-xsmall",
+        category = ModelCategory.KEYBOARD_AI,
+        displayName = "zenz v3.1 xsmall",
+        roleLabel = "かな漢字文脈変換",
+        description = "約21 MBの超軽量な日本語かな漢字変換特化 LLM。直前文脈を考慮した変換候補を非同期追加します。",
+        downloadUrl = "https://huggingface.co/Miwa-Keita/zenz-v3.1-xsmall-gguf/resolve/main/ggml-model-Q5_K_M.gguf",
+        approxSizeMb = 21,
+        isArchiveTarBz2 = false,
+        fileName = "zenz-v3.1-xsmall-q5_k_m.gguf",
     );
 
-    val isAsr get() = this == PARAKEET || this == MOONSHINE_BASE_JA || this == NEMOTRON
-    val isPolish get() = this == LFM_JP || this == QWEN25_05B_INSTRUCT
+    val isAsr get() = category == ModelCategory.ASR
+    val isPolish get() = category == ModelCategory.SPEECH_POLISH
 }
 
 sealed interface ModelDownloadState {

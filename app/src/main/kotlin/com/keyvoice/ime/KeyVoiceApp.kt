@@ -12,6 +12,7 @@ import com.keyvoice.ai.asr.SherpaOnnxAsrEngine
 import com.keyvoice.ai.llm.LocalLlmEngine
 import com.keyvoice.ai.llm.SpeechTextPostProcessor
 import com.keyvoice.ai.model.ModelManager
+import com.keyvoice.converter.EnglishSwipeDecoder
 import com.keyvoice.converter.KanaKanjiConverter
 import com.keyvoice.converter.TrieDictionary
 import com.keyvoice.ime.data.SettingsRepository
@@ -44,6 +45,10 @@ class KeyVoiceApp : Application() {
 
     val converter: KanaKanjiConverter by lazy {
         KanaKanjiConverter(TrieDictionary.loadBundled())
+    }
+
+    val englishSwipeDecoder: EnglishSwipeDecoder by lazy {
+        EnglishSwipeDecoder.loadBundled()
     }
 
     fun voiceController(allowReplay: Boolean = false) = VoiceSessionController(

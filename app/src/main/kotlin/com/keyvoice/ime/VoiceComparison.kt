@@ -3,14 +3,30 @@ package com.keyvoice.ime
 import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -22,7 +38,10 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -64,35 +83,153 @@ fun VoiceComparison(policy: MemoryPolicy) {
         results.clear()
         session.startListening()
     }
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("同じ音声で比較", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-            Text("一度録音し、上の設定を変えて再認識できます。音声と結果はこの画面を離れると消えます。", fontSize = 13.sp)
-            when (val current = state) {
-                VoiceSessionState.LoadingModel -> Text("モデルを準備中…")
-                is VoiceSessionState.Listening -> {
-                    Text(current.partialText.ifBlank { "録音中 " + current.elapsedSeconds + "秒" })
-                    Button(onClick = session::stopListening) { Text("停止して認識") }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shape = RoundedCornerShape(18.dp),
+    ) {
+        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.secondaryContainer),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.GraphicEq,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(18.dp),
+                    )
                 }
-                is VoiceSessionState.Processing -> Text(if (current.rawText.isEmpty()) "認識中…" else "整形中…")
+                Column {
+                    Text("録音テスト・モデル比較", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    Text(
+                        "1回録音し、上のモデルや句読点設定を切り替えて再認識を比較できます",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            when (val current = state) {
+                VoiceSessionState.LoadingModel -> {
+                    Text(
+                        "モデルを準備しています…",
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+
+                is VoiceSessionState.Listening -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f))
+                            .padding(12.dp),
+                    ) {
+                        Text(
+                            text = current.partialText.ifBlank { "録音中（${current.elapsedSeconds}秒）…" },
+                            fontSize = 14.sp,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                    Button(
+                        onClick = session::stopListening,
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626)),
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Icon(Icons.Rounded.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("停止して認識")
+                    }
+                }
+
+                is VoiceSessionState.Processing -> {
+                    Text(
+                        if (current.rawText.isEmpty()) "音声を認識しています…" else "句読点・テキストを整形しています…",
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+
                 else -> {
-                    if (current is VoiceSessionState.Error) Text(current.message, color = MaterialTheme.colorScheme.error)
+                    if (current is VoiceSessionState.Error) {
+                        Text(current.message, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { permission.launch(Manifest.permission.RECORD_AUDIO) }) {
+                        Button(
+                            onClick = { permission.launch(Manifest.permission.RECORD_AUDIO) },
+                            shape = RoundedCornerShape(12.dp),
+                        ) {
+                            Icon(Icons.Rounded.Mic, contentDescription = null, modifier = Modifier.size(17.dp))
+                            Spacer(Modifier.width(6.dp))
                             Text(if (session.canReplay) "録り直す" else "録音して試す")
                         }
                         if (session.canReplay) {
-                            OutlinedButton(onClick = session::replay) { Text("再認識") }
+                            OutlinedButton(
+                                onClick = session::replay,
+                                shape = RoundedCornerShape(12.dp),
+                            ) {
+                                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(17.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("今の設定で再認識")
+                            }
                         }
                     }
                 }
             }
-            if (state != VoiceSessionState.Idle) TextButton(onClick = { clear() }) { Text("中止・クリア") }
-            results.forEach { result ->
-                HorizontalDivider()
-                Text(result.status, color = MaterialTheme.colorScheme.primary, fontSize = 13.sp)
-                Text(result.polishedText)
-                if (result.polishedText != result.rawText) Text("原文　" + result.rawText, fontSize = 13.sp)
+
+            if (state != VoiceSessionState.Idle || results.isNotEmpty()) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = { clear() }) {
+                        Text("クリア", fontSize = 12.sp)
+                    }
+                }
+            }
+
+            results.forEachIndexed { idx, result ->
+                if (idx > 0) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = result.status,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = result.polishedText,
+                        fontSize = 14.sp,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        lineHeight = 20.sp,
+                    )
+                    if (result.polishedText != result.rawText) {
+                        Text(
+                            text = "原文: ${result.rawText}",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
             }
         }
     }

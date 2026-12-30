@@ -13,6 +13,8 @@ import android.view.View
 import android.view.inputmethod.EditorInfo
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.lifecycle.Lifecycle
@@ -61,6 +63,7 @@ class KeyVoiceImeService :
     private var voiceSettings = KeyVoiceSettings()
     private lateinit var voiceController: VoiceSessionController
     private var hapticEnabled: Boolean = true
+    private var isDarkTheme by mutableStateOf(false)
 
     override fun onCreate() {
         super.onCreate()
@@ -71,6 +74,7 @@ class KeyVoiceImeService :
         controller = ImeController(
             converter = app.converter,
             scope = serviceScope,
+            englishSwipeDecoder = app.englishSwipeDecoder,
             zenzConvert = { reading, leftCtx ->
                 app.llmEngine.convertWithZenz(reading, leftCtx)
             },
@@ -117,6 +121,7 @@ class KeyVoiceImeService :
                 val state by controller.uiState.collectAsState()
                 KeyVoiceImeRoot(
                     state = state,
+                    darkTheme = isDarkTheme,
                     onFlickChar = { ch ->
                         performHaptic()
                         controller.onFlickChar(ch)
@@ -128,6 +133,10 @@ class KeyVoiceImeService :
                     onQwertyChar = { ch ->
                         performHaptic()
                         controller.onQwertyChar(ch)
+                    },
+                    onEnglishSwipe = { path, centers ->
+                        performHaptic()
+                        controller.onEnglishSwipe(path, centers)
                     },
                     onDirectText = { text ->
                         performHaptic()
@@ -237,6 +246,7 @@ class KeyVoiceImeService :
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        isDarkTheme = isSystemDark(newConfig)
         controller.updateScreenWidth(newConfig.screenWidthDp >= 600)
     }
 
@@ -251,12 +261,16 @@ class KeyVoiceImeService :
     }
 
     private fun refreshCapabilitiesAndScreen() {
+        isDarkTheme = isSystemDark(resources.configuration)
         controller.updateScreenWidth(resources.configuration.screenWidthDp >= 600)
         controller.updateCapabilities(
             asrReady = voiceSettings.recognitionPlan(app.modelManager::isInstalled) != null,
             zenzReady = app.llmEngine.isZenzAvailable(),
         )
     }
+
+    private fun isSystemDark(config: Configuration): Boolean =
+        (config.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
 
     private fun switchToNextImeSafe() {
         try {
