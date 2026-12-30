@@ -152,17 +152,27 @@ class ImeControllerTest {
     }
 
     @Test
-    fun liveConversionAutoCommitsHeadOnLongSentence() = runTest {
+    fun longSentenceStaysEditableUntilManualCommit() = runTest {
         val converter = KanaKanjiConverter(TrieDictionary.loadBundled())
         val bridge = FakeBridge()
         val controller = ImeController(converter = converter, scope = this)
         controller.editorBridge = bridge
         controller.applySettings(KeyVoiceSettings(enableLiveConversion = true))
 
-        // 36文字以上の超長文を連続入力すると前半文節が自動確定される
-        "きょうはてんきがいいのであしたのかいぎのしりょうをかくにんしてこうえんにいきます".forEach { controller.onFlickChar(it) }
-        assertTrue("Expected head segment to auto-commit, committed='${bridge.committed}'", bridge.committed.isNotEmpty())
-        assertTrue("Expected remaining composing tail", controller.uiState.value.composingKana.length < 36)
+        val reading = "きょうはてんきがいいので、あしたのかいぎのしりょうをかくにんしてこうえんにいきます。".repeat(2)
+        reading.forEach {
+            if (it in "、。") controller.onDirectText(it.toString()) else controller.onFlickChar(it)
+            assertTrue(bridge.committed.isEmpty())
+        }
+        assertEquals(reading, controller.uiState.value.composingKana)
+        repeat(reading.length - 1) { controller.onBackspace() }
+        assertEquals("き", bridge.composing)
+        assertTrue(bridge.committed.isEmpty())
+        controller.onFlickChar('た')
+        val displayed = bridge.composing
+        controller.onEnter()
+        assertEquals(displayed, bridge.committed.toString())
+        assertTrue(bridge.composing.isEmpty())
     }
 
     @Test

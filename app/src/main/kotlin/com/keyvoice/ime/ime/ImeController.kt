@@ -387,7 +387,7 @@ class ImeController(
         val state = _uiState.value
         if (state.hasComposing && !state.isPasswordField) {
             val tail = if (state.pendingRomaji == "n") "ん" else state.pendingRomaji
-            updateComposingAndConvert(state.composingKana + tail + text, "", "", allowSlidingCommit = false)
+            updateComposingAndConvert(state.composingKana + tail + text, "", "")
             return
         }
         if (state.hasComposing) {
@@ -715,43 +715,21 @@ class ImeController(
         composingKana: String,
         pendingRomaji: String,
         rawRomajiBuffer: String,
-        allowSlidingCommit: Boolean = true,
     ) {
         val state = _uiState.value
         val liveEnabled = isLiveModeActive(state)
 
-        // ライブ変換時の長文スライディング自動確定は 36 文字以上の超長文のみに緩和
-        var activeKana = composingKana
-        var activeRawRomaji = rawRomajiBuffer
-        if (allowSlidingCommit && liveEnabled && pendingRomaji.isEmpty() && activeKana.length >= SLIDING_COMMIT_THRESHOLD) {
-            val splitIndex = findSlidingCommitBoundary(activeKana)
-            if (splitIndex in 6 until activeKana.length - 4) {
-                val headReading = activeKana.substring(0, splitIndex)
-                val headCandidates = converter.convert(
-                    ConversionRequest(
-                        reading = headReading,
-                        enableFuzzy = false,
-                        maxCandidates = 4,
-                    )
-                )
-                val headText = selectBestLiveText(headReading, headCandidates)
-                editorBridge?.commitText(headText)
-                activeKana = activeKana.substring(splitIndex)
-                activeRawRomaji = ""
-            }
-        }
-
-        val readingForLookup = if (pendingRomaji == "n") activeKana + "ん" else activeKana
+        val readingForLookup = if (pendingRomaji == "n") composingKana + "ん" else composingKana
         val baseCandidates = converter.convert(
             ConversionRequest(
                 reading = readingForLookup,
                 precedingContext = if (state.isPasswordField) "" else precedingContext(state),
-                rawRomaji = activeRawRomaji,
+                rawRomaji = rawRomajiBuffer,
                 enableFuzzy = currentSettings.enableFuzzyTyping,
             )
         )
 
-        val liveText = if (liveEnabled && activeKana.length >= 2) {
+        val liveText = if (liveEnabled && composingKana.length >= 2) {
             selectBestLiveText(readingForLookup, baseCandidates)
         } else {
             ""
@@ -760,7 +738,7 @@ class ImeController(
         val display = if (liveEnabled && liveText.isNotEmpty()) {
             liveText + pendingRomaji.takeUnless { it == "n" }.orEmpty()
         } else {
-            activeKana + pendingRomaji
+            composingKana + pendingRomaji
         }
         editorBridge?.setComposingText(display)
 
@@ -772,13 +750,13 @@ class ImeController(
 
         _uiState.update {
             it.copy(
-                composingKana = activeKana,
+                composingKana = composingKana,
                 liveConvertedText = liveText,
                 selectedCandidateIndex = selectedIdx,
                 isCandidateCycling = false,
                 userCycledCandidate = false,
                 pendingRomaji = pendingRomaji,
-                rawRomajiBuffer = activeRawRomaji,
+                rawRomajiBuffer = rawRomajiBuffer,
                 candidates = baseCandidates,
                 isLlmThinking = false,
             )
@@ -838,20 +816,5 @@ class ImeController(
                 (cand.source == CandidateSource.CONVENTIONAL && cand.reading == reading)
         }
         return preferred?.text ?: reading
-    }
-
-    private fun findSlidingCommitBoundary(kana: String): Int {
-        val particles = setOf('は', 'が', 'を', 'に', 'で', 'と', 'も', 'の', 'て', 'へ')
-        val searchEnd = minOf(kana.length - 8, 22)
-        for (i in searchEnd downTo 8) {
-            if (kana[i] in particles) {
-                return i + 1
-            }
-        }
-        return minOf(16, kana.length - 8)
-    }
-
-    companion object {
-        private const val SLIDING_COMMIT_THRESHOLD = 36
     }
 }
