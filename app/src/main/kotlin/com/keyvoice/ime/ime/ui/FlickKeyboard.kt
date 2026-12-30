@@ -2,8 +2,6 @@ package com.keyvoice.ime.ime.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
@@ -65,8 +63,12 @@ import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
-private enum class FlickDirection {
-    CENTER, LEFT, UP, RIGHT, DOWN
+private enum class FlickDirection(val x: Int, val y: Int, val arcStart: Float) {
+    CENTER(0, 0, 0f),
+    LEFT(-1, 0, 90f),
+    UP(0, -1, 180f),
+    RIGHT(1, 0, -90f),
+    DOWN(0, 1, 0f),
 }
 
 private data class FlickKeySpec(
@@ -609,15 +611,14 @@ private fun FlickDial(
     containerSize: IntSize,
 ) {
     val density = LocalDensity.current
-    val cellSizeDp = 34.dp
-    val crossSizeDp = cellSizeDp * 3 + 12.dp
-    val crossSizePx = with(density) { crossSizeDp.toPx() }
-    val halfCross = crossSizePx / 2f
+    val diameter = 114.dp
+    val diameterPx = with(density) { diameter.toPx() }
+    val radius = diameterPx / 2f
 
-    val maxX = (containerSize.width - crossSizePx - 4f).coerceAtLeast(4f)
-    val maxY = (containerSize.height - crossSizePx - 4f).coerceAtLeast(4f)
-    val rawX = overlay.keyCenterInContainer.x - halfCross
-    val rawY = overlay.keyCenterInContainer.y - halfCross - with(density) { 50.dp.toPx() }
+    val maxX = (containerSize.width - diameterPx - 4f).coerceAtLeast(4f)
+    val maxY = (containerSize.height - diameterPx - 4f).coerceAtLeast(4f)
+    val rawX = overlay.keyCenterInContainer.x - radius
+    val rawY = overlay.keyCenterInContainer.y - radius - with(density) { 50.dp.toPx() }
     val clampedX = rawX.coerceIn(4f, maxX).roundToInt()
     val clampedY = rawY.coerceIn(4f, maxY).roundToInt()
 
@@ -625,75 +626,46 @@ private fun FlickDial(
         modifier = Modifier
             .zIndex(20f)
             .offset { IntOffset(clampedX, clampedY) }
-            .size(crossSizeDp)
+            .size(diameter)
             .shadow(8.dp, CircleShape)
             .background(KeyVoiceColors.popupSurface, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            DialLabel(
-                char = overlay.spec.up,
-                selected = overlay.direction == FlickDirection.UP,
-                size = cellSizeDp,
-            )
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                verticalAlignment = Alignment.CenterVertically,
+        val colors = KeyVoiceColors
+        val active = overlay.direction
+        Canvas(Modifier.matchParentSize()) {
+            if (active == FlickDirection.CENTER) {
+                drawCircle(colors.primaryAccent, radius = 20.dp.toPx())
+            } else {
+                drawArc(colors.primaryAccent, active.arcStart, 180f, useCenter = true)
+            }
+        }
+        // 境界にかかる文字は白地側に寄せ、選択文字には半円全体を使う。
+        for (direction in FlickDirection.entries) {
+            val selected = direction == active
+            val onBoundary = direction.x * active.x + direction.y * active.y == 0
+            val distance = when {
+                active == FlickDirection.CENTER -> 37
+                selected -> 26
+                onBoundary -> 33
+                else -> 40
+            }
+            val shift = if (onBoundary) 12 else 0
+            Box(
+                Modifier.offset(
+                    (direction.x * distance - active.x * shift).dp,
+                    (direction.y * distance - active.y * shift).dp,
+                ).size(if (selected) 40.dp else 28.dp),
+                contentAlignment = Alignment.Center,
             ) {
-                DialLabel(
-                    char = overlay.spec.left,
-                    selected = overlay.direction == FlickDirection.LEFT,
-                    size = cellSizeDp,
-                )
-                DialLabel(
-                    char = overlay.spec.center,
-                    selected = overlay.direction == FlickDirection.CENTER,
-                    size = cellSizeDp,
-                )
-                DialLabel(
-                    char = overlay.spec.right,
-                    selected = overlay.direction == FlickDirection.RIGHT,
-                    size = cellSizeDp,
+                Text(
+                    text = overlay.spec.charFor(direction).toString(),
+                    color = if (selected) colors.onPrimaryAccent else colors.textPrimary,
+                    fontSize = if (selected) 23.sp else 15.sp,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                 )
             }
-            DialLabel(
-                char = overlay.spec.down,
-                selected = overlay.direction == FlickDirection.DOWN,
-                size = cellSizeDp,
-            )
         }
-    }
-}
-
-@Composable
-private fun DialLabel(
-    char: Char?,
-    selected: Boolean,
-    size: androidx.compose.ui.unit.Dp,
-) {
-    if (char == null) {
-        Box(modifier = Modifier.size(size))
-        return
-    }
-    val colors = KeyVoiceColors
-    val fill by animateColorAsState(
-        if (selected) colors.primaryAccent else colors.popupSurface,
-        tween(65),
-        label = "選択方向",
-    )
-    Box(
-        modifier = Modifier.size(size).background(fill, CircleShape),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = char.toString(),
-            color = if (selected) colors.onPrimaryAccent else colors.textPrimary,
-            fontSize = if (selected) 20.sp else 15.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-        )
     }
 }
 
