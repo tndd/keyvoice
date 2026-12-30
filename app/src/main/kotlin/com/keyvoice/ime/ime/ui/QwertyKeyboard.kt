@@ -358,7 +358,7 @@ fun QwertyKeyboard(
             }
         }
 
-        // Row 4: [あ/A (左下統一)] [123] [音声入力] [スペース] [.] [青丸 Enter]
+        // Row 4: [あ/A (左下統一)] [123] [スペース] [.] [音声入力] [青丸 Enter]
         Row(
             modifier = Modifier
                 .fillMaxWidth()
