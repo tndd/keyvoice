@@ -68,7 +68,17 @@ import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
-private enum class FlickDirection(val x: Int, val y: Int) {
+internal class DirectionFeedback {
+    private var last = -100L
+    val notified get() = last >= 0
+    fun transition(from: FlickDirection, to: FlickDirection, time: Long): Boolean {
+        if (from == to || to == FlickDirection.CENTER || time - last < 55L) return false
+        last = time
+        return true
+    }
+}
+
+internal enum class FlickDirection(val x: Int, val y: Int) {
     CENTER(0, 0),
     LEFT(-1, 0),
     UP(0, -1),
@@ -506,7 +516,7 @@ private fun FlickKeyButton(
                         r.translate(-containerOrigin)
                     }
 
-                    var lastTick = -100L
+                    val feedback = DirectionFeedback()
                     var dir = FlickDirection.CENTER
                     var isGliding = false
                     val visitedKeys = LinkedHashSet<Int>(6)
@@ -556,10 +566,7 @@ private fun FlickKeyButton(
                                 val dy = change.position.y - startPos.y
                                 val nextDir = resolveFlickDirection(spec, dx, dy, thresholdPx)
                                 if (nextDir != dir) {
-                                    if (nextDir != FlickDirection.CENTER && change.uptimeMillis - lastTick >= 55) {
-                                        tick()
-                                        lastTick = change.uptimeMillis
-                                    }
+                                    if (feedback.transition(dir, nextDir, change.uptimeMillis)) tick()
                                     dir = nextDir
                                     activeDirection = dir
                                     currentOnOverlay(ActiveFlickOverlay(spec, dir, relativeCenter))
@@ -581,7 +588,7 @@ private fun FlickKeyButton(
                             val path = localPath.map { SwipePoint(it.x, it.y) }
                             currentOnJapaneseSwipe(path, centers)
                         } else {
-                            if (lastTick >= 0) options.afterTick()
+                            if (feedback.notified) options.afterTick()
                             currentOnCommit(spec.charFor(dir))
                         }
                     }
@@ -1015,9 +1022,12 @@ internal fun CursorKeyBox(
                     down.consume()
                     active = FlickDirection.CENTER
                     var repeated = false
-                    var lastTick = -100L
+                    var dragging = false
+                    var anchor = down.position.x
+                    val step = 14.dp.toPx()
+                    val feedback = DirectionFeedback()
                     val hold = scope.launch {
-                        delay(550)
+                        delay(800)
                         while (isActive) {
                             repeated = true
                             move(direction, false)
@@ -1033,15 +1043,25 @@ internal fun CursorKeyBox(
                             val next = resolveFlickDirection(arrows, displacement.x, displacement.y, threshold)
                             if (next != active) {
                                 hold.cancel()
-                                if (next != FlickDirection.CENTER && c.uptimeMillis - lastTick >= 55) {
-                                    tick()
-                                    lastTick = c.uptimeMillis
-                                }
+                                if (feedback.transition(active ?: FlickDirection.CENTER, next, c.uptimeMillis)) tick()
                                 active = next
                             }
+                            // 短いフリックは1文字。キー幅を越えた横ドラッグは反転にも追従する。
+                            if (!dragging && next.x != 0 && abs(displacement.x) >= size.width) {
+                                dragging = true
+                                anchor = down.position.x + next.x * (size.width - step)
+                            }
+                            if (dragging) {
+                                val delta = ((c.position.x - anchor) / step).toInt()
+                                if (delta != 0) {
+                                    if (feedback.notified) options.afterTick()
+                                    move(delta, false)
+                                    anchor += delta * step
+                                }
+                            }
                             if (!c.pressed) {
-                                if (!repeated) {
-                                    if (lastTick >= 0) options.afterTick()
+                                if (!dragging && (!repeated || next != FlickDirection.CENTER)) {
+                                    if (feedback.notified) options.afterTick()
                                     when (next) {
                                         FlickDirection.CENTER -> move(direction, false)
                                         FlickDirection.UP, FlickDirection.DOWN -> move(next.y, true)

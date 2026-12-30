@@ -135,9 +135,13 @@ class ImeController(
     private var lastSwipePrependedSpace: Boolean = false
 
     fun applySettings(settings: KeyVoiceSettings) {
+        val panelChanged = currentSettings.screen != settings.screen
         currentSettings = settings
         _uiState.update { state ->
             state.copy(
+                layoutMode = if (panelChanged && settings.separateScreens && !state.hasComposing &&
+                    !state.isPasswordField && state.layoutMode != KeyboardLayoutMode.NUMPAD
+                ) settings.defaultLayout else state.layoutMode,
                 wideLayoutMode = settings.wideLayout,
                 flickDistanceDp = settings.flickDistanceDp,
                 dialDiameter = settings.dialDiameter,
@@ -451,6 +455,7 @@ class ImeController(
     }
 
     private fun clearSwipeState() {
+        englishWord = ""
         if (lastSwipeInsertedLength > 0 || _uiState.value.candidates.any { it.reading == EnglishSwipeDecoder.SWIPE_READING_TAG }) {
             lastSwipeInsertedLength = 0
             lastSwipePrependedSpace = false
