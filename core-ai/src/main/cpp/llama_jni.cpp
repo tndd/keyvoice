@@ -165,11 +165,6 @@ std::string runCompletion(
         n_tokens = n_prompt_max;
     }
     tokens.resize(static_cast<size_t>(n_tokens));
-    if (n_tokens >= 4) {
-        LOGI("Prompt tokenized: n=%d, first=[%d,%d,%d,%d], last=[%d,%d]",
-             n_tokens, tokens[0], tokens[1], tokens[2], tokens[3],
-             tokens[n_tokens - 2], tokens[n_tokens - 1]);
-    }
 
     llama_batch promptBatch = llama_batch_get_one(tokens.data(), n_tokens);
     if (llama_decode(session->ctx, promptBatch) != 0) {
@@ -256,9 +251,6 @@ std::string runNBestCompletion(
     if (prompt.empty() || maxCandidates <= 0) {
         return "";
     }
-    if (maxCandidates == 1) {
-        return runCompletion(session, prompt, maxTokens, 0.0f, 1.0f, stopSeq, "");
-    }
 
     std::lock_guard<std::mutex> lock(session->mu);
     llama_memory_t mem = llama_get_memory(session->ctx);
@@ -293,11 +285,6 @@ std::string runNBestCompletion(
         return "";
     }
     tokens.resize(static_cast<size_t>(n_tokens));
-    if (n_tokens >= 4) {
-        LOGI("Prompt tokenized: n=%d, first=[%d,%d,%d,%d], last=[%d,%d]",
-             n_tokens, tokens[0], tokens[1], tokens[2], tokens[3],
-             tokens[n_tokens - 2], tokens[n_tokens - 1]);
-    }
 
     llama_batch promptBatch = llama_batch_get_one(tokens.data(), n_tokens);
     if (llama_decode(session->ctx, promptBatch) != 0) {
