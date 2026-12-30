@@ -1,5 +1,7 @@
 package com.keyvoice.ime.ime.ui
 
+import androidx.compose.animation.core.animateOffsetAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -41,6 +43,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
@@ -50,8 +53,10 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -144,8 +149,8 @@ fun FlickKeyboard(
 ) {
     val colors = KeyVoiceColors
     val rowHeight = (54f * heightScale).dp
+    val rowGap = 6.dp
     var containerRootOffset by remember { mutableStateOf(Offset.Zero) }
-    var containerSize by remember { mutableStateOf(IntSize.Zero) }
     var activeOverlay by remember { mutableStateOf<ActiveFlickOverlay?>(null) }
     val kanaKeyRectsInRoot = remember { mutableStateMapOf<Int, Rect>() }
     val glideTrail = remember { mutableStateListOf<Offset>() }
@@ -155,14 +160,13 @@ fun FlickKeyboard(
             .background(colors.background)
             .onGloballyPositioned { coords ->
                 containerRootOffset = coords.positionInRoot()
-                containerSize = coords.size
             },
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 6.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(rowGap),
         ) {
             // 1〜3行目
             for (rowIdx in 0..2) {
@@ -427,7 +431,8 @@ fun FlickKeyboard(
         activeOverlay?.let { overlay ->
             FlickDial(
                 overlay = overlay,
-                containerSize = containerSize,
+                rowHeight = rowHeight,
+                rowGap = rowGap,
             )
         }
     }
@@ -576,11 +581,30 @@ private fun FlickKeyButton(
             },
         contentAlignment = Alignment.Center,
     ) {
+        val direction = activeDirection
         when {
-            activeDirection != null -> {
+            direction != null -> {
+                if (direction != FlickDirection.CENTER) {
+                    Canvas(Modifier.matchParentSize()) {
+                        // 指で中央が隠れてもキーの縁に方向を残す。
+                        val horizontal = direction.x != 0
+                        val band = (if (horizontal) size.width else size.height) * 0.16f
+                        drawRect(
+                            colors.primaryAccent,
+                            topLeft = Offset(
+                                if (direction.x > 0) size.width - band else 0f,
+                                if (direction.y > 0) size.height - band else 0f,
+                            ),
+                            size = Size(
+                                if (horizontal) band else size.width,
+                                if (horizontal) size.height else band,
+                            ),
+                        )
+                    }
+                }
                 Text(
-                    text = spec.charFor(activeDirection!!).toString(),
-                    color = colors.primaryAccent,
+                    text = spec.charFor(direction).toString(),
+                    color = colors.textPrimary,
                     fontSize = 22.sp,
                     fontWeight = FontWeight.Bold,
                 )
@@ -605,56 +629,74 @@ private fun findHitKanaKey(position: Offset, keyRects: Map<Int, Rect>): Int? {
     return null
 }
 
+private val dialDiameter = 114.dp
+private val dialShadowPadding = 8.dp
+
 @Composable
 private fun FlickDial(
     overlay: ActiveFlickOverlay,
-    containerSize: IntSize,
+    rowHeight: Dp,
+    rowGap: Dp,
 ) {
-    val density = LocalDensity.current
-    val diameter = 114.dp
-    val diameterPx = with(density) { diameter.toPx() }
-    val radius = diameterPx / 2f
+    // 下端をキー中心からちょうど1段上に置く。最上段でもIME領域の外に描画する。
+    val offset = with(LocalDensity.current) {
+        val center = overlay.keyCenterInContainer
+        val pitch = rowHeight.roundToPx() + rowGap.roundToPx()
+        val diameter = dialDiameter.roundToPx()
+        val padding = dialShadowPadding.roundToPx()
+        IntOffset(
+            (center.x - diameter / 2f).roundToInt() - padding,
+            center.y.roundToInt() - pitch - diameter - padding,
+        )
+    }
+    Popup(
+        offset = offset,
+        properties = PopupProperties(
+            focusable = false,
+            dismissOnClickOutside = false,
+            clippingEnabled = false,
+        ),
+    ) {
+        DialFace(overlay)
+    }
+}
 
-    val maxX = (containerSize.width - diameterPx - 4f).coerceAtLeast(4f)
-    val maxY = (containerSize.height - diameterPx - 4f).coerceAtLeast(4f)
-    val rawX = overlay.keyCenterInContainer.x - radius
-    val rawY = overlay.keyCenterInContainer.y - radius - with(density) { 50.dp.toPx() }
-    val clampedX = rawX.coerceIn(4f, maxX).roundToInt()
-    val clampedY = rawY.coerceIn(4f, maxY).roundToInt()
-
+@Composable
+private fun DialFace(overlay: ActiveFlickOverlay) {
+    val colors = KeyVoiceColors
+    val active = overlay.direction
+    val position by animateOffsetAsState(
+        targetValue = Offset(active.x.toFloat(), active.y.toFloat()),
+        animationSpec = tween(95),
+        label = "フリック方向",
+    )
+    val radius = 20f + 22f * position.getDistance()
     Box(
         modifier = Modifier
-            .zIndex(20f)
-            .offset { IntOffset(clampedX, clampedY) }
-            .size(diameter)
+            .padding(dialShadowPadding)
+            .size(dialDiameter)
             .shadow(8.dp, CircleShape, clip = true)
-            .background(KeyVoiceColors.popupSurface, CircleShape),
+            .background(colors.popupSurface, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
-        val colors = KeyVoiceColors
-        val active = overlay.direction
         Canvas(Modifier.matchParentSize()) {
-            if (active == FlickDirection.CENTER) {
-                drawCircle(colors.primaryAccent, radius = 20.dp.toPx())
-            } else {
-                // 外周で円を切り抜き、中央の文字の手前まで丸く張り出す形にする。
-                val offset = 56.dp.toPx()
-                drawCircle(
-                    colors.primaryAccent,
-                    radius = 42.dp.toPx(),
-                    center = center + Offset(active.x * offset, active.y * offset),
-                )
-            }
+            drawCircle(
+                colors.primaryAccent,
+                radius = radius.dp.toPx(),
+                center = center + position * 56.dp.toPx(),
+            )
         }
         for (direction in FlickDirection.entries) {
             val selected = direction == active
+            val label = Offset(direction.x * 36f, direction.y * 36f)
+            val highlighted = (label - position * 56f).getDistance() < radius
             Box(
                 Modifier.offset((direction.x * 36).dp, (direction.y * 36).dp).size(40.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = overlay.spec.charFor(direction).toString(),
-                    color = if (selected) colors.onPrimaryAccent else colors.textPrimary,
+                    color = if (highlighted) colors.onPrimaryAccent else colors.textPrimary,
                     fontSize = if (selected) 23.sp else 15.sp,
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                 )
