@@ -13,6 +13,87 @@
 
 namespace {
 
+std::mutex g_lastErrorMutex;
+std::string g_lastError;
+
+void setLastError(const std::string &msg) {
+    std::lock_guard<std::mutex> lock(g_lastErrorMutex);
+    g_lastError = msg;
+    if (!msg.empty()) {
+        LOGE("%s", msg.c_str());
+    }
+}
+
+std::string getLastError() {
+    std::lock_guard<std::mutex> lock(g_lastErrorMutex);
+    return g_lastError;
+}
+
+/**
+ * Android JNI の NewStringUTF は不正な UTF-8 バイト列（maxTokens 打ち切りでマルチバイト文字が
+ * 途中で切れた場合など）で abort するため、有効な UTF-8 文字列へ安全にサニタイズする。
+ */
+std::string sanitizeUtf8(const std::string &input) {
+    std::string out;
+    out.reserve(input.size());
+    const size_t n = input.size();
+    size_t i = 0;
+    while (i < n) {
+        const unsigned char c = static_cast<unsigned char>(input[i]);
+        if (c == 0) {
+            ++i;
+            continue;
+        }
+        if (c < 0x80) {
+            out.push_back(static_cast<char>(c));
+            ++i;
+        } else if ((c & 0xE0) == 0xC0) {
+            if (i + 1 < n && (static_cast<unsigned char>(input[i + 1]) & 0xC0) == 0x80) {
+                uint32_t cp = ((c & 0x1F) << 6) | (static_cast<unsigned char>(input[i + 1]) & 0x3F);
+                if (cp >= 0x80) {
+                    out.append(input, i, 2);
+                }
+                i += 2;
+            } else {
+                ++i;
+            }
+        } else if ((c & 0xF0) == 0xE0) {
+            if (i + 2 < n &&
+                (static_cast<unsigned char>(input[i + 1]) & 0xC0) == 0x80 &&
+                (static_cast<unsigned char>(input[i + 2]) & 0xC0) == 0x80) {
+                uint32_t cp = ((c & 0x0F) << 12) |
+                              ((static_cast<unsigned char>(input[i + 1]) & 0x3F) << 6) |
+                              (static_cast<unsigned char>(input[i + 2]) & 0x3F);
+                if (cp >= 0x800 && !(cp >= 0xD800 && cp <= 0xDFFF)) {
+                    out.append(input, i, 3);
+                }
+                i += 3;
+            } else {
+                ++i;
+            }
+        } else if ((c & 0xF8) == 0xF0) {
+            if (i + 3 < n &&
+                (static_cast<unsigned char>(input[i + 1]) & 0xC0) == 0x80 &&
+                (static_cast<unsigned char>(input[i + 2]) & 0xC0) == 0x80 &&
+                (static_cast<unsigned char>(input[i + 3]) & 0xC0) == 0x80) {
+                uint32_t cp = ((c & 0x07) << 18) |
+                              ((static_cast<unsigned char>(input[i + 1]) & 0x3F) << 12) |
+                              ((static_cast<unsigned char>(input[i + 2]) & 0x3F) << 6) |
+                              (static_cast<unsigned char>(input[i + 3]) & 0x3F);
+                if (cp >= 0x10000 && cp <= 0x10FFFF) {
+                    out.append(input, i, 4);
+                }
+                i += 4;
+            } else {
+                ++i;
+            }
+        } else {
+            ++i;
+        }
+    }
+    return out;
+}
+
 struct LlamaSession {
     llama_model *model = nullptr;
     llama_context *ctx = nullptr;
@@ -46,6 +127,7 @@ std::string runCompletion(
         const std::string &prompt,
         jint maxTokens,
         jfloat temperature,
+        jfloat repeatPenalty,
         const std::string &stopSeq,
         const std::string &grammar) {
     if (prompt.empty()) {
@@ -86,7 +168,7 @@ std::string runCompletion(
 
     llama_batch promptBatch = llama_batch_get_one(tokens.data(), n_tokens);
     if (llama_decode(session->ctx, promptBatch) != 0) {
-        LOGE("llama_decode failed for prompt");
+        LOGE("llama_decode failed for prompt (tokens=%d)", n_tokens);
         return "";
     }
 
@@ -102,6 +184,16 @@ std::string runCompletion(
         } else {
             LOGE("Failed to initialize GBNF grammar sampler");
         }
+    }
+    if (repeatPenalty > 1.001f) {
+        llama_sampler_chain_add(
+                sampler,
+                llama_sampler_init_penalties(
+                        llama_vocab_n_tokens(session->vocab),
+                        64,
+                        repeatPenalty,
+                        0.0f,
+                        0.0f));
     }
     if (temperature <= 0.01f) {
         llama_sampler_chain_add(sampler, llama_sampler_init_greedy());
@@ -147,7 +239,7 @@ std::string runCompletion(
     }
 
     llama_sampler_free(sampler);
-    return output;
+    return sanitizeUtf8(output);
 }
 
 std::string runNBestCompletion(
@@ -160,7 +252,7 @@ std::string runNBestCompletion(
         return "";
     }
     if (maxCandidates == 1) {
-        return runCompletion(session, prompt, maxTokens, 0.0f, stopSeq, "");
+        return runCompletion(session, prompt, maxTokens, 0.0f, 1.0f, stopSeq, "");
     }
 
     std::lock_guard<std::mutex> lock(session->mu);
@@ -198,7 +290,7 @@ std::string runNBestCompletion(
 
     llama_batch promptBatch = llama_batch_get_one(tokens.data(), n_tokens);
     if (llama_decode(session->ctx, promptBatch) != 0) {
-        LOGE("llama_decode failed for n-best prompt");
+        LOGE("llama_decode failed for n-best prompt (tokens=%d)", n_tokens);
         return "";
     }
 
@@ -208,13 +300,19 @@ std::string runNBestCompletion(
         return "";
     }
 
-    // 先頭トークン上位候補を抽出（最大 logp からの差が 3.0 以内）
+    // 先頭トークン上位候補を抽出（制御・EOG・PAD/UNK トークンを除外、最大 logit からの差が 3.0 以内）
     const int k = std::min<int>(std::max<int>(maxCandidates, 1), 5);
+    const llama_token padTok = llama_vocab_pad(session->vocab);
     std::vector<std::pair<float, llama_token>> topFirst;
     topFirst.reserve(static_cast<size_t>(k + 1));
 
     for (llama_token tok = 0; tok < n_vocab; ++tok) {
-        if (llama_vocab_is_eog(session->vocab, tok)) continue;
+        if (llama_vocab_is_eog(session->vocab, tok) ||
+            llama_vocab_is_control(session->vocab, tok) ||
+            tok == padTok ||
+            (llama_vocab_get_attr(session->vocab, tok) & LLAMA_TOKEN_ATTR_UNKNOWN) != 0) {
+            continue;
+        }
         float val = logits[tok];
         if (static_cast<int>(topFirst.size()) < k) {
             topFirst.emplace_back(val, tok);
@@ -266,7 +364,7 @@ std::string runNBestCompletion(
         for (int step = 0; step < limit; ++step) {
             if (step > 0) {
                 tok = llama_sampler_sample(greedy, session->ctx, -1);
-                if (llama_vocab_is_eog(session->vocab, tok)) {
+                if (llama_vocab_is_eog(session->vocab, tok) || tok == padTok) {
                     break;
                 }
             }
@@ -298,9 +396,10 @@ std::string runNBestCompletion(
             }
         }
 
-        if (!output.empty() &&
-            std::find(results.begin(), results.end(), output) == results.end()) {
-            results.push_back(std::move(output));
+        std::string clean = sanitizeUtf8(output);
+        if (!clean.empty() &&
+            std::find(results.begin(), results.end(), clean) == results.end()) {
+            results.push_back(std::move(clean));
         }
     }
 
@@ -327,6 +426,12 @@ Java_com_keyvoice_ai_llm_LlamaNative_nativeInitBackend(JNIEnv *, jobject) {
     });
 }
 
+JNIEXPORT jstring JNICALL
+Java_com_keyvoice_ai_llm_LlamaNative_nativeGetLastError(JNIEnv *env, jobject) {
+    const std::string err = sanitizeUtf8(getLastError());
+    return env->NewStringUTF(err.c_str());
+}
+
 JNIEXPORT jlong JNICALL
 Java_com_keyvoice_ai_llm_LlamaNative_nativeLoadModel(
         JNIEnv *env,
@@ -334,9 +439,10 @@ Java_com_keyvoice_ai_llm_LlamaNative_nativeLoadModel(
         jstring jModelPath,
         jint nCtx,
         jint nThreads) {
+    setLastError("");
     const std::string modelPath = jstringToStdString(env, jModelPath);
     if (modelPath.empty()) {
-        LOGE("Empty model path");
+        setLastError("Empty model path");
         return 0;
     }
 
@@ -346,9 +452,19 @@ Java_com_keyvoice_ai_llm_LlamaNative_nativeLoadModel(
     llama_model_params mparams = llama_model_default_params();
     mparams.n_gpu_layers = 0;
 
-    session->model = llama_model_load_from_file(modelPath.c_str(), mparams);
+    try {
+        session->model = llama_model_load_from_file(modelPath.c_str(), mparams);
+    } catch (const std::exception &ex) {
+        setLastError(std::string("Model load exception: ") + ex.what());
+        delete session;
+        return 0;
+    } catch (...) {
+        setLastError("Unknown exception while loading model");
+        delete session;
+        return 0;
+    }
     if (session->model == nullptr) {
-        LOGE("Failed to load model from %s", modelPath.c_str());
+        setLastError("Failed to load GGUF model: " + modelPath);
         delete session;
         return 0;
     }
@@ -361,7 +477,7 @@ Java_com_keyvoice_ai_llm_LlamaNative_nativeLoadModel(
 
     session->ctx = llama_init_from_model(session->model, cparams);
     if (session->ctx == nullptr) {
-        LOGE("Failed to create llama_context");
+        setLastError("Failed to create llama_context");
         delete session;
         return 0;
     }
@@ -379,6 +495,7 @@ Java_com_keyvoice_ai_llm_LlamaNative_nativeComplete(
         jstring jPrompt,
         jint maxTokens,
         jfloat temperature,
+        jfloat repeatPenalty,
         jstring jStopSeq) {
     if (handle == 0) {
         return env->NewStringUTF("");
@@ -389,6 +506,7 @@ Java_com_keyvoice_ai_llm_LlamaNative_nativeComplete(
             jstringToStdString(env, jPrompt),
             maxTokens,
             temperature,
+            repeatPenalty,
             jstringToStdString(env, jStopSeq),
             "");
     return env->NewStringUTF(output.c_str());
@@ -413,6 +531,7 @@ Java_com_keyvoice_ai_llm_LlamaNative_nativeCompleteWithGrammar(
             jstringToStdString(env, jPrompt),
             maxTokens,
             temperature,
+            1.0f,
             jstringToStdString(env, jStopSeq),
             jstringToStdString(env, jGrammar));
     return env->NewStringUTF(output.c_str());

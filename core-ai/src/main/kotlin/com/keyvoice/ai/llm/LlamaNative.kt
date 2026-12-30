@@ -22,12 +22,14 @@ object LlamaNative {
     }
 
     private external fun nativeInitBackend()
+    external fun nativeGetLastError(): String
     external fun nativeLoadModel(modelPath: String, nCtx: Int, nThreads: Int): Long
     external fun nativeComplete(
         handle: Long,
         prompt: String,
         maxTokens: Int,
         temperature: Float,
+        repeatPenalty: Float,
         stopSeq: String,
     ): String
 
