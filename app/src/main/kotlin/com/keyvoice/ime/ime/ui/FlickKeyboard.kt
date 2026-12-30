@@ -63,12 +63,12 @@ import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
-private enum class FlickDirection(val x: Int, val y: Int, val arcStart: Float) {
-    CENTER(0, 0, 0f),
-    LEFT(-1, 0, 90f),
-    UP(0, -1, 180f),
-    RIGHT(1, 0, -90f),
-    DOWN(0, 1, 0f),
+private enum class FlickDirection(val x: Int, val y: Int) {
+    CENTER(0, 0),
+    LEFT(-1, 0),
+    UP(0, -1),
+    RIGHT(1, 0),
+    DOWN(0, 1),
 }
 
 private data class FlickKeySpec(
@@ -627,7 +627,7 @@ private fun FlickDial(
             .zIndex(20f)
             .offset { IntOffset(clampedX, clampedY) }
             .size(diameter)
-            .shadow(8.dp, CircleShape)
+            .shadow(8.dp, CircleShape, clip = true)
             .background(KeyVoiceColors.popupSurface, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
@@ -637,25 +637,19 @@ private fun FlickDial(
             if (active == FlickDirection.CENTER) {
                 drawCircle(colors.primaryAccent, radius = 20.dp.toPx())
             } else {
-                drawArc(colors.primaryAccent, active.arcStart, 180f, useCenter = true)
+                // 外周で円を切り抜き、中央の文字の手前まで丸く張り出す形にする。
+                val offset = 56.dp.toPx()
+                drawCircle(
+                    colors.primaryAccent,
+                    radius = 42.dp.toPx(),
+                    center = center + Offset(active.x * offset, active.y * offset),
+                )
             }
         }
-        // 境界にかかる文字は白地側に寄せ、選択文字には半円全体を使う。
         for (direction in FlickDirection.entries) {
             val selected = direction == active
-            val onBoundary = direction.x * active.x + direction.y * active.y == 0
-            val distance = when {
-                active == FlickDirection.CENTER -> 37
-                selected -> 26
-                onBoundary -> 33
-                else -> 40
-            }
-            val shift = if (onBoundary) 12 else 0
             Box(
-                Modifier.offset(
-                    (direction.x * distance - active.x * shift).dp,
-                    (direction.y * distance - active.y * shift).dp,
-                ).size(if (selected) 40.dp else 28.dp),
+                Modifier.offset((direction.x * 36).dp, (direction.y * 36).dp).size(40.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
