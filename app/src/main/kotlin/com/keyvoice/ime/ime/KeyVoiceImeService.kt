@@ -64,6 +64,11 @@ class KeyVoiceImeService :
         get() {
             val target = currentInputConnection ?: return null
             return connection?.takeIf { it.target === target } ?: EditorConnection(target).also {
+                if (connection != null) {
+                    history.reset()
+                    previewCursor = null
+                    anchor = null
+                }
                 connection = it
             }
         }
@@ -82,7 +87,7 @@ class KeyVoiceImeService :
     private var dropReleaseHaptic = false
     private var previewCursor: Int? = null
     private val clipListener = android.content.ClipboardManager.OnPrimaryClipChangedListener {
-        if (isInputViewShown && !controller.uiState.value.isPasswordField) {
+        if (isInputViewShown && voiceSettings.clipMinutes >= 0 && !controller.uiState.value.isPasswordField) {
             runCatching {
                 val clip = clipboard.primaryClip ?: return@runCatching
                 if (clip.description.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true) return@runCatching
@@ -450,6 +455,7 @@ class KeyVoiceImeService :
         super.onFinishInputView(finishingInput)
         connection?.requestCursorUpdates(0)
         anchor = null
+        previewCursor = null
         connection = null
         if (finishingInput && !changingConfiguration) {
             activeEditor = null

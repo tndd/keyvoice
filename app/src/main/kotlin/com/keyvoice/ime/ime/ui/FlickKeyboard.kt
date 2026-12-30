@@ -72,6 +72,7 @@ private data class ActiveFlickOverlay(
     val spec: FlickKeySpec,
     val direction: FlickDirection,
     val keyCenterInContainer: Offset,
+    val pressedAt: Long,
 )
 
 private val flickGrid: List<List<FlickKeySpec>> = listOf(
@@ -490,7 +491,7 @@ private fun FlickKeyButton(
                     localPath.add(lastTrailPt)
 
                     activeDirection = dir
-                    currentOnOverlay(ActiveFlickOverlay(spec, dir, relativeCenter))
+                    currentOnOverlay(ActiveFlickOverlay(spec, dir, relativeCenter, down.uptimeMillis))
 
 
                     var releasedCleanly = false
@@ -531,7 +532,7 @@ private fun FlickKeyButton(
                                     if (feedback.transition(dir, nextDir, change.uptimeMillis)) tick()
                                     dir = nextDir
                                     activeDirection = dir
-                                    currentOnOverlay(ActiveFlickOverlay(spec, dir, relativeCenter))
+                                    currentOnOverlay(ActiveFlickOverlay(spec, dir, relativeCenter, down.uptimeMillis))
                                 }
                             }
                             change.consume()
@@ -658,9 +659,9 @@ private fun FlickDial(
 ) {
     // 下端をキー中心からちょうど1段上に置く。最上段でもIME領域の外に描画する。
     val waitMs = LocalGestures.current.guideDelayMs
-    var ready by remember(waitMs) { mutableStateOf(false) }
-    androidx.compose.runtime.LaunchedEffect(waitMs) {
-        delay(waitMs.toLong())
+    var ready by remember(overlay.pressedAt, waitMs) { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(overlay.pressedAt, waitMs) {
+        delay((overlay.pressedAt + waitMs - android.os.SystemClock.uptimeMillis()).coerceAtLeast(0L))
         ready = true
     }
     if (!ready) return
@@ -933,6 +934,7 @@ internal fun CursorKeyBox(
     val options = LocalGestures.current
     val tick = directionTick()
     val scope = rememberCoroutineScope()
+    var pressedAt by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
     var active by remember { mutableStateOf<FlickDirection?>(null) }
     var center by remember { mutableStateOf(Offset.Zero) }
     Box(
@@ -944,6 +946,7 @@ internal fun CursorKeyBox(
                 awaitEachGesture {
                     val down = awaitFirstDown()
                     down.consume()
+                    pressedAt = down.uptimeMillis
                     active = FlickDirection.CENTER
                     val gesture = CursorGesture(direction, size.width, 14.dp.toPx())
                     val feedback = DirectionFeedback()
@@ -983,7 +986,7 @@ internal fun CursorKeyBox(
     ) {
         content()
         active?.let {
-            FlickDial(ActiveFlickOverlay(arrows, it, center), with(LocalDensity.current) { center.y.toDp() * 2 }, 4.dp)
+            FlickDial(ActiveFlickOverlay(arrows, it, center, pressedAt), with(LocalDensity.current) { center.y.toDp() * 2 }, 4.dp)
             if (it != FlickDirection.CENTER) FlickTriangle(it, Modifier.matchParentSize())
         }
     }

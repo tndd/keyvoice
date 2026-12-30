@@ -224,8 +224,8 @@ fun SettingsTab(
                 SubsectionLabel("クリップボード履歴の自動消去")
                 val choices = mapOf(-1 to "履歴を無効化", 0 to "期限なし", 1 to "1分", 5 to "5分", 15 to "15分", 60 to "1時間")
                 for ((minutes, label) in choices) {
-                    androidx.compose.material3.TextButton(onClick = { onUpdate { it.copy(clipMinutes = minutes) } }) {
-                        Text(if (settings.clipMinutes == minutes) "✓ $label" else label)
+                    RadioOptionRow(label, null, settings.clipMinutes == minutes) {
+                        onUpdate { it.copy(clipMinutes = minutes) }
                     }
                 }
                 SubsectionLabel("フリックガイド")
