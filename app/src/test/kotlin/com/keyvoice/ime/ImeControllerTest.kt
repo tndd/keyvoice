@@ -498,6 +498,76 @@ class ImeControllerTest {
     }
 
     @Test
+    fun manualSurfaceAndInteriorEdits() = runTest {
+        for (live in listOf(false, true)) {
+            val (c,b) = setup(live)
+            c.setLayoutMode(KeyboardLayoutMode.FLICK_12KEY)
+            "かな".forEach(c::onFlickChar)
+            for (j in 0..c.uiState.value.candidates.size) {
+                if (b.composing == "カナ") break
+                c.onSpace()
+            }
+            assertEquals("カナ", b.composing)
+            c.onDirectText("、")
+            assertEquals("カナ、", b.composing)
+            c.onBackspace()
+            assertEquals("カナ", b.composing)
+            c.onDirectText("、")
+            c.onMoveCursor(-1)
+            c.onFlickChar('だ')
+            assertEquals("カナだ、", b.composing)
+            assertTrue(b.committed.isEmpty())
+            c.onEnter()
+            assertEquals("カナだ、", b.committed.toString())
+        }
+    }
+
+    @Test
+    fun swipeAppendsAndBackspaceRemovesOnlyWord() = runTest {
+        val (c,b) = setup(false)
+        c.setLayoutMode(KeyboardLayoutMode.FLICK_12KEY)
+        "かな".forEach(c::onFlickChar)
+        val centers = Japanese12KeySwipeDecoder.DEFAULT_KEY_CENTERS
+        val path = listOf(0, 8, 1, 3, 0).map { centers.getValue(it) }
+        c.onJapaneseSwipe(path, centers)
+        assertTrue(b.composing.startsWith("かな") && b.composing.length > 2)
+        assertTrue(b.committed.isEmpty())
+        c.onBackspace()
+        assertEquals("かな", b.composing)
+        c.onJapaneseSwipe(path, centers)
+        c.onEnter()
+        c.onBackspace()
+        assertEquals("かな", b.committed.toString())
+    }
+
+    @Test
+    fun conversionBackspaceRestoresReadingOnce() = runTest {
+        val (c,b) = setup(false)
+        "にほんご".forEach(c::onFlickChar)
+        c.onSelectCandidate(c.uiState.value.candidates.first { it.text == "日本語" })
+        assertEquals("日本語", b.committed.toString())
+        c.onBackspace()
+        assertEquals("にほんご", b.composing)
+        assertTrue(b.committed.isEmpty())
+        c.onBackspace()
+        assertEquals("にほん", b.composing)
+    }
+
+    @Test
+    fun deleteRangeKeepsUncommittedSuffix() = runTest {
+        val (c,b) = setup(false)
+        "おはようございます。".forEach(c::onFlickChar)
+        c.onMoveCursor(-1)
+        assertEquals("ございます", c.previewDelete(5))
+        c.deleteRange("ございます")
+        assertEquals("おはよう。", b.composing)
+        c.onMoveCursor(-50)
+        c.onBackspace()
+        assertEquals("おはよう。", b.composing)
+        assertTrue(b.committed.isEmpty())
+    }
+
+    @Test
     fun punctuationKeepsReadingEditable() = runTest {
         val bridge = FakeBridge()
         val controller = ImeController(converter = KanaKanjiConverter(TrieDictionary.loadBundled()), scope = this)

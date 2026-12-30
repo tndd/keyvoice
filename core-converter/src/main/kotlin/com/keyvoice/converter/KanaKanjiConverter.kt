@@ -171,6 +171,8 @@ class KanaKanjiConverter(
             val segments: Int,
             val unknownChars: Int,
             val lastPos: PosTag?,
+            val previous: BeamNode? = null,
+            val end: Int = 0,
         )
 
         val n = reading.length
@@ -219,6 +221,7 @@ class KanaKanjiConverter(
                                 segments = prev.segments + 1,
                                 unknownChars = prev.unknownChars,
                                 lastPos = entry.pos,
+                                previous = prev, end = end,
                             )
                         )
                     }
@@ -235,6 +238,7 @@ class KanaKanjiConverter(
                         segments = prev.segments + 1,
                         unknownChars = prev.unknownChars + 1,
                         lastPos = PosTag.OTHER,
+                        previous = prev, end = i + 1,
                     )
                 )
             }
@@ -267,6 +271,11 @@ class KanaKanjiConverter(
                 val score = avgCost + splitPenalty + unknownPenalty
                 Candidate(
                     text = node.text,
+                    segments = generateSequence(node) { it.previous }.mapNotNull { part ->
+                        part.previous?.let { prev ->
+                            reading.substring(prev.end, part.end) to part.text.substring(prev.text.length)
+                        }
+                    }.toList().asReversed(),
                     reading = reading,
                     score = score,
                     source = CandidateSource.CONVENTIONAL,

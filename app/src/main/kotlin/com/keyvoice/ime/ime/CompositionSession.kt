@@ -21,8 +21,10 @@ internal class CompositionSession {
     val previous get() = left.lastOrNull()
     val hasContext get() = left.isNotEmpty() || right.isNotEmpty()
     fun text(active: String) = prefix + active + suffix
-    fun freeze(reading: String, text: String) {
-        if (text.isNotEmpty()) left.add(Segment(reading, text, swipe))
+    fun freeze(reading: String, text: String, segments: List<Pair<String, String>>) {
+        if (!swipe && segments.size > 1 && segments.joinToString("") { it.second } == text) {
+            segments.forEach { (kana, surface) -> left.add(Segment(kana, surface)) }
+        } else if (text.isNotEmpty()) left.add(Segment(reading, text, swipe))
         swipe = false
         immediateSwipe = false
     }
