@@ -17,7 +17,15 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -123,6 +131,14 @@ fun KeyVoiceImeRoot(
             KeyboardHeightLevel.clampPercent((state.keyboardHeightScale * 100f).roundToInt())
         }
         val activeHeightScale = activeHeightPercent / 100f
+        val expandable = state.inputMode == InputMode.KEYBOARD && state.candidates.isNotEmpty() &&
+            !showHeightAdjustBar && (edits.state == null || state.lastVoiceInsert != null)
+        var expanded by remember(expandable, state.composingKana, state.layoutMode) { mutableStateOf(false) }
+        val slide = animateFloatAsState(if (expanded) 1f else 0f, tween(180), label = "候補展開")
+        val select: (Candidate) -> Unit = {
+            expanded = false
+            onSelectCandidate(it)
+        }
         val voiceHeight = (242f * activeHeightScale).dp
 
         Box(
@@ -177,7 +193,9 @@ fun KeyVoiceImeRoot(
                         showCandidateStrip -> {
                             OnDemandCandidateStrip(
                                 state = state,
-                                onSelectCandidate = onSelectCandidate,
+                                expanded = expanded,
+                                onToggle = { expanded = !expanded },
+                                onSelectCandidate = select,
                                 onRevertLiveToHiragana = onRevertLiveToHiragana,
                             )
                         }
@@ -204,156 +222,181 @@ fun KeyVoiceImeRoot(
                     HorizontalDivider(color = colors.divider, thickness = 1.dp)
                 }
 
-                when {
-                    state.inputMode == InputMode.VOICE -> {
-                        VoicePanel(
-                            voiceState = state.voiceState,
-                            lastVoiceInsert = state.lastVoiceInsert,
-                            asrReady = state.asrReady,
-                            asrModelName = state.activeAsrModelName,
-                            isDockMode = false,
-                            onStartVoice = onStartVoice,
-                            onStopVoice = onStopVoice,
-                            onStopVoiceAndPolish = onStopVoiceAndPolish,
-                            onCancelVoice = onCancelVoice,
-                            onTogglePolishLastVoice = onTogglePolishLastVoice,
-                            onBackspace = onBackspace,
-                            onEnter = onEnter,
-                            onBackToKeyboard = onToggleVoiceMode,
-                            onOpenSettings = onOpenSettings,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(voiceHeight),
-                        )
-                    }
-
-                    // ワイド画面: 左 12キー ＋ 右 常時音声ドック
-                    state.isWideScreen &&
-                        state.wideLayoutMode == WideLayoutMode.FLICK_WITH_VOICE_DOCK &&
-                        state.layoutMode == KeyboardLayoutMode.FLICK_12KEY -> {
-                        val dockHeight = (244f * activeHeightScale).dp
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(dockHeight),
+                Box(Modifier.fillMaxWidth().clipToBounds()) {
+                    if (expanded || slide.value > 0f) {
+                        LazyVerticalGrid(
+                            columns = GridCells.Adaptive(104.dp),
+                            modifier = Modifier.matchParentSize().background(colors.surfaceBar),
+                            contentPadding = PaddingValues(6.dp),
                         ) {
-                            FlickKeyboard(
-                                hasComposing = state.hasComposing,
-                                heightScale = activeHeightScale,
-                                japaneseSwipeEnabled = state.isJapaneseSwipeEnabled,
-                                onFlickChar = onFlickChar,
-                                onJapaneseSwipe = onJapaneseSwipe,
-                                flickDistanceDp = state.flickDistanceDp,
-                                onDirectText = onDirectText,
-                                onCycleModifier = onCycleModifier,
-                                onBackspace = onBackspace,
-                                onMoveCursor = onMoveCursor,
-                                onSpace = onSpace,
-                                edits = edits,
-                                onEnter = onEnter,
-                                onCycleLayout = onCycleLayout,
-                                onSwitchNumpad = { onSwitchLayout(KeyboardLayoutMode.NUMPAD) },
-                                onOpenQuickMenu = { showQuickMenu = true },
-                                onToggleVoice = {
-                                    if (state.voiceState is VoiceSessionState.Listening) {
-                                        onStopVoice()
-                                    } else {
-                                        onStartVoice()
-                                    }
-                                },
-                                modifier = Modifier.weight(1.35f),
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .width(1.dp)
-                                    .height(dockHeight)
-                                    .background(colors.divider),
-                            )
-                            VoicePanel(
-                                voiceState = state.voiceState,
-                                lastVoiceInsert = state.lastVoiceInsert,
-                                asrReady = state.asrReady,
-                                asrModelName = state.activeAsrModelName,
-                                isDockMode = true,
-                                onStartVoice = onStartVoice,
-                                onStopVoice = onStopVoice,
-                                onStopVoiceAndPolish = onStopVoiceAndPolish,
-                                onCancelVoice = onCancelVoice,
-                                onTogglePolishLastVoice = onTogglePolishLastVoice,
-                                onBackspace = onBackspace,
-                                onEnter = onEnter,
-                                onBackToKeyboard = {},
-                                onOpenSettings = onOpenSettings,
-                                modifier = Modifier
-                                    .weight(0.95f)
-                                    .height(dockHeight),
-                            )
+                            items(state.candidates.size) { index ->
+                                val candidate = state.candidates[index]
+                                Box(
+                                    Modifier.fillMaxWidth().clickable { select(candidate) }.padding(12.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        candidate.text,
+                                        color = if (index == state.selectedCandidateIndex) colors.primaryAccent else colors.textPrimary,
+                                        fontSize = 16.sp,
+                                    )
+                                }
+                            }
                         }
                     }
+                    Box(Modifier.graphicsLayer { translationY = size.height * slide.value }) {
+                        when {
+                            state.inputMode == InputMode.VOICE -> {
+                                VoicePanel(
+                                    voiceState = state.voiceState,
+                                    lastVoiceInsert = state.lastVoiceInsert,
+                                    asrReady = state.asrReady,
+                                    asrModelName = state.activeAsrModelName,
+                                    isDockMode = false,
+                                    onStartVoice = onStartVoice,
+                                    onStopVoice = onStopVoice,
+                                    onStopVoiceAndPolish = onStopVoiceAndPolish,
+                                    onCancelVoice = onCancelVoice,
+                                    onTogglePolishLastVoice = onTogglePolishLastVoice,
+                                    onBackspace = onBackspace,
+                                    onEnter = onEnter,
+                                    onBackToKeyboard = onToggleVoiceMode,
+                                    onOpenSettings = onOpenSettings,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(voiceHeight),
+                                )
+                            }
 
-                    state.layoutMode == KeyboardLayoutMode.FLICK_12KEY -> {
-                        FlickKeyboard(
-                            hasComposing = state.hasComposing,
-                            heightScale = activeHeightScale,
-                            japaneseSwipeEnabled = state.isJapaneseSwipeEnabled,
-                            onFlickChar = onFlickChar,
-                            onJapaneseSwipe = onJapaneseSwipe,
-                            flickDistanceDp = state.flickDistanceDp,
-                            onDirectText = onDirectText,
-                            onCycleModifier = onCycleModifier,
-                            onBackspace = onBackspace,
-                            onMoveCursor = onMoveCursor,
-                            onSpace = onSpace,
-                            edits = edits,
-                            onEnter = onEnter,
-                            onCycleLayout = onCycleLayout,
-                            onSwitchNumpad = { onSwitchLayout(KeyboardLayoutMode.NUMPAD) },
-                            onOpenQuickMenu = { showQuickMenu = true },
-                            onToggleVoice = onToggleVoiceMode,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
+                            // ワイド画面: 左 12キー ＋ 右 常時音声ドック
+                            state.isWideScreen &&
+                                state.wideLayoutMode == WideLayoutMode.FLICK_WITH_VOICE_DOCK &&
+                                state.layoutMode == KeyboardLayoutMode.FLICK_12KEY -> {
+                                val dockHeight = (244f * activeHeightScale).dp
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(dockHeight),
+                                ) {
+                                    FlickKeyboard(
+                                        hasComposing = state.hasComposing,
+                                        heightScale = activeHeightScale,
+                                        japaneseSwipeEnabled = state.isJapaneseSwipeEnabled,
+                                        onFlickChar = onFlickChar,
+                                        onJapaneseSwipe = onJapaneseSwipe,
+                                        flickDistanceDp = state.flickDistanceDp,
+                                        onDirectText = onDirectText,
+                                        onCycleModifier = onCycleModifier,
+                                        onBackspace = onBackspace,
+                                        onMoveCursor = onMoveCursor,
+                                        onSpace = onSpace,
+                                        edits = edits,
+                                        onEnter = onEnter,
+                                        onCycleLayout = onCycleLayout,
+                                        onSwitchNumpad = { onSwitchLayout(KeyboardLayoutMode.NUMPAD) },
+                                        onOpenQuickMenu = { showQuickMenu = true },
+                                        onToggleVoice = {
+                                            if (state.voiceState is VoiceSessionState.Listening) {
+                                                onStopVoice()
+                                            } else {
+                                                onStartVoice()
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1.35f),
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .width(1.dp)
+                                            .height(dockHeight)
+                                            .background(colors.divider),
+                                    )
+                                    VoicePanel(
+                                        voiceState = state.voiceState,
+                                        lastVoiceInsert = state.lastVoiceInsert,
+                                        asrReady = state.asrReady,
+                                        asrModelName = state.activeAsrModelName,
+                                        isDockMode = true,
+                                        onStartVoice = onStartVoice,
+                                        onStopVoice = onStopVoice,
+                                        onStopVoiceAndPolish = onStopVoiceAndPolish,
+                                        onCancelVoice = onCancelVoice,
+                                        onTogglePolishLastVoice = onTogglePolishLastVoice,
+                                        onBackspace = onBackspace,
+                                        onEnter = onEnter,
+                                        onBackToKeyboard = {},
+                                        onOpenSettings = onOpenSettings,
+                                        modifier = Modifier
+                                            .weight(0.95f)
+                                            .height(dockHeight),
+                                    )
+                                }
+                            }
 
-                    state.layoutMode == KeyboardLayoutMode.NUMPAD ||
-                        state.layoutMode == KeyboardLayoutMode.SYMBOLS -> {
-                        NumpadKeyboard(
-                            heightScale = activeHeightScale,
-                            onDirectText = onDirectText,
-                            onBackspace = onBackspace,
-                            onMoveCursor = onMoveCursor,
-                            onSpace = onSpace,
-                            onEnter = onEnter,
-                            onBackToKana = { onSwitchLayout(KeyboardLayoutMode.FLICK_12KEY) },
-                            onOpenQuickMenu = { showQuickMenu = true },
-                            onToggleVoice = onToggleVoiceMode,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
+                            state.layoutMode == KeyboardLayoutMode.FLICK_12KEY -> {
+                                FlickKeyboard(
+                                    hasComposing = state.hasComposing,
+                                    heightScale = activeHeightScale,
+                                    japaneseSwipeEnabled = state.isJapaneseSwipeEnabled,
+                                    onFlickChar = onFlickChar,
+                                    onJapaneseSwipe = onJapaneseSwipe,
+                                    flickDistanceDp = state.flickDistanceDp,
+                                    onDirectText = onDirectText,
+                                    onCycleModifier = onCycleModifier,
+                                    onBackspace = onBackspace,
+                                    onMoveCursor = onMoveCursor,
+                                    onSpace = onSpace,
+                                    edits = edits,
+                                    onEnter = onEnter,
+                                    onCycleLayout = onCycleLayout,
+                                    onSwitchNumpad = { onSwitchLayout(KeyboardLayoutMode.NUMPAD) },
+                                    onOpenQuickMenu = { showQuickMenu = true },
+                                    onToggleVoice = onToggleVoiceMode,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
 
-                    else -> {
-                        val useSplit = state.isWideScreen && state.wideLayoutMode == WideLayoutMode.SPLIT_QWERTY
-                        QwertyKeyboard(
-                            layoutMode = state.layoutMode,
-                            splitMode = useSplit,
-                            shiftActive = state.shiftActive,
-                            hasComposing = state.hasComposing,
-                            heightScale = activeHeightScale,
-                            englishSwipeEnabled = state.isEnglishSwipeEnabled,
-                            onQwertyChar = onQwertyChar,
-                            onEnglishSwipe = onEnglishSwipe,
-                            onDirectText = onDirectText,
-                            flickDistanceDp = state.flickDistanceDp,
-                            onBackspace = onBackspace,
-                            onSpace = onSpace,
-                            edits = edits,
-                            onEnter = onEnter,
-                            onShift = onShift,
-                            onCycleLayout = onCycleLayout,
-                            onSwitchNumpad = { onSwitchLayout(KeyboardLayoutMode.NUMPAD) },
-                            onOpenQuickMenu = { showQuickMenu = true },
-                            onToggleVoice = onToggleVoiceMode,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
+                            state.layoutMode == KeyboardLayoutMode.NUMPAD ||
+                                state.layoutMode == KeyboardLayoutMode.SYMBOLS -> {
+                                NumpadKeyboard(
+                                    heightScale = activeHeightScale,
+                                    onDirectText = onDirectText,
+                                    onBackspace = onBackspace,
+                                    onMoveCursor = onMoveCursor,
+                                    onSpace = onSpace,
+                                    onEnter = onEnter,
+                                    onBackToKana = { onSwitchLayout(KeyboardLayoutMode.FLICK_12KEY) },
+                                    onOpenQuickMenu = { showQuickMenu = true },
+                                    onToggleVoice = onToggleVoiceMode,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+
+                            else -> {
+                                val useSplit = state.isWideScreen && state.wideLayoutMode == WideLayoutMode.SPLIT_QWERTY
+                                QwertyKeyboard(
+                                    layoutMode = state.layoutMode,
+                                    splitMode = useSplit,
+                                    shiftActive = state.shiftActive,
+                                    hasComposing = state.hasComposing,
+                                    heightScale = activeHeightScale,
+                                    englishSwipeEnabled = state.isEnglishSwipeEnabled,
+                                    onQwertyChar = onQwertyChar,
+                                    onEnglishSwipe = onEnglishSwipe,
+                                    onDirectText = onDirectText,
+                                    flickDistanceDp = state.flickDistanceDp,
+                                    onBackspace = onBackspace,
+                                    onSpace = onSpace,
+                                    edits = edits,
+                                    onEnter = onEnter,
+                                    onShift = onShift,
+                                    onCycleLayout = onCycleLayout,
+                                    onSwitchNumpad = { onSwitchLayout(KeyboardLayoutMode.NUMPAD) },
+                                    onOpenQuickMenu = { showQuickMenu = true },
+                                    onToggleVoice = onToggleVoiceMode,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -678,6 +721,8 @@ private fun PostVoicePolishStrip(
 
 @Composable
 private fun OnDemandCandidateStrip(
+    expanded: Boolean,
+    onToggle: () -> Unit,
     state: ImeUiState,
     onSelectCandidate: (Candidate) -> Unit,
     onRevertLiveToHiragana: () -> Unit,
@@ -747,13 +792,22 @@ private fun OnDemandCandidateStrip(
             }
             items(
                 items = state.candidates.mapIndexed { idx, c -> idx to c },
-                key = { (_, c) -> "cand_${c.text}" },
+                key = { (index, c) -> "cand_${index}_${c.text}" },
             ) { (index, candidate) ->
                 CandidateChip(
                     candidate = candidate,
                     selected = index == state.selectedCandidateIndex &&
                         (state.isCandidateCycling || state.isLiveConversionEnabled || !state.hasComposing),
                     onClick = { onSelectCandidate(candidate) },
+                )
+            }
+        }
+        if (state.candidates.isNotEmpty()) {
+            Box(Modifier.size(42.dp).clickable(onClick = onToggle), contentAlignment = Alignment.Center) {
+                Icon(
+                    if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = if (expanded) "候補を閉じる" else "候補を展開",
+                    tint = colors.textPrimary,
                 )
             }
         }
