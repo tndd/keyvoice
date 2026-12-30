@@ -1,0 +1,249 @@
+package com.keyvoice.ime
+
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.content.Intent
+import android.graphics.Rect
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.MotionEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.inputmethod.BaseInputConnection
+import android.view.inputmethod.InputMethodManager
+import androidx.test.platform.app.InstrumentationRegistry
+import com.keyvoice.ime.data.KeyboardLayoutMode
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+
+/** scripts/keyboard-probe.sh から合成文専用のエミュレーターで実行する。 */
+class KeyboardProbeTest {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val automation get() = instrumentation.uiAutomation
+    private val app get() = instrumentation.targetContext.applicationContext as KeyVoiceApp
+    private lateinit var activity: EditorProbeActivity
+    private val field get() = activity.field
+    private fun main(action: () -> Unit) = instrumentation.runOnMainSync(action)
+
+    private fun find(name: String): Rect? {
+        fun visit(node: AccessibilityNodeInfo?): Rect? {
+            if (node == null) return null
+            if (node.text?.toString() == name || node.contentDescription?.toString() == name) {
+                return Rect().also { node.getBoundsInScreen(it) }
+            }
+            for (i in 0 until node.childCount) visit(node.getChild(i))?.let { return it }
+            return null
+        }
+        for (window in automation.windows) visit(window.root)?.let { return it }
+        return null
+    }
+
+    private fun waitFor(label: String, ready: () -> Boolean) {
+        repeat(60) {
+            if (ready()) return
+            Thread.sleep(50)
+        }
+        error(label)
+    }
+
+    private fun key(name: String): Rect {
+        var rect: Rect? = null
+        waitFor("key=$name") { rect = find(name); rect != null }
+        return checkNotNull(rect)
+    }
+
+    private fun touch(key: Rect, dx: Int = 0, dy: Int = 0, guide: Boolean = false, holdMs: Long = 0) {
+        val down = SystemClock.uptimeMillis()
+        val step = 32 * app.resources.displayMetrics.density
+        fun send(type: Int, x: Int, y: Int) {
+            val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), type,
+                key.exactCenterX() + x * step, key.exactCenterY() + y * step, 0)
+            event.source = InputDevice.SOURCE_TOUCHSCREEN
+            check(automation.injectInputEvent(event, true))
+            event.recycle()
+        }
+        send(MotionEvent.ACTION_DOWN, 0, 0)
+        try {
+            if (holdMs > 0) Thread.sleep(holdMs)
+            if (guide) {
+                Thread.sleep(150)
+                check(find("▲") == null)
+            }
+            if (dx != 0 || dy != 0) send(MotionEvent.ACTION_MOVE, dx, dy)
+            if (guide) waitFor("guide") { find("▲") != null && find("▼") != null }
+        } finally {
+            send(MotionEvent.ACTION_UP, dx, dy)
+        }
+        if (guide) waitFor("dismiss") { find("▲") == null }
+    }
+
+    private fun launch(seed: String, pos: Int = seed.length) {
+        if (::activity.isInitialized) {
+            main { activity.finish() }
+            instrumentation.waitForIdleSync()
+        }
+        activity = instrumentation.startActivitySync(Intent(app, EditorProbeActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as EditorProbeActivity
+        waitFor("focus") { field.hasWindowFocus() }
+        main {
+            field.requestFocus()
+            field.setText(seed)
+            field.setSelection(pos)
+            val imm = app.getSystemService(InputMethodManager::class.java)
+            imm.restartInput(field)
+            field.windowInsetsController?.show(android.view.WindowInsets.Type.ime())
+            imm.showSoftInput(field, 0)
+        }
+        key("カーソル左")
+        Thread.sleep(400)
+    }
+
+    private fun expect(pos: Int, composing: Boolean = false) {
+        var actual = -1
+        var span = false
+        try {
+            waitFor("selection") {
+                main {
+                    actual = field.selectionStart
+                    span = BaseInputConnection.getComposingSpanStart(field.text) >= 0
+                }
+                actual == pos && span == composing
+            }
+        } catch (failure: Throwable) {
+            error("expected=$pos/$composing actual=$actual/$span")
+        }
+    }
+
+    private fun probe(run: () -> Unit) {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("probe") == "true")
+        val ime = app.packageName + "/com.keyvoice.ime.ime.KeyVoiceImeService"
+        android.os.ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand("ime set $ime")).use { it.readBytes() }
+        Thread.sleep(600)
+        val repo = app.settingsRepository
+        val previous = runBlocking { repo.settingsFlow.first() }
+        val service = automation.serviceInfo
+        service.flags = service.flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+        automation.serviceInfo = service
+        try {
+            runBlocking {
+                repo.update { it.copy(defaultLayout = KeyboardLayoutMode.FLICK_12KEY,
+                    startInVoiceMode = false, flickDistanceDp = 20, enableZenzLlm = false,
+                    guideDelayMs = 500, repeatDelayMs = 800, enableLiveConversion = false) }
+            }
+            run()
+        } catch (failure: Throwable) {
+            if (InstrumentationRegistry.getArguments().getString("capture") != "true") throw failure
+            val file = app.cacheDir.resolve("keyboard-probe.png")
+            file.outputStream().use { automation.takeScreenshot()?.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+            throw failure
+        } finally {
+            if (::activity.isInitialized) main { activity.finish() }
+            runBlocking { repo.update { previous } }
+        }
+    }
+
+    @Test fun gestures() = probe {
+        val seed = "あいうえお".repeat(15)
+        launch(seed, 0)
+        var pitch = 0
+        main { pitch = field.layout.getLineStart(1) }
+        val start = pitch + 3
+        for (name in listOf("カーソル左", "カーソル右")) {
+            val arrow = key(name)
+            for ((x, y) in listOf(-1 to 0, 1 to 0, 0 to -1, 0 to 1)) {
+                main { field.setSelection(start) }
+                touch(arrow, x, y, guide = true)
+                expect(start + x + pitch * y)
+            }
+        }
+        main { field.setSelection(start) }
+        touch(key("カーソル右"), dx = -1)
+        expect(start - 1)
+        Thread.sleep(550)
+        check(find("▲") == null)
+        expect(start - 1)
+        main { field.setSelection(start) }
+        touch(key("カーソル右"), holdMs = 450)
+        expect(start + 1)
+        runBlocking { app.settingsRepository.update { it.copy(repeatDelayMs = 300) } }
+        Thread.sleep(200)
+        touch(key("カーソル右"), holdMs = 550)
+        waitFor("repeat") { field.selectionStart >= start + 3 }
+        main { field.setSelection(start) }
+        touch(key("削除"))
+        expect(start - 1)
+        touch(key("↶ 元に戻す"))
+        expect(start)
+        main { check(field.text.toString() == seed) }
+        launch("")
+        val kana = key("あ")
+        repeat(pitch + 3) { touch(kana) }
+        expect(pitch + 3, true)
+        Thread.sleep(300)
+        touch(key("カーソル左"), dy = -1)
+        expect(3, true)
+        Thread.sleep(200)
+        touch(key("カーソル右"), dy = 1)
+        expect(pitch + 3, true)
+    }
+
+    @Test fun latency() = probe {
+        check(app.llmEngine.isZenzAvailable())
+        for (size in listOf(20, 5000)) for (ai in listOf(false, true)) {
+            runBlocking { app.settingsRepository.update { it.copy(enableZenzLlm = ai) } }
+            launch("かな".repeat(size / 2))
+            val key = key("か")
+            repeat(3) { touch(key) }
+            expect(size + 3, true)
+            Thread.sleep(500)
+            val samples = mutableListOf<Long>()
+            val hz = field.display.refreshRate
+            val budget = 1_000_000_000.0 / hz
+            var frames = 0
+            var late = 0
+            var missed = 0
+            var lost = 0
+            val listener = android.view.Window.OnFrameMetricsAvailableListener { _, metrics, dropped ->
+                val duration = metrics.getMetric(android.view.FrameMetrics.TOTAL_DURATION)
+                val deadline = if (android.os.Build.VERSION.SDK_INT >= 31) {
+                    metrics.getMetric(android.view.FrameMetrics.DEADLINE)
+                } else budget.toLong()
+                if (duration > deadline) late++
+                frames++
+                missed += (kotlin.math.ceil(duration / budget).toInt() - 1).coerceAtLeast(0)
+                lost += dropped
+            }
+            main {
+                activity.window.addOnFrameMetricsAvailableListener(listener, android.os.Handler(app.mainLooper))
+            }
+            repeat(40) { index ->
+                val done = java.util.concurrent.CountDownLatch(1)
+                var stamp = 0L
+                val watcher = object : android.text.TextWatcher {
+                    override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                    override fun afterTextChanged(s: android.text.Editable) {
+                        if (s.length != size + index + 4) return
+                        field.removeTextChangedListener(this)
+                        field.viewTreeObserver.registerFrameCommitCallback {
+                            stamp = System.nanoTime()
+                            done.countDown()
+                        }
+                    }
+                }
+                main { field.addTextChangedListener(watcher) }
+                val start = System.nanoTime()
+                touch(key)
+                check(done.await(3, java.util.concurrent.TimeUnit.SECONDS)) { "frame=$index" }
+                samples.add((stamp - start) / 1000)
+                Thread.sleep(180)
+            }
+            main { activity.window.removeOnFrameMetricsAvailableListener(listener) }
+            check(app.llmEngine.isZenzAvailable())
+            samples.sort()
+            val result = "chars=$size ai=$ai hz=$hz n=40 medianUs=${(samples[19] + samples[20]) / 2} " +
+                "p95Us=${samples[37]} frames=$frames late=$late missedEstimate=$missed lostReports=$lost"
+            instrumentation.sendStatus(0, android.os.Bundle().apply { putString("stream", result + "\n") })
+        }
+    }
+}
