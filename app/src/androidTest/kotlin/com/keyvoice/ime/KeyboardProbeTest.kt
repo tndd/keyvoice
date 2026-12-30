@@ -133,8 +133,11 @@ class KeyboardProbeTest {
             run()
         } catch (failure: Throwable) {
             if (InstrumentationRegistry.getArguments().getString("capture") != "true") throw failure
-            val file = app.cacheDir.resolve("keyboard-probe.png")
-            file.outputStream().use { automation.takeScreenshot()?.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+            val shot = automation.takeScreenshot()
+            if (shot != null) {
+                val file = app.cacheDir.resolve("keyboard-probe.png")
+                file.outputStream().use { shot.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+            }
             throw failure
         } finally {
             if (::activity.isInitialized) main { activity.finish() }
@@ -168,7 +171,11 @@ class KeyboardProbeTest {
         runBlocking { app.settingsRepository.update { it.copy(repeatDelayMs = 300) } }
         Thread.sleep(200)
         touch(key("カーソル右"), holdMs = 550)
-        waitFor("repeat") { field.selectionStart >= start + 3 }
+        waitFor("repeat") {
+            var pos = -1
+            main { pos = field.selectionStart }
+            pos >= start + 3
+        }
         main { field.setSelection(start) }
         touch(key("削除"))
         expect(start - 1)
@@ -192,9 +199,9 @@ class KeyboardProbeTest {
         for (size in listOf(20, 5000)) for (ai in listOf(false, true)) {
             runBlocking { app.settingsRepository.update { it.copy(enableZenzLlm = ai) } }
             launch("かな".repeat(size / 2))
-            val key = key("か")
-            repeat(3) { touch(key) }
-            expect(size + 3, true)
+            val kanaKey = key("か")
+            repeat(5) { touch(kanaKey) }
+            expect(size + 5, true)
             Thread.sleep(500)
             val samples = mutableListOf<Long>()
             val hz = field.display.refreshRate
@@ -223,7 +230,7 @@ class KeyboardProbeTest {
                     override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                     override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
                     override fun afterTextChanged(s: android.text.Editable) {
-                        if (s.length != size + index + 4) return
+                        if (s.length != size + index + 6) return
                         field.removeTextChangedListener(this)
                         field.viewTreeObserver.registerFrameCommitCallback {
                             stamp = System.nanoTime()
@@ -233,7 +240,7 @@ class KeyboardProbeTest {
                 }
                 main { field.addTextChangedListener(watcher) }
                 val start = System.nanoTime()
-                touch(key)
+                touch(kanaKey)
                 check(done.await(3, java.util.concurrent.TimeUnit.SECONDS)) { "frame=$index" }
                 samples.add((stamp - start) / 1000)
                 Thread.sleep(180)
