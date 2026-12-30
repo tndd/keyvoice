@@ -60,14 +60,20 @@ class KeyVoiceImeService :
     private lateinit var controller: ImeController
     private val history = EditorHistory()
     private var connection: EditorConnection? = null
+    private var cursorUpdatesActive = false
     private val editor: EditorConnection?
         get() {
             val target = currentInputConnection ?: return null
             return connection?.takeIf { it.target === target } ?: EditorConnection(target).also {
-                if (connection != null) {
+                val previous = connection
+                if (previous != null) {
+                    previous.requestCursorUpdates(0)
                     history.reset()
                     previewCursor = null
                     anchor = null
+                    if (cursorUpdatesActive) {
+                        it.requestCursorUpdates(android.view.inputmethod.InputConnection.CURSOR_UPDATE_MONITOR)
+                    }
                 }
                 connection = it
             }
@@ -136,9 +142,13 @@ class KeyVoiceImeService :
         edits.record = { voiceController.startListening() }
 
         serviceScope.launch {
+            var lastClipMinutes: Int? = null
             app.settingsRepository.settingsFlow.collect { settings ->
-                clips.configure(settings.clipMinutes)
-                scheduleExpiry()
+                if (lastClipMinutes != settings.clipMinutes) {
+                    lastClipMinutes = settings.clipMinutes
+                    clips.configure(settings.clipMinutes)
+                    scheduleExpiry()
+                }
                 voiceSettings = settings
                 refreshCapabilitiesAndScreen()
                 hapticEnabled = settings.hapticFeedback
@@ -216,6 +226,10 @@ class KeyVoiceImeService :
                     KeyVoiceImeRoot(
                         clips = clips.items,
                         clearClips = { clips.clear() },
+                        pruneClips = {
+                            clips.prune()
+                            scheduleExpiry()
+                        },
                         paste = { text ->
                             if (!controller.uiState.value.isPasswordField && clips.contains(text)) controller.onDirectText(text)
                         },
@@ -417,12 +431,13 @@ class KeyVoiceImeService :
             inputClass == InputType.TYPE_CLASS_PHONE
 
         anchor = null
-        if (!isPassword && !isNumericOnly) {
+        cursorUpdatesActive = !isPassword && !isNumericOnly
+        if (cursorUpdatesActive) {
             editor?.requestCursorUpdates(android.view.inputmethod.InputConnection.CURSOR_UPDATE_MONITOR)
         }
-        val editor = info?.let { it.packageName to it.fieldId }
-        val sameEditor = editor != null && activeEditor == editor
-        activeEditor = editor
+        val editorKey = info?.let { it.packageName to it.fieldId }
+        val sameEditor = editorKey != null && activeEditor == editorKey
+        activeEditor = editorKey
         if ((changingConfiguration || restarting) && sameEditor && !isPassword && !isNumericOnly &&
             controller.uiState.value.hasComposing && restoreComposition()) return
 
@@ -454,6 +469,7 @@ class KeyVoiceImeService :
     override fun onFinishInputView(finishingInput: Boolean) {
         super.onFinishInputView(finishingInput)
         connection?.requestCursorUpdates(0)
+        cursorUpdatesActive = false
         anchor = null
         previewCursor = null
         connection = null

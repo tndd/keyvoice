@@ -659,8 +659,11 @@ private fun FlickDial(
 ) {
     // 下端をキー中心からちょうど1段上に置く。最上段でもIME領域の外に描画する。
     val waitMs = LocalGestures.current.guideDelayMs
-    var ready by remember(overlay.pressedAt, waitMs) { mutableStateOf(false) }
+    var ready by remember(overlay.pressedAt, waitMs) {
+        mutableStateOf(waitMs <= 0 || overlay.pressedAt + waitMs <= android.os.SystemClock.uptimeMillis())
+    }
     androidx.compose.runtime.LaunchedEffect(overlay.pressedAt, waitMs) {
+        if (ready) return@LaunchedEffect
         delay((overlay.pressedAt + waitMs - android.os.SystemClock.uptimeMillis()).coerceAtLeast(0L))
         ready = true
     }
