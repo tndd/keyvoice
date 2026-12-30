@@ -2,7 +2,8 @@ package com.keyvoice.ime.ime.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
@@ -422,7 +423,7 @@ fun FlickKeyboard(
 
         // Gboard 風フリック方向ガイドオーバーレイ
         activeOverlay?.let { overlay ->
-            FlickCrossGuideOverlay(
+            FlickDial(
                 overlay = overlay,
                 containerSize = containerSize,
             )
@@ -603,20 +604,20 @@ private fun findHitKanaKey(position: Offset, keyRects: Map<Int, Rect>): Int? {
 }
 
 @Composable
-private fun FlickCrossGuideOverlay(
+private fun FlickDial(
     overlay: ActiveFlickOverlay,
     containerSize: IntSize,
 ) {
     val density = LocalDensity.current
-    val cellSizeDp = 42.dp
-    val crossSizeDp = cellSizeDp * 3 + 6.dp
+    val cellSizeDp = 34.dp
+    val crossSizeDp = cellSizeDp * 3 + 12.dp
     val crossSizePx = with(density) { crossSizeDp.toPx() }
     val halfCross = crossSizePx / 2f
 
     val maxX = (containerSize.width - crossSizePx - 4f).coerceAtLeast(4f)
     val maxY = (containerSize.height - crossSizePx - 4f).coerceAtLeast(4f)
     val rawX = overlay.keyCenterInContainer.x - halfCross
-    val rawY = overlay.keyCenterInContainer.y - halfCross - with(density) { 10.dp.toPx() }
+    val rawY = overlay.keyCenterInContainer.y - halfCross - with(density) { 50.dp.toPx() }
     val clampedX = rawX.coerceIn(4f, maxX).roundToInt()
     val clampedY = rawY.coerceIn(4f, maxY).roundToInt()
 
@@ -624,14 +625,16 @@ private fun FlickCrossGuideOverlay(
         modifier = Modifier
             .zIndex(20f)
             .offset { IntOffset(clampedX, clampedY) }
-            .size(crossSizeDp),
+            .size(crossSizeDp)
+            .shadow(8.dp, CircleShape)
+            .background(KeyVoiceColors.popupSurface, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            FlickGuidePetal(
+            DialLabel(
                 char = overlay.spec.up,
                 selected = overlay.direction == FlickDirection.UP,
                 size = cellSizeDp,
@@ -640,23 +643,23 @@ private fun FlickCrossGuideOverlay(
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                FlickGuidePetal(
+                DialLabel(
                     char = overlay.spec.left,
                     selected = overlay.direction == FlickDirection.LEFT,
                     size = cellSizeDp,
                 )
-                FlickGuidePetal(
+                DialLabel(
                     char = overlay.spec.center,
                     selected = overlay.direction == FlickDirection.CENTER,
                     size = cellSizeDp,
                 )
-                FlickGuidePetal(
+                DialLabel(
                     char = overlay.spec.right,
                     selected = overlay.direction == FlickDirection.RIGHT,
                     size = cellSizeDp,
                 )
             }
-            FlickGuidePetal(
+            DialLabel(
                 char = overlay.spec.down,
                 selected = overlay.direction == FlickDirection.DOWN,
                 size = cellSizeDp,
@@ -666,7 +669,7 @@ private fun FlickCrossGuideOverlay(
 }
 
 @Composable
-private fun FlickGuidePetal(
+private fun DialLabel(
     char: Char?,
     selected: Boolean,
     size: androidx.compose.ui.unit.Dp,
@@ -676,24 +679,19 @@ private fun FlickGuidePetal(
         return
     }
     val colors = KeyVoiceColors
-    val shape = RoundedCornerShape(12.dp)
+    val fill by animateColorAsState(
+        if (selected) colors.primaryAccent else colors.popupSurface,
+        tween(65),
+        label = "選択方向",
+    )
     Box(
-        modifier = Modifier
-            .size(size)
-            .shadow(elevation = if (selected) 6.dp else 3.dp, shape = shape, clip = false)
-            .clip(shape)
-            .background(if (selected) colors.primaryAccent else colors.popupSurface)
-            .border(
-                width = if (selected) 1.5.dp else 1.dp,
-                color = if (selected) colors.primaryAccent else colors.popupBorder,
-                shape = shape,
-            ),
+        modifier = Modifier.size(size).background(fill, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = char.toString(),
             color = if (selected) colors.onPrimaryAccent else colors.textPrimary,
-            fontSize = if (selected) 22.sp else 17.sp,
+            fontSize = if (selected) 20.sp else 15.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
         )
     }
