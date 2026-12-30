@@ -61,7 +61,15 @@ class KeyVoiceImeService :
     private val history = EditorHistory()
     private var changingConfiguration = false
     private var activeEditor: Pair<String?, Int>? = null
-    private val clips = androidx.compose.runtime.mutableStateListOf<String>()
+    private val clips = ClipHistory { android.os.SystemClock.elapsedRealtime() }
+    private var expiry: kotlinx.coroutines.Job? = null
+
+    private fun scheduleExpiry() {
+        expiry?.cancel()
+        expiry = serviceScope.launch {
+            while (true) kotlinx.coroutines.delay(clips.prune() ?: break)
+        }
+    }
     private val clipboard by lazy { getSystemService(android.content.ClipboardManager::class.java) }
     private var dropReleaseHaptic = false
     private var previewCursor: Int? = null
@@ -72,9 +80,8 @@ class KeyVoiceImeService :
                 if (clip.description.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true) return@runCatching
                 val text = clip.getItemAt(0).text?.toString() ?: return@runCatching
                 if (text.isBlank() || text.length > 4096) return@runCatching
-                clips.remove(text)
-                clips.add(0, text)
-                if (clips.size > 10) clips.removeLast()
+                clips.add(text)
+                scheduleExpiry()
             }
         }
     }
@@ -117,6 +124,8 @@ class KeyVoiceImeService :
 
         serviceScope.launch {
             app.settingsRepository.settingsFlow.collect { settings ->
+                clips.configure(settings.clipMinutes)
+                scheduleExpiry()
                 voiceSettings = settings
                 refreshCapabilitiesAndScreen()
                 hapticEnabled = settings.hapticFeedback
@@ -176,7 +185,7 @@ class KeyVoiceImeService :
             setContent {
                 val state by controller.uiState.collectAsState()
                 val options = com.keyvoice.ime.ime.ui.GestureOptions(
-                    state.dialDiameter, state.dialOpacity, state.dialDistance, state.flickDistanceDp, state.haptics,
+                    state.dialDiameter, state.dialOpacity, state.dialDistance, state.flickDistanceDp, state.haptics, state.guideDelayMs, state.repeatDelayMs,
                     previewDelete = { count ->
                         previewCursor = currentInputConnection?.cursor()
                         if (previewCursor == null) "" else controller.previewDelete(count)
@@ -192,10 +201,10 @@ class KeyVoiceImeService :
                 )
                 androidx.compose.runtime.CompositionLocalProvider(com.keyvoice.ime.ime.ui.LocalGestures provides options) {
                     KeyVoiceImeRoot(
-                        clips = clips,
+                        clips = clips.items,
                         clearClips = { clips.clear() },
                         paste = { text ->
-                            if (!controller.uiState.value.isPasswordField) controller.onDirectText(text)
+                            if (!controller.uiState.value.isPasswordField && clips.contains(text)) controller.onDirectText(text)
                         },
                         undo = controller::undo,
                         state = state,
@@ -371,6 +380,7 @@ class KeyVoiceImeService :
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        clips.prune()
         clipboard.removePrimaryClipChangedListener(clipListener)
         clipboard.addPrimaryClipChangedListener(clipListener)
         refreshCapabilitiesAndScreen()

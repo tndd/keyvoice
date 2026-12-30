@@ -93,6 +93,9 @@ class SettingsRepository(
             flickDistanceDp = if (!migrated && distance == 26) 20 else distance.coerceIn(10, 42),
             dialDiameter = number("diameter", 114).coerceIn(90, 156),
             dialOpacity = number("opacity", 100).coerceIn(45, 100),
+            guideDelayMs = (prefs[intPreferencesKey("guideDelayMs")] ?: 500).coerceIn(0, 1500),
+            repeatDelayMs = (prefs[intPreferencesKey("repeatDelayMs")] ?: 800).coerceIn(300, 2000),
+            clipMinutes = (prefs[intPreferencesKey("clipMinutes")] ?: 0).coerceIn(-1, 60),
             dialDistance = number("distance", 100).coerceIn(50, 180),
             screen = screen,
             separateScreens = separate,
@@ -123,6 +126,9 @@ class SettingsRepository(
             } else if (updated.separateScreens == previous.separateScreens) {
                 save(if (updated.separateScreens && screen.isNotEmpty()) screen + "_" else "", updated)
             }
+            prefs[intPreferencesKey("guideDelayMs")] = updated.guideDelayMs
+            prefs[intPreferencesKey("repeatDelayMs")] = updated.repeatDelayMs
+            prefs[intPreferencesKey("clipMinutes")] = updated.clipMinutes
             prefs[Keys.NEW_SCALE] = true
             prefs[Keys.SEPARATE] = updated.separateScreens
             prefs[Keys.ENABLE_LIVE_CONVERSION] = updated.enableLiveConversion

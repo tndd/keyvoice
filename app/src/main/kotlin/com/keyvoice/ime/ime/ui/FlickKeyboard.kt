@@ -667,6 +667,8 @@ private fun findHitKanaKey(position: Offset, keyRects: Map<Int, Rect>): Int? {
 internal data class GestureOptions(
     val diameter: Int = 114, val opacity: Int = 100, val distance: Int = 100,
     val threshold: Int = 20, val haptic: Boolean = true,
+    val guideDelayMs: Int = 500,
+    val repeatDelayMs: Int = 800,
     val previewDelete: (Int) -> String = { "" },
     val deleteRange: (String) -> Unit = {},
     val repeatDelete: () -> Unit = {},
@@ -693,9 +695,10 @@ private fun FlickDial(
     rowGap: Dp,
 ) {
     // 下端をキー中心からちょうど1段上に置く。最上段でもIME領域の外に描画する。
-    var ready by remember { mutableStateOf(false) }
-    androidx.compose.runtime.LaunchedEffect(Unit) {
-        delay(500)
+    val waitMs = LocalGestures.current.guideDelayMs
+    var ready by remember(waitMs) { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(waitMs) {
+        delay(waitMs.toLong())
         ready = true
     }
     if (!ready) return
@@ -999,7 +1002,7 @@ internal fun CursorKeyBox(
         modifier.onGloballyPositioned { center = Offset(it.size.width / 2f, it.size.height / 2f) }
             .clip(RoundedCornerShape(10.dp))
             .background(if (active != null) colors.actionKeyPressed else colors.actionKey)
-            .pointerInput(direction, options.threshold, options.haptic) {
+            .pointerInput(direction, options.threshold, options.haptic, options.repeatDelayMs) {
                 val threshold = options.threshold.dp.toPx()
                 awaitEachGesture {
                     val down = awaitFirstDown()
@@ -1011,7 +1014,7 @@ internal fun CursorKeyBox(
                     val step = 14.dp.toPx()
                     val feedback = DirectionFeedback()
                     val hold = scope.launch {
-                        delay(800)
+                        delay(options.repeatDelayMs.toLong())
                         while (isActive) {
                             repeated = true
                             move(direction, false)
@@ -1080,7 +1083,7 @@ internal fun DialPreview(settings: com.keyvoice.ime.data.KeyVoiceSettings) {
     KeyVoiceImeTheme {
         androidx.compose.runtime.CompositionLocalProvider(LocalGestures provides GestureOptions(
             settings.dialDiameter, settings.dialOpacity, settings.dialDistance,
-            settings.flickDistanceDp, settings.hapticFeedback,
+            settings.flickDistanceDp, settings.hapticFeedback, settings.guideDelayMs, settings.repeatDelayMs,
         )) {
             Row(Modifier.fillMaxWidth().onGloballyPositioned { origin = it.positionInRoot() },
                 verticalAlignment = Alignment.CenterVertically) {

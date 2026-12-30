@@ -39,6 +39,8 @@ data class ImeUiState(
     val flickDistanceDp: Int = 20,
     val dialDiameter: Int = 114,
     val dialOpacity: Int = 100,
+    val guideDelayMs: Int = 500,
+    val repeatDelayMs: Int = 800,
     val dialDistance: Int = 100,
     val haptics: Boolean = true,
     val keyboardHeightScale: Float = 1.0f,

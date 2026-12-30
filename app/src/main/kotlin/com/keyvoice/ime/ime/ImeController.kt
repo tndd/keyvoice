@@ -166,6 +166,8 @@ class ImeController(
                 flickDistanceDp = settings.flickDistanceDp,
                 dialDiameter = settings.dialDiameter,
                 dialOpacity = settings.dialOpacity,
+                guideDelayMs = settings.guideDelayMs,
+                repeatDelayMs = settings.repeatDelayMs,
                 dialDistance = settings.dialDistance,
                 haptics = settings.hapticFeedback,
                 keyboardHeightScale = settings.keyboardHeightScale,

@@ -39,12 +39,15 @@ class EditorIntegrationTest {
             assertEquals(100, repo.settingsFlow.first().keyboardHeightPercent)
             assertEquals(20, repo.settingsFlow.first().flickDistanceDp)
             repo.update { it.copy(separateScreens = true) }
-            repo.update { it.copy(keyboardHeightPercent = 120, flickDistanceDp = 26) }
+            repo.update { it.copy(keyboardHeightPercent = 120, flickDistanceDp = 26, repeatDelayMs = 650, guideDelayMs = 250, clipMinutes = 5) }
             screen.value = "inner"
             assertEquals(100, repo.settingsFlow.first().keyboardHeightPercent)
             repo.update { it.copy(dialDiameter = 136, defaultLayout = KeyboardLayoutMode.QWERTY_EN) }
             screen.value = "cover"
             val restored = SettingsRepository(context, store, screen)
+            assertEquals(650, restored.settingsFlow.first().repeatDelayMs)
+            assertEquals(250, restored.settingsFlow.first().guideDelayMs)
+            assertEquals(5, restored.settingsFlow.first().clipMinutes)
             assertEquals(120, restored.settingsFlow.first().keyboardHeightPercent)
             assertEquals(26, restored.settingsFlow.first().flickDistanceDp)
             assertEquals(114, restored.settingsFlow.first().dialDiameter)
