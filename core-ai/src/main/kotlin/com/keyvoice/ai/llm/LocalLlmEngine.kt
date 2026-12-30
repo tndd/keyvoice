@@ -165,12 +165,12 @@ class LocalLlmEngine(
             when (style) {
                 SpeechPolishStyle.SMART_EDIT -> {
                     val prompt = buildSmartPolishPrompt(rawTranscript)
-                    val maxTokens = (rawTranscript.length * 2 + 48).coerceIn(64, 384)
+                    val maxTokens = (rawTranscript.length * 2 + 24).coerceIn(48, 320)
                     val raw = LlamaNative.nativeComplete(
                         handle = handle,
                         prompt = prompt,
                         maxTokens = maxTokens,
-                        temperature = 0.12f,
+                        temperature = 0.0f,
                         repeatPenalty = 1.05f,
                         stopSeq = "<|im_end|>",
                     )
@@ -346,16 +346,14 @@ class LocalLlmEngine(
          */
         fun buildSmartPolishPrompt(rawTranscript: String): String = buildString {
             append("<|im_start|>system\n")
-            append("あなたは日本語の音声入力テキスト校正器です。")
-            append("音声認識結果の誤変換・同音異義語の誤り・不自然なひらがな・言い淀みを自然な日本語の漢字仮名交じり文へ直し、適切な位置に「、」「。」を補ってください。")
-            append("元の意味や語調は保ち、要約や返答、解説、前置きは一切書かず、校正後の本文のみを出力してください。<|im_end|>\n")
-            append("<|im_start|>user\nえーとあしたのかいぎのしりょうをかくにんおねがいします<|im_end|>\n")
-            append("<|im_start|>assistant\n明日の会議の資料を確認お願いします。<|im_end|>\n")
-            append("<|im_start|>user\nきゅうに雨がふってきてでんしゃが遅延してるみたい<|im_end|>\n")
-            append("<|im_start|>assistant\n急に雨が降ってきて、電車が遅延してるみたい。<|im_end|>\n")
-            append("<|im_start|>user\nそれいがいの方ほうもけんとうしたいとおもいます<|im_end|>\n")
+            append("あなたは日本語の音声文字起こし校正ツールです。会話や返事は一切せず、与えられた原文の誤変換・ひらがな・フィラーを自然な漢字仮名交じり文へ直し、句読点「、」「。」を補った文章のみを出力してください。原文にない内容の追加・要約・言い換えは禁止です。<|im_end|>\n")
+            append("<|im_start|>user\n次の原文を校正して、校正後の文章のみを出力してください。\n原文: えーときょうはてんきがいいのですこしさんぽしてきました<|im_end|>\n")
+            append("<|im_start|>assistant\n今日は天気がいいので、少し散歩してきました。<|im_end|>\n")
+            append("<|im_start|>user\n次の原文を校正して、校正後の文章のみを出力してください。\n原文: はいわかりましたあとででんわでれんらくします<|im_end|>\n")
+            append("<|im_start|>assistant\nはい、わかりました。あとで電話で連絡します。<|im_end|>\n")
+            append("<|im_start|>user\n次の原文を校正して、校正後の文章のみを出力してください。\n原文: それ意外の方法もけんとうしたいとおもいます<|im_end|>\n")
             append("<|im_start|>assistant\nそれ以外の方法も検討したいと思います。<|im_end|>\n")
-            append("<|im_start|>user\n")
+            append("<|im_start|>user\n次の原文を校正して、校正後の文章のみを出力してください。\n原文: ")
             append(rawTranscript)
             append("<|im_end|>\n<|im_start|>assistant\n")
         }

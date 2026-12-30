@@ -300,7 +300,7 @@ class ImeControllerTest {
             scope = this,
             zenzConvertCandidates = { reading, leftCtx ->
                 receivedLeftContext = leftCtx
-                if (reading == "かいぎ") listOf("会議", "懐疑", "開議") else emptyList()
+                if (reading == "かいぎ") listOf("会議", "かいぎ", "懐疑", "開議") else emptyList()
             },
         )
         controller.editorBridge = bridge
@@ -315,6 +315,7 @@ class ImeControllerTest {
             .filter { it.source == CandidateSource.LOCAL_LLM }
             .map { it.text }
         assertTrue("Expected multiple LLM candidates, got $llmTexts", llmTexts.containsAll(listOf("会議", "懐疑", "開議")))
+        assertTrue("Redundant raw hiragana must not be tagged as LOCAL_LLM: $llmTexts", "かいぎ" !in llmTexts)
     }
 
     @Test

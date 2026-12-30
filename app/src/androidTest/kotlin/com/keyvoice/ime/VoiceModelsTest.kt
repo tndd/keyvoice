@@ -69,15 +69,18 @@ class VoiceModelsTest {
     fun polishJapanese() = runBlocking {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as KeyVoiceApp
         assumeTrue(app.modelManager.isInstalled(ModelId.LFM_JP))
-        val result = app.llmEngine.polishSpeechWithLlm("えーとあしたのかいぎのしりょうをかくにんおねがいします", ModelId.LFM_JP)
-        Log.i("VoiceTest", "LFM " + result)
-        assertTrue(!result.isNullOrBlank())
-        assertTrue(
-            com.keyvoice.ai.llm.SpeechTextPostProcessor.acceptSmartEdit(
-                "あしたのかいぎのしりょうをかくにんおねがいします",
-                result!!,
-            ) != null
+        val samples = listOf(
+            "えーとあしたのかいぎは15じからなのでしりょうをもっていってください",
+            "きゅうに雨がふってきてでんしゃがちえんしてるみたいです",
+            "今日は晴れです明日は雨です",
         )
+        for (sample in samples) {
+            val res = app.speechPostProcessor.process(sample, ModelId.LFM_JP)
+            Log.i("VoiceTest", "LFM [$sample] -> [${res.text}] (${res.status})")
+            assertTrue("Expected non-blank result for $sample", res.text.isNotBlank())
+            assertTrue("Expected LFM to edit/punctuate [$sample], got [${res.text}] (${res.status})", res.text != sample)
+            assertTrue("Expected accepted status, got ${res.status}", !res.status.contains("不採用"))
+        }
         app.llmEngine.unloadPolishLlm()
     }
 

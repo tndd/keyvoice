@@ -63,7 +63,9 @@ class SpeechTextPostProcessor(
 
         private val chatRefusalOrReplyPrefixes = listOf(
             "承知しました",
+            "了解しました",
             "わかりました。",
+            "分かりました。",
             "以下に",
             "こちらが",
             "修正しました",
@@ -136,12 +138,12 @@ class SpeechTextPostProcessor(
             val candNewlines = cleaned.count { it == '\n' }
             if (candNewlines > srcNewlines + 2) return null
 
-            // 長さ比の妥当性（ひらがな→漢字化で短くなるケースと句読点追加で長くなるケースを考慮）
+            // 長さ比の妥当性（漢字化で短くなるケースを許容しつつ、入力にない文の勝手な付け足しを防ぐ）
             val srcCoreLen = source.count { it !in "、。！？!?… \t\n" }.coerceAtLeast(1)
             val candCoreLen = cleaned.count { it !in "、。！？!?… \t\n" }
             if (candCoreLen == 0) return null
             val minLen = if (srcCoreLen <= 10) maxOf(1, (srcCoreLen * 0.35).toInt()) else (srcCoreLen * 0.45).toInt()
-            val maxLen = if (srcCoreLen <= 10) srcCoreLen + 10 else (srcCoreLen * 1.65 + 6).toInt()
+            val maxLen = if (srcCoreLen <= 10) srcCoreLen + 5 else (srcCoreLen * 1.25 + 4).toInt()
             if (candCoreLen !in minLen..maxLen) return null
 
             // 原文中の数字（時刻・日付・金額など）が勝手に別数字へ改ざんされていないか確認
@@ -151,12 +153,21 @@ class SpeechTextPostProcessor(
                 if (srcDigits.any { it !in candNorm }) return null
             }
 
-            // 原文が既に漢字を多く含む場合、無関係な文章への全面書き換えを防ぐ緩やかな重複チェック
+            // 原文が既に漢字を多く含む場合、無関係な文章への全面書き換えを防ぐ
             val srcKanji = source.filter { isKanji(it) }.toSet()
-            if (srcKanji.size >= 4) {
+            if (srcKanji.size >= 3) {
                 val candChars = cleaned.toSet()
                 val keptRatio = srcKanji.count { it in candChars }.toFloat() / srcKanji.size.toFloat()
-                if (keptRatio < 0.25f) return null
+                if (keptRatio < 0.35f) return null
+            }
+
+            // 原文中のかな・英数・漢字の骨格が大幅に失われて別文章（会話返答等）になっていないか確認
+            val srcHira = source.filter { it in '\u3041'..'\u3096' }
+            val candHira = cleaned.filter { it in '\u3041'..'\u3096' }
+            if (srcHira.length >= 6 && candHira.length >= 4) {
+                val srcHiraSet = srcHira.toSet()
+                val sharedHira = candHira.count { it in srcHiraSet }.toFloat() / candHira.length.toFloat()
+                if (sharedHira < 0.45f) return null
             }
 
             return cleaned

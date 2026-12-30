@@ -949,7 +949,8 @@ class ImeController(
             }
             val generatedList = runCatching { zenzConvertCandidates(reading, leftContext) }
                 .getOrDefault(emptyList())
-                .filter { it.isNotBlank() }
+                .map { it.trim() }
+                .filter { it.isNotBlank() && it != reading }
                 .distinct()
 
             _uiState.update { current ->

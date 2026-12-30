@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -30,6 +31,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -538,6 +540,24 @@ private fun OnDemandCandidateStrip(
     onRevertLiveToHiragana: () -> Unit,
 ) {
     val colors = KeyVoiceColors
+    val listState = rememberLazyListState()
+    val hasRevertPill = (state.isLiveConversionEnabled || state.isCandidateCycling) &&
+        state.composingKana.length >= 2 &&
+        state.liveConvertedText.isNotEmpty() &&
+        state.liveConvertedText != state.composingKana
+
+    // 読み変化時や Space サイクル時に、先頭・選択中候補が画面外へ見切れないよう自動追従
+    LaunchedEffect(state.composingKana, state.selectedCandidateIndex, state.isCandidateCycling, state.candidates.firstOrNull()?.text) {
+        val targetIdx = if (state.isCandidateCycling || state.isLiveConversionEnabled) {
+            state.selectedCandidateIndex + (if (hasRevertPill) 1 else 0)
+        } else {
+            0
+        }
+        if (targetIdx >= 0) {
+            listState.scrollToItem(targetIdx)
+        }
+    }
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -547,16 +567,13 @@ private fun OnDemandCandidateStrip(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         LazyRow(
+            state = listState,
             modifier = Modifier.weight(1f),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             contentPadding = PaddingValues(horizontal = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if ((state.isLiveConversionEnabled || state.isCandidateCycling) &&
-                state.composingKana.length >= 2 &&
-                state.liveConvertedText.isNotEmpty() &&
-                state.liveConvertedText != state.composingKana
-            ) {
+            if (hasRevertPill) {
                 item(key = "live_pill") {
                     Box(
                         modifier = Modifier
@@ -587,7 +604,7 @@ private fun OnDemandCandidateStrip(
             }
             items(
                 items = state.candidates.mapIndexed { idx, c -> idx to c },
-                key = { (idx, c) -> "${idx}_${c.text}_${c.source}" },
+                key = { (_, c) -> "cand_${c.text}" },
             ) { (index, candidate) ->
                 CandidateChip(
                     candidate = candidate,
