@@ -111,11 +111,12 @@ fun QwertyKeyboard(
     val minTrailStepPx = with(density) { 4.dp.toPx() }
 
     var alphaAreaRootOffset by remember { mutableStateOf(Offset.Zero) }
-    val keyRectsInArea = remember { mutableStateMapOf<Char, Rect>() }
+    val keyRectsInRoot = remember { mutableStateMapOf<Char, Rect>() }
     val swipeTrail = remember { mutableStateListOf<Offset>() }
     var activeSwipeKey by remember { mutableStateOf<Char?>(null) }
     var keyPopPreview by remember { mutableStateOf<KeyPopPreview?>(null) }
 
+    val currentAlphaRootOffset by rememberUpdatedState(alphaAreaRootOffset)
     val currentOnQwertyChar by rememberUpdatedState(onQwertyChar)
     val currentOnEnglishSwipe by rememberUpdatedState(onEnglishSwipe)
     val currentShiftActive by rememberUpdatedState(shiftActive)
@@ -138,7 +139,11 @@ fun QwertyKeyboard(
                         Modifier.pointerInput(layoutMode, splitMode, isEnglishSwipeActive) {
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false)
-                                val startChar = findHitChar(down.position, keyRectsInArea)
+                                val areaOrigin = currentAlphaRootOffset
+                                val localRects = keyRectsInRoot.mapValues { (_, r) ->
+                                    r.translate(-areaOrigin)
+                                }
+                                val startChar = findHitChar(down.position, localRects)
                                     ?: return@awaitEachGesture
 
                                 down.consume()
@@ -146,7 +151,7 @@ fun QwertyKeyboard(
                                 var isSwiping = false
                                 var lastTrailPos = startPos
                                 activeSwipeKey = startChar
-                                val rect = keyRectsInArea[startChar]
+                                val rect = localRects[startChar]
                                 if (rect != null) {
                                     val lbl = if (currentShiftActive) startChar.uppercaseChar().toString() else startChar.toString()
                                     keyPopPreview = KeyPopPreview(lbl, rect.center)
@@ -183,7 +188,7 @@ fun QwertyKeyboard(
 
                                 if (releasedCleanly) {
                                     if (isSwiping && capturedTrail.size >= 2) {
-                                        val centers = keyRectsInArea.mapValues { (_, r) ->
+                                        val centers = localRects.mapValues { (_, r) ->
                                             SwipePoint(r.center.x, r.center.y)
                                         }
                                         val path = capturedTrail.map { SwipePoint(it.x, it.y) }
@@ -211,7 +216,7 @@ fun QwertyKeyboard(
                     interceptedBySwipe = isEnglishSwipeActive,
                     activeSwipeKey = activeSwipeKey,
                     alphaAreaRootOffset = alphaAreaRootOffset,
-                    onMeasureKey = { ch, rect -> keyRectsInArea[ch] = rect },
+                    onMeasureKeyRoot = { ch, rect -> keyRectsInRoot[ch] = rect },
                     onPreviewChange = { keyPopPreview = it },
                     centerSlot = null,
                     onChar = { ch ->
@@ -227,7 +232,7 @@ fun QwertyKeyboard(
                     interceptedBySwipe = isEnglishSwipeActive,
                     activeSwipeKey = activeSwipeKey,
                     alphaAreaRootOffset = alphaAreaRootOffset,
-                    onMeasureKey = { ch, rect -> keyRectsInArea[ch] = rect },
+                    onMeasureKeyRoot = { ch, rect -> keyRectsInRoot[ch] = rect },
                     onPreviewChange = { keyPopPreview = it },
                     centerSlot = if (splitMode) {
                         {
@@ -297,7 +302,7 @@ fun QwertyKeyboard(
                             interceptedBySwipe = isEnglishSwipeActive,
                             forcePressed = activeSwipeKey == ch,
                             alphaAreaRootOffset = alphaAreaRootOffset,
-                            onMeasureKey = { keyRectsInArea[ch] = it },
+                            onMeasureKeyRoot = { keyRectsInRoot[ch] = it },
                             onPreviewChange = { keyPopPreview = it },
                             modifier = Modifier
                                 .weight(1f)
@@ -506,7 +511,7 @@ private fun QwertyKeyRow(
     interceptedBySwipe: Boolean,
     activeSwipeKey: Char?,
     alphaAreaRootOffset: Offset,
-    onMeasureKey: (Char, Rect) -> Unit,
+    onMeasureKeyRoot: (Char, Rect) -> Unit,
     onPreviewChange: (KeyPopPreview?) -> Unit,
     centerSlot: (@Composable () -> Unit)?,
     onChar: (Char) -> Unit,
@@ -532,7 +537,7 @@ private fun QwertyKeyRow(
                 interceptedBySwipe = interceptedBySwipe,
                 forcePressed = activeSwipeKey == ch,
                 alphaAreaRootOffset = alphaAreaRootOffset,
-                onMeasureKey = { onMeasureKey(ch, it) },
+                onMeasureKeyRoot = { onMeasureKeyRoot(ch, it) },
                 onPreviewChange = onPreviewChange,
                 modifier = Modifier
                     .weight(1f)
@@ -550,7 +555,7 @@ private fun CharKeyBox(
     interceptedBySwipe: Boolean,
     forcePressed: Boolean,
     alphaAreaRootOffset: Offset,
-    onMeasureKey: (Rect) -> Unit,
+    onMeasureKeyRoot: (Rect) -> Unit,
     onPreviewChange: (KeyPopPreview?) -> Unit,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
@@ -558,23 +563,24 @@ private fun CharKeyBox(
     val colors = KeyVoiceColors
     val currentOnClick by rememberUpdatedState(onClick)
     val currentOnPreview by rememberUpdatedState(onPreviewChange)
+    val currentAreaOrigin by rememberUpdatedState(alphaAreaRootOffset)
     var localPressed by remember { mutableStateOf(false) }
-    var rectInArea by remember { mutableStateOf(Rect.Zero) }
+    var rectInRoot by remember { mutableStateOf(Rect.Zero) }
     val pressed = localPressed || forcePressed
     val shape = RoundedCornerShape(8.dp)
 
     Box(
         modifier = modifier
             .onGloballyPositioned { coords ->
-                val topLeft = coords.positionInRoot() - alphaAreaRootOffset
+                val topLeft = coords.positionInRoot()
                 val rect = Rect(
                     left = topLeft.x,
                     top = topLeft.y,
                     right = topLeft.x + coords.size.width,
                     bottom = topLeft.y + coords.size.height,
                 )
-                rectInArea = rect
-                onMeasureKey(rect)
+                rectInRoot = rect
+                onMeasureKeyRoot(rect)
             }
             .shadow(elevation = if (pressed) 0.dp else 1.dp, shape = shape, clip = false)
             .clip(shape)
@@ -590,7 +596,7 @@ private fun CharKeyBox(
                         awaitEachGesture {
                             awaitFirstDown(requireUnconsumed = false)
                             localPressed = true
-                            currentOnPreview(KeyPopPreview(label, rectInArea.center))
+                            currentOnPreview(KeyPopPreview(label, rectInRoot.translate(-currentAreaOrigin).center))
                             val up = waitForUpOrCancellation()
                             localPressed = false
                             currentOnPreview(null)

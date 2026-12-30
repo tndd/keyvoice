@@ -17,11 +17,11 @@ enum class ModelCategory(
     ),
     SPEECH_POLISH(
         title = "音声テキスト整形",
-        subtitle = "認識後の文章に句読点「、」「。」を自動補完（任意）",
+        subtitle = "認識後に句読点「、」「。」を自動補完",
     ),
     KEYBOARD_AI(
         title = "キーボード変換",
-        subtitle = "フリック・ローマ字入力の文脈変換を強化（任意）",
+        subtitle = "かな漢字変換の文脈精度を強化",
     ),
 }
 
