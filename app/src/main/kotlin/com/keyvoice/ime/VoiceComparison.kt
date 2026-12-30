@@ -55,7 +55,7 @@ import com.keyvoice.ai.asr.VoiceSessionState
 @Composable
 fun VoiceComparison(policy: MemoryPolicy) {
     val app = LocalContext.current.applicationContext as KeyVoiceApp
-    val session = remember(app) { app.voiceController(allowReplay = true) }
+    val session = remember(app) { app.voiceController(allowReplay = true, autoPolishByDefault = false) }
     val state by session.state.collectAsState()
     val results = remember { mutableStateListOf<VoiceSessionState.Ready>() }
     val owner = LocalLifecycleOwner.current
@@ -70,7 +70,8 @@ fun VoiceComparison(policy: MemoryPolicy) {
         owner.lifecycle.addObserver(observer)
         onDispose {
             owner.lifecycle.removeObserver(observer)
-            clear()
+            session.close()
+            results.clear()
         }
     }
     LaunchedEffect(policy) { session.setMemoryPolicy(policy) }
@@ -144,7 +145,7 @@ fun VoiceComparison(policy: MemoryPolicy) {
                         )
                     }
                     Button(
-                        onClick = session::stopListening,
+                        onClick = { session.stopListening() },
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626)),
                         shape = RoundedCornerShape(12.dp),
                     ) {

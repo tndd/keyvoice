@@ -498,9 +498,9 @@ private fun IdleMicOrbHero(
         Text(
             text = when {
                 !asrReady -> "タップして音声モデルを導入"
-                lastVoiceInsert?.isPolishing == true -> "ローカル LLM で整形中…"
-                lastVoiceInsert?.isPolishedApplied == true -> "整形して差し替えました • タップで続けて話す"
-                lastVoiceInsert != null -> "即入力しました • 必要なら右下の整形をタップ"
+                lastVoiceInsert?.isPolishing == true -> "ローカル AI で校正中…"
+                lastVoiceInsert?.isPolishedApplied == true -> "${lastVoiceInsert.statusMessage.ifBlank { "校正して差し替えました" }} • タップで続ける"
+                lastVoiceInsert != null -> "${lastVoiceInsert.statusMessage.ifBlank { "入力しました" }} • 右下で AI 校正"
                 else -> "タップして話す"
             },
             color = colors.textSecondary,
