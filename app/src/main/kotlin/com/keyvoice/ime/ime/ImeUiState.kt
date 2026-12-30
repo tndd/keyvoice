@@ -36,6 +36,7 @@ data class ImeUiState(
     val inputMode: InputMode = InputMode.KEYBOARD,
     val layoutMode: KeyboardLayoutMode = KeyboardLayoutMode.FLICK_12KEY,
     val wideLayoutMode: WideLayoutMode = WideLayoutMode.FLICK_WITH_VOICE_DOCK,
+    val flickDistanceDp: Int = 26,
     val keyboardHeightScale: Float = 1.0f,
     val isWideScreen: Boolean = false,
     val isLiveConversionEnabled: Boolean = false,

@@ -194,6 +194,21 @@ fun SettingsTab(
                     onCheckedChange = { v -> onUpdate { it.copy(hapticFeedback = v) } },
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                var distance by remember(settings.flickDistanceDp) {
+                    mutableFloatStateOf(settings.flickDistanceDp.toFloat())
+                }
+                SubsectionLabel("フリックの移動距離　${distance.roundToInt()} dp")
+                Slider(
+                    value = distance,
+                    onValueChange = { distance = it },
+                    valueRange = 10f..42f,
+                    steps = 15,
+                    onValueChangeFinished = {
+                        val value = distance.roundToInt()
+                        onUpdate { it.copy(flickDistanceDp = value) }
+                    },
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 SubsectionLabel("キーボードの縦幅（高さ）")
                 KeyboardHeightAdjuster(
                     currentPercent = settings.keyboardHeightPercent,
@@ -312,15 +327,14 @@ private fun KeyboardHeightAdjuster(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (displayPercent != KeyboardHeightLevel.DEFAULT_PERCENT) {
-                TextButton(
-                    onClick = {
-                        draftPercent = KeyboardHeightLevel.DEFAULT_PERCENT.toFloat()
-                        onCommitPercent(KeyboardHeightLevel.DEFAULT_PERCENT)
-                    },
-                ) {
-                    Text("標準に戻す", fontSize = 12.sp)
-                }
+            TextButton(
+                enabled = displayPercent != KeyboardHeightLevel.DEFAULT_PERCENT,
+                onClick = {
+                    draftPercent = KeyboardHeightLevel.DEFAULT_PERCENT.toFloat()
+                    onCommitPercent(KeyboardHeightLevel.DEFAULT_PERCENT)
+                },
+            ) {
+                Text("標準に戻す", fontSize = 12.sp)
             }
         }
 
@@ -338,7 +352,12 @@ private fun KeyboardHeightAdjuster(
             val previewPad = (6f * widthRatio).dp
             val previewStripHeight = (TOP_STRIP_HEIGHT_DP * widthRatio).dp
 
-            Column(modifier = Modifier.fillMaxWidth()) {
+            val maxRows = (SCALABLE_KEYS_HEIGHT_DP * maxPct / 100f * widthRatio).dp
+            Column(
+                modifier = Modifier.fillMaxWidth()
+                    .height(maxRows + previewPad * 5 + previewStripHeight.coerceAtLeast(32.dp)),
+                verticalArrangement = Arrangement.Bottom,
+            ) {
                 // ドラッグハンドル（ここを摘んで上下に動かす）
                 Column(
                     modifier = Modifier
