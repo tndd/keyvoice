@@ -27,6 +27,7 @@ import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.keyvoice.ai.asr.VoiceSessionController
+import com.keyvoice.ime.data.KeyVoiceSettings
 import com.keyvoice.ime.KeyVoiceApp
 import com.keyvoice.ime.MainActivity
 import com.keyvoice.ime.ime.ui.KeyVoiceImeRoot
@@ -34,7 +35,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -58,6 +58,7 @@ class KeyVoiceImeService :
 
     private lateinit var app: KeyVoiceApp
     private lateinit var controller: ImeController
+    private var voiceSettings = KeyVoiceSettings()
     private lateinit var voiceController: VoiceSessionController
     private var hapticEnabled: Boolean = true
 
@@ -79,22 +80,12 @@ class KeyVoiceImeService :
         )
         controller.editorBridge = createEditorBridge()
 
-        voiceController = VoiceSessionController(
-            context = this,
-            asrEngine = app.asrEngine,
-            postProcess = { rawText ->
-                val settings = app.settingsRepository.settingsFlow.first()
-                val ctx = controller.editorBridge?.getPrecedingContext(64).orEmpty()
-                app.speechPostProcessor.process(
-                    rawText = rawText,
-                    useLocalLlm = settings.enableVoiceLlmPolish,
-                    precedingContext = ctx,
-                )
-            },
-        )
+        voiceController = app.voiceController()
 
         serviceScope.launch {
             app.settingsRepository.settingsFlow.collect { settings ->
+                voiceSettings = settings
+                refreshCapabilitiesAndScreen()
                 hapticEnabled = settings.hapticFeedback
                 controller.applySettings(settings)
                 voiceController.setMemoryPolicy(settings.memoryPolicy)
@@ -262,9 +253,8 @@ class KeyVoiceImeService :
     private fun refreshCapabilitiesAndScreen() {
         controller.updateScreenWidth(resources.configuration.screenWidthDp >= 600)
         controller.updateCapabilities(
-            asrReady = app.asrEngine.isModelAvailable(),
+            asrReady = voiceSettings.recognitionPlan(app.modelManager::isInstalled) != null,
             zenzReady = app.llmEngine.isZenzAvailable(),
-            polishLlmReady = app.llmEngine.isPolishLlmAvailable(),
         )
     }
 

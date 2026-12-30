@@ -1,0 +1,28 @@
+package com.keyvoice.ime
+
+import com.keyvoice.ai.asr.RecognitionPlan
+import com.keyvoice.ai.model.ModelId
+import com.keyvoice.ime.data.KeyVoiceSettings
+import com.keyvoice.ime.data.PolishMode
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class VoiceSettingsTest {
+    @Test
+    fun oldInstallKeepsMoonshineAndStartsWithRawText() {
+        val settings = KeyVoiceSettings()
+        assertEquals(PolishMode.RAW, settings.polish)
+        assertEquals(ModelId.MOONSHINE_BASE_JA, settings.recognitionPlan { true }?.model)
+        assertNull(settings.recognitionPlan { it.isPolish })
+    }
+
+    @Test
+    fun unlockedPreviewAndFallbackDependOnCompleteModels() {
+        val settings = KeyVoiceSettings(asr = ModelId.PARAKEET, preview = true)
+        assertEquals(RecognitionPlan(ModelId.PARAKEET), settings.recognitionPlan { it == ModelId.PARAKEET })
+        assertEquals(RecognitionPlan(ModelId.PARAKEET, preview = true, useVad = true),
+            settings.recognitionPlan { true })
+        assertEquals(RecognitionPlan(ModelId.NEMOTRON), settings.recognitionPlan { it == ModelId.NEMOTRON })
+    }
+}

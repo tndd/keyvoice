@@ -20,9 +20,55 @@ enum class ModelId(
     val approxSizeMb: Int,
     val isArchiveTarBz2: Boolean,
     val fileName: String,
-    val requiredForVoice: Boolean = false,
+    val archiveFiles: Map<String, Long> = emptyMap(),
+    val sha256: String? = null,
     val files: List<ModelFileSpec> = emptyList(),
 ) {
+    PARAKEET(
+        id = "parakeet-ja",
+        displayName = "Parakeet JA",
+        roleLabel = "① 日本語音声認識",
+        description = "NVIDIA 0.6B CTC • 日本語専用。まずは整形なしで試せます。展開後 約656 MB。",
+        downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt_ctc-0.6b-ja-35000-int8.tar.bz2",
+        approxSizeMb = 489,
+        isArchiveTarBz2 = true,
+        fileName = "parakeet-ja.tar.bz2",
+        archiveFiles = mapOf(
+            "model.int8.onnx" to 42583697L,
+            "model.int8.weights" to 613077764L,
+            "ort.config" to 43L,
+            "tokens.txt" to 28557L,
+        ),
+        sha256 = "13ee279abd77f397022a67d0f80ce6a28ce22c60e95c94dbf60b5d13ca948a1c",
+    ),
+    NEMOTRON(
+        id = "nemotron-3.5-ja-320",
+        displayName = "Nemotron 3.5",
+        roleLabel = "② リアルタイム音声認識",
+        description = "NVIDIA 0.6B • 日本語固定、320 ms 単位で逐次認識。単体またはプレビュー専用で使えます。展開後 約682 MB。",
+        downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-320ms-int8-2026-06-11.tar.bz2",
+        approxSizeMb = 475,
+        isArchiveTarBz2 = true,
+        fileName = "nemotron-3.5-ja-320.tar.bz2",
+        archiveFiles = mapOf(
+            "decoder.int8.onnx" to 14978075L,
+            "encoder.int8.onnx" to 657601518L,
+            "joiner.int8.onnx" to 9504438L,
+            "tokens.txt" to 131440L,
+        ),
+        sha256 = "5f311142337a5c161e92d49f7a3009d8607d3836f39d610bff5307c74d1d2c53",
+    ),
+    LFM_JP(
+        id = "lfm2.5-1.2b-jp-202606",
+        displayName = "LFM 2.5 JP",
+        roleLabel = "③ 日本語音声整形",
+        description = "Liquid AI 1.2B • 2026年6月版 Q4_K_M。句読点を追加します。本文を変更した提案は破棄します。",
+        downloadUrl = "https://huggingface.co/LiquidAI/LFM2.5-1.2B-JP-202606-GGUF/resolve/main/LFM2.5-1.2B-JP-202606-Q4_K_M.gguf",
+        approxSizeMb = 731,
+        isArchiveTarBz2 = false,
+        fileName = "lfm-jp.gguf",
+        sha256 = "23d4d4060cb06463563f6e8644bbbc7d1cb0bfe4cf21d5edf3ccc6f515fd44bb",
+    ),
     MOONSHINE_BASE_JA(
         id = "moonshine-base-ja-quantized",
         displayName = "Moonshine Base JA (quantized)",
@@ -32,7 +78,6 @@ enum class ModelId(
         approxSizeMb = 135,
         isArchiveTarBz2 = false,
         fileName = "encoder_model.ort",
-        requiredForVoice = true,
         files = listOf(
             ModelFileSpec(
                 fileName = "encoder_model.ort",
@@ -57,7 +102,6 @@ enum class ModelId(
         approxSizeMb = 2,
         isArchiveTarBz2 = false,
         fileName = "silero_vad_v5.onnx",
-        requiredForVoice = false,
     ),
     ZENZ_V31_XSMALL(
         id = "zenz-v3.1-xsmall",
@@ -68,19 +112,20 @@ enum class ModelId(
         approxSizeMb = 21,
         isArchiveTarBz2 = false,
         fileName = "zenz-v3.1-xsmall-q5_k_m.gguf",
-        requiredForVoice = false,
     ),
     QWEN25_05B_INSTRUCT(
         id = "qwen2.5-0.5b-instruct",
         displayName = "Qwen 2.5 0.5B Instruct (Q4_K_M)",
         roleLabel = "ローカルLLM音声整形",
-        description = "音声認識結果のフィラー除去・句読点付与・誤字補正をオフラインで行う小型LLM（Z Fold 7 推奨）。",
+        description = "従来の軽量モデル。LFM と同じ条件で句読点の追加を比較できます。",
         downloadUrl = "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf",
         approxSizeMb = 491,
         isArchiveTarBz2 = false,
         fileName = "qwen2.5-0.5b-instruct-q4_k_m.gguf",
-        requiredForVoice = false,
-    ),
+    );
+
+    val isAsr get() = this == PARAKEET || this == MOONSHINE_BASE_JA || this == NEMOTRON
+    val isPolish get() = this == LFM_JP || this == QWEN25_05B_INSTRUCT
 }
 
 sealed interface ModelDownloadState {

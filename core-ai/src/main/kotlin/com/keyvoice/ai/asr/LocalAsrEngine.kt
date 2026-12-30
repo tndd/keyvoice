@@ -1,5 +1,13 @@
 package com.keyvoice.ai.asr
 
+import com.k2fsa.sherpa.onnx.OfflineNemoEncDecCtcModelConfig
+import com.k2fsa.sherpa.onnx.OnlineModelConfig
+import com.k2fsa.sherpa.onnx.OnlineRecognizer
+import com.k2fsa.sherpa.onnx.OnlineRecognizerConfig
+import com.k2fsa.sherpa.onnx.OnlineTransducerModelConfig
+import kotlinx.coroutines.channels.ReceiveChannel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import com.k2fsa.sherpa.onnx.OfflineModelConfig
 import com.k2fsa.sherpa.onnx.OfflineRecognizer
 import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
@@ -26,188 +34,195 @@ enum class MemoryPolicy(val idleUnloadMillis: Long, val label: String) {
     LOW_MEMORY(idleUnloadMillis = 0L, label = "省メモリ（終了時即解放）"),
 }
 
-data class AsrResult(
-    val text: String,
-    val detectedLang: String = "",
-    val durationMs: Long = 0L,
-)
+data class RecognitionPlan(
+    val model: ModelId,
+    val preview: Boolean = false,
+    val useVad: Boolean = false,
+) {
+    init { require(model.isAsr) }
+    val streaming get() = model == ModelId.NEMOTRON || preview
+}
 
-/**
- * sherpa-onnx (Moonshine Base JA + Silero VAD) を用いた完全オフライン日本語音声認識エンジン。
- */
 class SherpaOnnxAsrEngine(
     private val modelManager: ModelManager,
     private val numThreads: Int = 4,
 ) {
     private val mutex = Mutex()
     private var recognizer: OfflineRecognizer? = null
+    private var online: OnlineRecognizer? = null
     private var vad: Vad? = null
+    private var loaded: RecognitionPlan? = null
 
-    @Volatile
-    var lastUsedAtMs: Long = 0L
-        private set
-
-    fun isModelAvailable(): Boolean = modelManager.resolveMoonshineFiles() != null
-
-    fun isLoaded(): Boolean = recognizer != null
-
-    suspend fun ensureLoaded(): Result<Unit> = withContext(Dispatchers.IO) {
-        mutex.withLock {
-            if (recognizer != null) {
-                lastUsedAtMs = System.currentTimeMillis()
-                return@withLock Result.success(Unit)
-            }
-            val files = modelManager.resolveMoonshineFiles()
-                ?: return@withLock Result.failure(
-                    IllegalStateException("Moonshine Base JA モデルが未ダウンロードです。KeyVoice アプリからダウンロードしてください。")
-                )
-
-            try {
-                val moonshineConfig = OfflineMoonshineModelConfig(
-                    encoder = files.encoder.absolutePath,
-                    mergedDecoder = files.mergedDecoder.absolutePath,
-                )
-                val modelConfig = OfflineModelConfig(
-                    moonshine = moonshineConfig,
-                    tokens = files.tokens.absolutePath,
-                    numThreads = numThreads,
-                    debug = false,
-                    provider = "cpu",
-                )
-                val config = OfflineRecognizerConfig(modelConfig = modelConfig)
-                recognizer = OfflineRecognizer(assetManager = null, config = config)
-
-                // Silero VAD があれば同時に初期化
-                modelManager.resolveSingleModelFile(ModelId.SILERO_VAD)?.let { vadFile ->
-                    val sileroConfig = SileroVadModelConfig(
-                        model = vadFile.absolutePath,
-                        threshold = 0.45f,
-                        minSilenceDuration = 0.45f,
-                        minSpeechDuration = 0.2f,
-                        windowSize = 512,
-                        maxSpeechDuration = 20.0f,
+    private fun load(plan: RecognitionPlan) {
+        if (loaded == plan) return
+        releaseInternal()
+        try {
+            val id = plan.model
+            check(modelManager.isInstalled(id)) { "音声モデルをモデル管理から導入してください" }
+            val dir = modelManager.modelDir(id)
+            if (id != ModelId.NEMOTRON) {
+                val config = OfflineModelConfig(tokens = dir.resolve("tokens.txt").path, numThreads = numThreads)
+                when (id) {
+                    ModelId.PARAKEET -> config.nemo = OfflineNemoEncDecCtcModelConfig(
+                        model = dir.resolve("model.int8.onnx").path,
                     )
-                    val vadConfig = VadModelConfig(
-                        sileroVadModelConfig = sileroConfig,
-                        sampleRate = 16000,
-                        numThreads = 2,
-                        provider = "cpu",
-                        debug = false,
+                    ModelId.MOONSHINE_BASE_JA -> config.moonshine = OfflineMoonshineModelConfig(
+                        encoder = dir.resolve("encoder_model.ort").path,
+                        mergedDecoder = dir.resolve("decoder_model_merged.ort").path,
                     )
-                    vad = Vad(assetManager = null, config = vadConfig)
+                    else -> error("未対応の音声モデルです")
                 }
-
-                lastUsedAtMs = System.currentTimeMillis()
-                Result.success(Unit)
-            } catch (t: Throwable) {
-                releaseInternal()
-                Result.failure(IllegalStateException("音声モデルの読み込みに失敗しました: ${t.message}", t))
-            }
-        }
-    }
-
-    suspend fun transcribe(samples: FloatArray, sampleRate: Int = 16000): Result<AsrResult> =
-        withContext(Dispatchers.Default) {
-            if (samples.isEmpty()) {
-                return@withContext Result.success(AsrResult(""))
-            }
-            val loadRes = ensureLoaded()
-            if (loadRes.isFailure) {
-                return@withContext Result.failure(loadRes.exceptionOrNull()!!)
-            }
-
-            mutex.withLock {
-                val rec = recognizer
-                    ?: return@withContext Result.failure(IllegalStateException("Recognizer が初期化されていません"))
-                val startMs = System.currentTimeMillis()
-                val stream = rec.createStream()
-                try {
-                    stream.acceptWaveform(samples, sampleRate)
-                    rec.decode(stream)
-                    val raw = rec.getResult(stream)
-                    val cleaned = cleanAsrOutput(raw.text)
-                    lastUsedAtMs = System.currentTimeMillis()
-                    Result.success(
-                        AsrResult(
-                            text = cleaned,
-                            detectedLang = raw.lang,
-                            durationMs = System.currentTimeMillis() - startMs,
-                        )
-                    )
-                } catch (t: Throwable) {
-                    Result.failure(t)
-                } finally {
-                    stream.release()
+                recognizer = OfflineRecognizer(null, OfflineRecognizerConfig(modelConfig = config))
+                if (plan.useVad) {
+                    val file = checkNotNull(modelManager.resolveSingleModelFile(ModelId.SILERO_VAD))
+                    vad = Vad(null, VadModelConfig(
+                        sileroVadModelConfig = SileroVadModelConfig(
+                            model = file.path, threshold = 0.45f, minSilenceDuration = 0.45f,
+                            minSpeechDuration = 0.2f, windowSize = 512, maxSpeechDuration = 20f,
+                        ),
+                        sampleRate = 16000, numThreads = 2,
+                    ))
                 }
             }
-        }
-
-    suspend fun feedVadAndPopSegments(chunk: FloatArray): Pair<Boolean, List<FloatArray>> =
-        withContext(Dispatchers.Default) {
-            mutex.withLock {
-                val activeVad = vad ?: return@withLock (false to emptyList())
-                activeVad.acceptWaveform(chunk)
-                val speaking = activeVad.isSpeechDetected()
-                val segments = ArrayList<FloatArray>()
-                while (!activeVad.empty()) {
-                    segments.add(activeVad.front().samples)
-                    activeVad.pop()
-                }
-                speaking to segments
+            if (plan.streaming) {
+                check(modelManager.isInstalled(ModelId.NEMOTRON)) { "Nemotron が未導入です" }
+                val root = modelManager.modelDir(ModelId.NEMOTRON)
+                val config = OnlineModelConfig(
+                    transducer = OnlineTransducerModelConfig(
+                        encoder = root.resolve("encoder.int8.onnx").path,
+                        decoder = root.resolve("decoder.int8.onnx").path,
+                        joiner = root.resolve("joiner.int8.onnx").path,
+                    ),
+                    tokens = root.resolve("tokens.txt").path, numThreads = numThreads,
+                )
+                online = OnlineRecognizer(null, OnlineRecognizerConfig(modelConfig = config, enableEndpoint = false))
             }
-        }
-
-    suspend fun flushVadAndPopSegments(): List<FloatArray> = withContext(Dispatchers.Default) {
-        mutex.withLock {
-            val activeVad = vad ?: return@withLock emptyList()
-            activeVad.flush()
-            val segments = ArrayList<FloatArray>()
-            while (!activeVad.empty()) {
-                segments.add(activeVad.front().samples)
-                activeVad.pop()
-            }
-            activeVad.reset()
-            segments
-        }
-    }
-
-    suspend fun resetVad() {
-        mutex.withLock {
-            vad?.reset()
-        }
-    }
-
-    suspend fun unloadIfIdle(policy: MemoryPolicy) {
-        if (policy.idleUnloadMillis == 0L) {
-            release()
-            return
-        }
-        val elapsed = System.currentTimeMillis() - lastUsedAtMs
-        if (elapsed >= policy.idleUnloadMillis) {
-            release()
-        }
-    }
-
-    suspend fun release() = withContext(Dispatchers.IO) {
-        mutex.withLock {
+            loaded = plan
+        } catch (failure: Throwable) {
             releaseInternal()
+            throw failure
         }
     }
+
+    private fun decode(samples: FloatArray): String {
+        val rec = checkNotNull(recognizer)
+        val stream = rec.createStream()
+        try {
+            stream.acceptWaveform(samples, 16000)
+            rec.decode(stream)
+            return cleanAsrOutput(rec.getResult(stream).text)
+        } finally {
+            stream.release()
+        }
+    }
+
+    // 1録音の間はエンジンを占有し、設定変更・削除によるネイティブ解放と競合させない。
+    suspend fun recognize(
+        plan: RecognitionPlan,
+        audio: ReceiveChannel<FloatArray>,
+        onLoaded: () -> Unit = {},
+        onPreview: (String) -> Unit = {},
+    ): String = withContext(Dispatchers.Default) {
+        mutex.withLock {
+            load(plan)
+            currentCoroutineContext().ensureActive()
+            val live = online
+            val stream = live?.createStream()
+            try {
+                stream?.setOption("language", "ja")
+                vad?.reset()
+                onLoaded()
+                val samples = FloatArray(16000 * 60)
+                var count = 0
+                val committed = mutableListOf<String>()
+                var lastPreview = 0
+                suspend fun drainVad() {
+                    val detector = vad ?: return
+                    while (!detector.empty()) {
+                        currentCoroutineContext().ensureActive()
+                        val text = decode(detector.front().samples)
+                        detector.pop()
+                        check(text.isNotBlank()) { "聞き取れない区間があります。発話区切りをオフにして再度お試しください。" }
+                        committed.add(text)
+                        if (live == null) onPreview(committed.joinToString(""))
+                    }
+                }
+                for (chunk in audio) {
+                    currentCoroutineContext().ensureActive()
+                    chunk.copyInto(samples, count)
+                    count += chunk.size
+                    if (live != null && stream != null) {
+                        stream.acceptWaveform(chunk, 16000)
+                        while (live.isReady(stream)) {
+                            live.decode(stream)
+                            onPreview(cleanAsrOutput(live.getResult(stream).text))
+                        }
+                    } else if (plan.model == ModelId.MOONSHINE_BASE_JA && vad == null &&
+                        count - lastPreview >= 19200) {
+                        lastPreview = count
+                        onPreview(decode(samples.copyOfRange(maxOf(0, count - 96000), count)))
+                    }
+                    vad?.acceptWaveform(chunk)
+                    drainVad()
+                }
+                if (count < 3200 || samples.none { kotlin.math.abs(it) > 0.0001f }) return@withLock ""
+                if (live != null && stream != null && plan.model == ModelId.NEMOTRON) {
+                    // 最終チャンクと右文脈を無音で埋め、語尾を確定する。
+                    stream.acceptWaveform(FloatArray(16000), 16000)
+                    stream.inputFinished()
+                    while (live.isReady(stream)) live.decode(stream)
+                    return@withLock cleanAsrOutput(live.getResult(stream).text)
+                }
+                vad?.flush()
+                drainVad()
+                // 発話なしの判定後に全録音を渡すと、環境音から無関係な文章が生成される。
+                if (vad != null) return@withLock committed.joinToString("")
+                val recording = samples.copyOf(count)
+                if (plan.model != ModelId.PARAKEET) return@withLock decode(recording)
+                val parts = splitOnLongPauses(recording)
+                val texts = parts.map {
+                    currentCoroutineContext().ensureActive()
+                    decode(it)
+                }
+                if (parts.size > 1 && texts.any { it.isBlank() }) decode(recording) else texts.joinToString("")
+            } finally {
+                stream?.release()
+            }
+        }
+    }
+
+    suspend fun release() = withContext(Dispatchers.IO) { mutex.withLock { releaseInternal() } }
 
     private fun releaseInternal() {
-        try {
-            vad?.release()
-        } catch (_: Throwable) {
-        }
+        vad?.release()
         vad = null
-        try {
-            recognizer?.release()
-        } catch (_: Throwable) {
-        }
+        online?.release()
+        online = null
+        recognizer?.release()
         recognizer = null
+        loaded = null
     }
 
     companion object {
+        // Parakeet は長い無音を挟むと前半を落とす場合がある。音声を捨てず、約1秒以上の静音の中央で区切る。
+        internal fun splitOnLongPauses(samples: FloatArray): List<FloatArray> {
+            val result = mutableListOf<FloatArray>()
+            var start = 0
+            var lastSound = -1
+            for (i in samples.indices) {
+                if (kotlin.math.abs(samples[i]) < 0.01f) continue
+                if (lastSound >= 0 && i - lastSound >= 16000) {
+                    val middle = (lastSound + i) / 2
+                    result.add(samples.copyOfRange(start, middle))
+                    start = middle
+                }
+                lastSound = i
+            }
+            if (start == 0) return listOf(samples)
+            result.add(samples.copyOfRange(start, samples.size))
+            return result
+        }
+
         private val specialTagRegex = Regex("<\\|[^|]+\\|>")
 
         /**

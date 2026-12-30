@@ -86,6 +86,7 @@ import com.keyvoice.ai.asr.MemoryPolicy
 import com.keyvoice.ai.model.ModelDownloadState
 import com.keyvoice.ai.model.ModelId
 import com.keyvoice.ime.data.KeyVoiceSettings
+import com.keyvoice.ime.data.PolishMode
 import com.keyvoice.ime.data.KeyboardLayoutMode
 import com.keyvoice.ime.data.WideLayoutMode
 import kotlinx.coroutines.launch
@@ -229,34 +230,39 @@ private fun KeyVoiceCompanionApp(app: KeyVoiceApp) {
                 )
 
                 1 -> ModelsTab(
+                    settings = settings,
+                    onUpdate = { transform ->
+                        scope.launch {
+                            app.settingsRepository.update(transform)
+                            app.llmEngine.unloadPolishLlm()
+                        }
+                    },
                     modelStates = modelStates,
                     legacySenseVoiceSizeBytes = legacySenseVoiceSizeBytes,
-                    onDownload = { id ->
-                        scope.launch { app.modelManager.downloadModel(id) }
+                    onDownload = { id -> app.installModel(id) },
+                    onImport = { id, uri ->
+                        app.installModel(id) { checkNotNull(app.contentResolver.openInputStream(uri)) }
                     },
                     onDelete = { id ->
                         scope.launch {
                             when (id) {
-                                ModelId.MOONSHINE_BASE_JA, ModelId.SILERO_VAD -> app.asrEngine.release()
+                                ModelId.PARAKEET, ModelId.NEMOTRON, ModelId.MOONSHINE_BASE_JA, ModelId.SILERO_VAD -> app.asrEngine.release()
                                 ModelId.ZENZ_V31_XSMALL -> app.llmEngine.unloadZenz()
-                                ModelId.QWEN25_05B_INSTRUCT -> app.llmEngine.unloadPolishLlm()
+                                ModelId.LFM_JP, ModelId.QWEN25_05B_INSTRUCT -> app.llmEngine.unloadPolishLlm()
                             }
                             app.modelManager.deleteModel(id)
+                            app.settingsRepository.update {
+                                it.copy(
+                                    asr = it.asr?.takeUnless { model -> model == id },
+                                    polish = if (it.polish.model == id) PolishMode.RAW else it.polish,
+                                    preview = it.preview && id != ModelId.NEMOTRON,
+                                )
+                            }
                         }
                     },
                     onDeleteLegacySenseVoice = {
                         scope.launch {
                             app.modelManager.deleteLegacySenseVoice()
-                        }
-                    },
-                    onDownloadRecommendedVoicePack = {
-                        scope.launch {
-                            if (modelStates[ModelId.MOONSHINE_BASE_JA] !is ModelDownloadState.Installed) {
-                                app.modelManager.downloadModel(ModelId.MOONSHINE_BASE_JA)
-                            }
-                            if (modelStates[ModelId.SILERO_VAD] !is ModelDownloadState.Installed) {
-                                app.modelManager.downloadModel(ModelId.SILERO_VAD)
-                            }
                         }
                     },
                 )
@@ -285,7 +291,7 @@ private fun HomeAndTestTab(
 ) {
     var testText by remember { mutableStateOf("") }
     var passwordTestText by remember { mutableStateOf("") }
-    val asrInstalled = modelStates[ModelId.MOONSHINE_BASE_JA] is ModelDownloadState.Installed
+    val asrInstalled = modelStates.any { it.key.isAsr && it.value is ModelDownloadState.Installed }
 
     Column(
         modifier = Modifier
@@ -327,7 +333,7 @@ private fun HomeAndTestTab(
                     onClick = onRequestMic,
                 )
                 SetupCheckRow(
-                    title = "4. ローカル音声モデル（Moonshine Base JA）導入",
+                    title = "4. 音声認識モデルを1つ導入",
                     done = asrInstalled,
                     actionLabel = if (asrInstalled) "導入済み" else "モデル管理へ",
                     onClick = onGoToModels,
@@ -427,9 +433,11 @@ private fun ModelsTab(
     modelStates: Map<ModelId, ModelDownloadState>,
     legacySenseVoiceSizeBytes: Long,
     onDownload: (ModelId) -> Unit,
+    onImport: (ModelId, android.net.Uri) -> Unit,
     onDelete: (ModelId) -> Unit,
     onDeleteLegacySenseVoice: () -> Unit,
-    onDownloadRecommendedVoicePack: () -> Unit,
+    settings: KeyVoiceSettings,
+    onUpdate: ((KeyVoiceSettings) -> KeyVoiceSettings) -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -446,22 +454,49 @@ private fun ModelsTab(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                fun installed(model: ModelId) = modelStates[model] is ModelDownloadState.Installed
+                val plan = settings.recognitionPlan(::installed)
+                Text("音声入力の構成", fontWeight = FontWeight.Bold, fontSize = 17.sp)
                 Text(
-                    text = "完全オフライン音声入力スタートパック",
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 15.sp,
+                    "まずは Parakeet JA 単体で試せます。下の一覧から追加すると選択肢が増えます。変更は次の録音から反映されます。",
+                    fontSize = 13.sp, color = Color(0xFFBFDBFE),
                 )
-                Text(
-                    text = "Moonshine Base JA (quantized) と Silero VAD v5（合計約137MB）を端末内に導入すると、日本語特化・通信ゼロの音声入力が使えます。",
-                    fontSize = 12.sp,
-                    color = Color(0xFFBFDBFE),
-                )
-                Button(onClick = onDownloadRecommendedVoicePack) {
-                    Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("音声おすすめセットを導入")
+                Text("確定に使うモデル", fontWeight = FontWeight.Bold)
+                if (plan == null) Text("音声認識モデルが未導入です", fontSize = 13.sp)
+                ModelId.entries.filter { it.isAsr && installed(it) }.forEach { model ->
+                    VoiceChoice(model.displayName, plan?.model == model) {
+                        onUpdate { it.copy(asr = model, preview = false) }
+                    }
                 }
+                if (plan != null && plan.model != ModelId.NEMOTRON && installed(ModelId.NEMOTRON)) {
+                    SwitchRow(
+                        title = "Nemotron で途中表示",
+                        subtitle = "録音終了時に選択したモデルで確定。2モデル分のメモリを使います。",
+                        checked = plan.preview,
+                        onCheckedChange = { value -> onUpdate { it.copy(preview = value) } },
+                    )
+                }
+                if (plan != null && plan.model != ModelId.NEMOTRON && installed(ModelId.SILERO_VAD)) {
+                    SwitchRow(
+                        title = "Silero VAD で発話を区切る",
+                        subtitle = "短い発話が抜ける場合はオフにして比較できます。",
+                        checked = plan.useVad,
+                        onCheckedChange = { value -> onUpdate { it.copy(useVad = value) } },
+                    )
+                }
+                HorizontalDivider()
+                Text("認識後の整形", fontWeight = FontWeight.Bold)
+                PolishMode.entries.filter { it.model == null || installed(it.model) }.forEach { mode ->
+                    VoiceChoice(mode.label, settings.polish == mode) {
+                        onUpdate { it.copy(polish = mode) }
+                    }
+                }
+                Text("ルールで余分な空白・フィラーを削除。LLM はさらに句読点の追加だけを許可します。", fontSize = 12.sp)
             }
+        }
+
+        if (settings.recognitionPlan { modelStates[it] is ModelDownloadState.Installed } != null) {
+            VoiceComparison(settings.memoryPolicy)
         }
 
         if (legacySenseVoiceSizeBytes > 0L) {
@@ -483,7 +518,7 @@ private fun ModelsTab(
                         color = Color(0xFFFDE68A),
                     )
                     Text(
-                        text = "日本語特化の Moonshine Base JA への切り替えにより不要になります（約 ${legacyMb} MB）。削除して端末容量を解放できます。",
+                        text = "旧バージョンの音声認識ファイルは不要です（約 ${legacyMb} MB）。削除して端末容量を解放できます。",
                         fontSize = 12.sp,
                         color = Color(0xFFFCD34D),
                     )
@@ -500,9 +535,21 @@ private fun ModelsTab(
                 model = model,
                 state = state,
                 onDownload = { onDownload(model) },
+                onImport = { onImport(model, it) },
                 onDelete = { onDelete(model) },
             )
         }
+    }
+}
+
+@Composable
+private fun VoiceChoice(label: String, selected: Boolean, onSelect: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onSelect),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected, onClick = null)
+        Text(label, modifier = Modifier.padding(12.dp), fontSize = 14.sp)
     }
 }
 
@@ -511,6 +558,7 @@ private fun ModelCard(
     model: ModelId,
     state: ModelDownloadState,
     onDownload: () -> Unit,
+    onImport: (android.net.Uri) -> Unit,
     onDelete: () -> Unit,
 ) {
     Card(
@@ -609,6 +657,14 @@ private fun ModelCard(
                     }
                 }
             }
+            if (model.sha256 != null && (state is ModelDownloadState.NotInstalled || state is ModelDownloadState.Error)) {
+                val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+                    if (uri != null) onImport(uri)
+                }
+                OutlinedButton(onClick = { picker.launch(arrayOf("*/*")) }) {
+                    Text(if (model.isArchiveTarBz2) "配布ファイルから導入 (.tar.bz2)" else "配布ファイルから導入 (.gguf)")
+                }
+            }
         }
     }
 }
@@ -650,13 +706,6 @@ private fun SettingsTab(
                     subtitle = "文脈を考慮した変換候補を非同期でマージ（AIバッジ）",
                     checked = settings.enableZenzLlm,
                     onCheckedChange = { v -> onUpdate { it.copy(enableZenzLlm = v) } },
-                )
-                HorizontalDivider(color = Color(0xFF334155))
-                SwitchRow(
-                    title = "ローカルLLM音声テキスト整形",
-                    subtitle = "フィラー除去・句読点付与・誤字補正（未導入時はルール整形）",
-                    checked = settings.enableVoiceLlmPolish,
-                    onCheckedChange = { v -> onUpdate { it.copy(enableVoiceLlmPolish = v) } },
                 )
                 HorizontalDivider(color = Color(0xFF334155))
                 SwitchRow(
@@ -832,5 +881,5 @@ private fun isKeyVoiceEnabled(context: Context): Boolean {
 
 private fun isKeyVoiceSelected(context: Context): Boolean {
     val current = Settings.Secure.getString(context.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
-    return current?.startsWith(context.packageName) == true
+    return current?.substringBefore('/') == context.packageName
 }

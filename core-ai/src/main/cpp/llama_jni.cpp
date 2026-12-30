@@ -80,7 +80,7 @@ Java_com_keyvoice_ai_llm_LlamaNative_nativeLoadModel(
 
     llama_context_params cparams = llama_context_default_params();
     cparams.n_ctx = static_cast<uint32_t>(session->n_ctx);
-    cparams.n_batch = static_cast<uint32_t>(std::min(session->n_ctx, 256));
+    cparams.n_batch = cparams.n_ctx;
     cparams.n_threads = nThreads > 0 ? nThreads : 4;
     cparams.n_threads_batch = cparams.n_threads;
 
