@@ -16,7 +16,7 @@ internal class EditorHistory {
     }
     fun forget() { changes.removeLastOrNull() }
     fun matches(ic: EditorConnection, text: String): Boolean =
-        expected != null && ic.snapshot()?.let { it.cursor == expected && it.before(text.length) == text } == true
+        expected != null && ic.snapshot(text.length, 0)?.let { it.cursor == expected && it.before(text.length) == text } == true
 
     private fun record(change: Change) {
         changes.addLast(change)
@@ -26,7 +26,7 @@ internal class EditorHistory {
     // 空になった未確定文も、直前の確定操作より先に取り消せるよう同じ履歴に積む。
     fun recordDeletion(ic: EditorConnection, restore: () -> Unit) {
         val end = expected ?: return reset()
-        val snapshot = ic.snapshot() ?: return reset()
+        val snapshot = ic.snapshot(24, 24) ?: return reset()
         if (snapshot.cursor != end) return reset()
         val left = snapshot.before(24)
         val right = snapshot.after(24)
@@ -34,7 +34,7 @@ internal class EditorHistory {
     }
 
     fun apply(ic: EditorConnection, deleted: Int, inserted: String, track: Boolean = true,
-              snapshot: EditorConnection.Snapshot? = if (track && (composingStart == null || deleted > 0)) ic.snapshot() else null) {
+              snapshot: EditorConnection.Snapshot? = if (track && (composingStart == null || deleted > 0)) ic.snapshot(deleted + 24, 0) else null) {
         val pos = if (track) (if (deleted > 0) snapshot?.cursor else composingStart ?: snapshot?.cursor) else null
         val before = snapshot?.before(deleted + 24)
         val old = before?.takeLast(deleted).orEmpty()
@@ -50,16 +50,17 @@ internal class EditorHistory {
         composingStart = null
         expected = end
         if (end == null || inserted.length + deleted > 4096) return reset()
-        val around = ic.getTextBeforeCursor(inserted.length + 24, 0)?.toString() ?: return reset()
+        val after = ic.snapshot(inserted.length + 24, 24) ?: return reset()
+        val around = after.before(inserted.length + 24)
         if (!around.endsWith(inserted)) return reset()
-        val right = ic.getTextAfterCursor(24, 0)?.toString() ?: return reset()
+        val right = after.after(24)
         record(Change(end, old, inserted, around.dropLast(inserted.length), right))
     }
 
     fun undo(ic: EditorConnection) {
         val change = changes.lastOrNull() ?: return
         val text = change.left + change.inserted
-        val snapshot = ic.snapshot() ?: return reset()
+        val snapshot = ic.snapshot(text.length, 24) ?: return reset()
         if (snapshot.cursor != change.end || snapshot.before(text.length) != text ||
             snapshot.after(24) != change.right) return reset()
         changes.removeLast()

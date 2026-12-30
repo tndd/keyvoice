@@ -455,7 +455,7 @@ class KeyVoiceImeService :
     private fun restoreComposition(): Boolean {
         val ic = editor ?: return false
         val (text, offset) = controller.composingRegion()
-        val snapshot = ic.snapshot() ?: return false
+        val snapshot = ic.snapshot(offset, text.length - offset) ?: return false
         val cursor = snapshot.cursor
         val start = cursor - offset
         if (start < 0 || text.isEmpty() || snapshot.before(offset) != text.take(offset) ||
@@ -616,7 +616,7 @@ class KeyVoiceImeService :
 
         override fun deleteBackward() {
             val ic = editor ?: return
-            val data = if (controller.uiState.value.isPasswordField) null else ic.snapshot()
+            val data = if (controller.uiState.value.isPasswordField) null else ic.snapshot(256, 0)
             if (data == null) {
                 history.reset()
                 ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
@@ -671,7 +671,8 @@ class KeyVoiceImeService :
 
         private fun relocate(delta: Int, vertical: Boolean) {
             val ic = editor ?: return
-            val data = if (controller.uiState.value.isPasswordField) null else ic.snapshot()
+            val radius = if (vertical) 2048 else 256
+            val data = if (controller.uiState.value.isPasswordField) null else ic.snapshot(radius, radius)
             if (data != null) {
                 var pos = data.position
                 if (vertical) pos = lineTarget(data.text, pos, delta)

@@ -196,6 +196,13 @@ class KeyboardProbeTest {
 
     @Test fun latency() = probe {
         check(app.llmEngine.isZenzAvailable())
+        // 初回JIT・描画・入力経路のウォームアップを先頭条件の計測から分離する。
+        runBlocking { app.settingsRepository.update { it.copy(enableZenzLlm = false) } }
+        launch("かな")
+        val warmKey = key("か")
+        repeat(5) { touch(warmKey) }
+        expect(7, true)
+        Thread.sleep(300)
         for (size in listOf(20, 5000)) for (ai in listOf(false, true)) {
             runBlocking { app.settingsRepository.update { it.copy(enableZenzLlm = ai) } }
             launch("かな".repeat(size / 2))

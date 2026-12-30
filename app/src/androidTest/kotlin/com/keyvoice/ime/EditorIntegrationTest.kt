@@ -100,6 +100,11 @@ class EditorIntegrationTest {
             var reads = 0
             var fail = false
             val ic = EditorConnection(object : InputConnectionWrapper(edit.onCreateInputConnection(EditorInfo()), false) {
+                override fun getSurroundingText(beforeLength: Int, afterLength: Int, flags: Int): SurroundingText? {
+                    reads++
+                    if (fail) return null
+                    return super.getSurroundingText(beforeLength, afterLength, flags)
+                }
                 override fun getExtractedText(request: ExtractedTextRequest, flags: Int): ExtractedText? {
                     reads++
                     if (fail) return null
@@ -121,17 +126,34 @@ class EditorIntegrationTest {
             assertEquals(3, reads)
 
             // partialStartOffset == 0 も部分取得として拒否する。
-            val partial = EditorConnection(object : InputConnectionWrapper(edit.onCreateInputConnection(EditorInfo()), false) {
-                override fun getExtractedText(request: ExtractedTextRequest, flags: Int) = ExtractedText().apply {
+            assertEquals(
+                null,
+                EditorConnection.fromExtracted(ExtractedText().apply {
                     text = "ab"
                     startOffset = 0
                     selectionStart = 2
                     selectionEnd = 2
                     partialStartOffset = 0
                     partialEndOffset = 2
-                }
-            })
-            assertEquals(null, partial.snapshot())
+                }),
+            )
+
+            // 長文でも cursor() は周辺文字をコピーせず位置だけ取得する。
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                edit.setText("あ".repeat(500))
+                edit.setSelection(500)
+                var copied = -1
+                val bounded = EditorConnection(object : InputConnectionWrapper(edit.onCreateInputConnection(EditorInfo()), false) {
+                    override fun getSurroundingText(beforeLength: Int, afterLength: Int, flags: Int): SurroundingText? {
+                        copied = beforeLength + afterLength
+                        return super.getSurroundingText(beforeLength, afterLength, flags)
+                    }
+                    override fun getExtractedText(request: ExtractedTextRequest, flags: Int): ExtractedText? =
+                        error("full text IPC")
+                })
+                assertEquals(500, bounded.cursor())
+                assertEquals(0, copied)
+            }
 
             // composingStart が残っていても deleted > 0 の編集を握りつぶさない。
             edit.setText("abcd")
