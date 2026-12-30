@@ -273,6 +273,20 @@ class KeyVoiceImeService :
                         }
                         startActivity(intent)
                     },
+                    onUpdateKeyboardHeightPercent = { percent ->
+                        val clamped = com.keyvoice.ime.data.KeyboardHeightLevel.clampPercent(percent)
+                        val nearestPreset = com.keyvoice.ime.data.KeyboardHeightLevel.entries
+                            .minByOrNull { kotlin.math.abs(it.percent - clamped) }
+                            ?: com.keyvoice.ime.data.KeyboardHeightLevel.STANDARD
+                        serviceScope.launch {
+                            app.settingsRepository.update {
+                                it.copy(
+                                    keyboardHeight = nearestPreset,
+                                    keyboardHeightPercent = clamped,
+                                )
+                            }
+                        }
+                    },
                 )
             }
         }

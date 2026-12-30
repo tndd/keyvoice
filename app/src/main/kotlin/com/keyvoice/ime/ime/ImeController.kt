@@ -71,7 +71,7 @@ class ImeController(
         _uiState.update { state ->
             state.copy(
                 wideLayoutMode = settings.wideLayout,
-                keyboardHeightScale = settings.keyboardHeight.scale,
+                keyboardHeightScale = settings.keyboardHeightScale,
                 isLiveConversionEnabled = settings.enableLiveConversion && !state.isPasswordField,
                 isEnglishSwipeEnabled = settings.enableEnglishSwipe && !state.isPasswordField,
                 isJapaneseSwipeEnabled = settings.enableJapaneseSwipe && !state.isPasswordField,

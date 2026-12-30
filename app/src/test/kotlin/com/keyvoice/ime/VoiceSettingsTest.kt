@@ -35,4 +35,12 @@ class VoiceSettingsTest {
             settings.recognitionPlan { it == ModelId.NEMOTRON },
         )
     }
+
+    @Test
+    fun keyboardHeightPercentClampsAndMapsToScale() {
+        assertEquals(1.0f, KeyVoiceSettings().keyboardHeightScale, 0.001f)
+        assertEquals(1.13f, KeyVoiceSettings(keyboardHeightPercent = 113).keyboardHeightScale, 0.001f)
+        assertEquals(0.75f, KeyVoiceSettings(keyboardHeightPercent = 10).keyboardHeightScale, 0.001f)
+        assertEquals(1.35f, KeyVoiceSettings(keyboardHeightPercent = 200).keyboardHeightScale, 0.001f)
+    }
 }

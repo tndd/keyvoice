@@ -3,6 +3,7 @@ package com.keyvoice.ime.data
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.keyvoice.ai.asr.MemoryPolicy
@@ -33,6 +34,7 @@ class SettingsRepository(private val context: Context) {
         val DEFAULT_LAYOUT = stringPreferencesKey("default_layout")
         val WIDE_LAYOUT = stringPreferencesKey("wide_layout")
         val KEYBOARD_HEIGHT = stringPreferencesKey("keyboard_height")
+        val KEYBOARD_HEIGHT_PERCENT = intPreferencesKey("keyboard_height_percent")
         val START_IN_VOICE_MODE = booleanPreferencesKey("start_in_voice_mode")
         val HAPTIC_FEEDBACK = booleanPreferencesKey("haptic_feedback")
         val USER_HISTORY = stringPreferencesKey("user_history_tsv")
@@ -40,8 +42,14 @@ class SettingsRepository(private val context: Context) {
 
     val settingsFlow: Flow<KeyVoiceSettings> = context.keyVoiceDataStore.data.map(::readSettings)
 
-    private fun readSettings(prefs: androidx.datastore.preferences.core.Preferences) =
-        KeyVoiceSettings(
+    private fun readSettings(prefs: androidx.datastore.preferences.core.Preferences): KeyVoiceSettings {
+        val legacyHeight = prefs[Keys.KEYBOARD_HEIGHT]
+            ?.let { runCatching { KeyboardHeightLevel.valueOf(it) }.getOrNull() }
+            ?: KeyboardHeightLevel.STANDARD
+        val heightPercent = KeyboardHeightLevel.clampPercent(
+            prefs[Keys.KEYBOARD_HEIGHT_PERCENT] ?: legacyHeight.percent
+        )
+        return KeyVoiceSettings(
             enableLiveConversion = prefs[Keys.ENABLE_LIVE_CONVERSION] ?: false,
             enableFuzzyTyping = prefs[Keys.ENABLE_FUZZY] ?: true,
             enableZenzLlm = prefs[Keys.ENABLE_ZENZ_LLM] ?: true,
@@ -66,12 +74,12 @@ class SettingsRepository(private val context: Context) {
             wideLayout = prefs[Keys.WIDE_LAYOUT]
                 ?.let { runCatching { WideLayoutMode.valueOf(it) }.getOrNull() }
                 ?: WideLayoutMode.FLICK_WITH_VOICE_DOCK,
-            keyboardHeight = prefs[Keys.KEYBOARD_HEIGHT]
-                ?.let { runCatching { KeyboardHeightLevel.valueOf(it) }.getOrNull() }
-                ?: KeyboardHeightLevel.STANDARD,
+            keyboardHeight = legacyHeight,
+            keyboardHeightPercent = heightPercent,
             startInVoiceMode = prefs[Keys.START_IN_VOICE_MODE] ?: false,
             hapticFeedback = prefs[Keys.HAPTIC_FEEDBACK] ?: true,
         )
+    }
 
     suspend fun update(transform: (KeyVoiceSettings) -> KeyVoiceSettings) {
         context.keyVoiceDataStore.edit { prefs ->
@@ -91,6 +99,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.DEFAULT_LAYOUT] = updated.defaultLayout.name
             prefs[Keys.WIDE_LAYOUT] = updated.wideLayout.name
             prefs[Keys.KEYBOARD_HEIGHT] = updated.keyboardHeight.name
+            prefs[Keys.KEYBOARD_HEIGHT_PERCENT] = KeyboardHeightLevel.clampPercent(updated.keyboardHeightPercent)
             prefs[Keys.START_IN_VOICE_MODE] = updated.startInVoiceMode
             prefs[Keys.HAPTIC_FEEDBACK] = updated.hapticFeedback
         }

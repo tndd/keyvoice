@@ -3,6 +3,7 @@ package com.keyvoice.ime.ime.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Height
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.HorizontalDivider
@@ -33,6 +35,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -41,6 +44,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -50,12 +55,14 @@ import com.keyvoice.ai.asr.VoiceSessionState
 import com.keyvoice.converter.Candidate
 import com.keyvoice.converter.CandidateSource
 import com.keyvoice.converter.SwipePoint
+import com.keyvoice.ime.data.KeyboardHeightLevel
 import com.keyvoice.ime.data.KeyboardLayoutMode
 import com.keyvoice.ime.data.WideLayoutMode
 import com.keyvoice.ime.ime.ImeUiState
 import com.keyvoice.ime.ime.InputMode
 import com.keyvoice.ime.ime.LastVoiceInsert
 import com.keyvoice.ime.ime.SelectionReconvertState
+import kotlin.math.roundToInt
 
 /**
  * KeyVoice IME のルートコンポーザブル。
@@ -95,11 +102,27 @@ fun KeyVoiceImeRoot(
     onDismissLastVoice: () -> Unit,
     onSwitchToNextIme: () -> Unit,
     onOpenSettings: () -> Unit,
+    onUpdateKeyboardHeightPercent: (Int) -> Unit = {},
 ) {
     KeyVoiceImeTheme(darkTheme = darkTheme) {
         val colors = KeyVoiceColors
         var showQuickMenu by remember { mutableStateOf(false) }
-        val voiceHeight = (242f * state.keyboardHeightScale).dp
+        var showHeightAdjustBar by remember { mutableStateOf(false) }
+        var draftHeightPercent by remember {
+            mutableFloatStateOf((state.keyboardHeightScale * 100f).roundToInt().toFloat())
+        }
+        LaunchedEffect(state.keyboardHeightScale, showHeightAdjustBar) {
+            if (!showHeightAdjustBar) {
+                draftHeightPercent = (state.keyboardHeightScale * 100f).roundToInt().toFloat()
+            }
+        }
+        val activeHeightPercent = if (showHeightAdjustBar) {
+            KeyboardHeightLevel.clampPercent(draftHeightPercent.roundToInt())
+        } else {
+            KeyboardHeightLevel.clampPercent((state.keyboardHeightScale * 100f).roundToInt())
+        }
+        val activeHeightScale = activeHeightPercent / 100f
+        val voiceHeight = (242f * activeHeightScale).dp
 
         Box(
             modifier = Modifier
@@ -118,6 +141,32 @@ fun KeyVoiceImeRoot(
                     val showPostVoiceStrip = !showCandidateStrip && !showSelectionStrip && state.lastVoiceInsert != null
 
                     when {
+                        showHeightAdjustBar -> {
+                            ImeHeightAdjustStrip(
+                                currentPercent = activeHeightPercent,
+                                onDragDeltaPercent = { delta ->
+                                    draftHeightPercent = (draftHeightPercent + delta).coerceIn(
+                                        KeyboardHeightLevel.MIN_PERCENT.toFloat(),
+                                        KeyboardHeightLevel.MAX_PERCENT.toFloat(),
+                                    )
+                                },
+                                onDragFinished = {
+                                    onUpdateKeyboardHeightPercent(
+                                        KeyboardHeightLevel.clampPercent(draftHeightPercent.roundToInt()),
+                                    )
+                                },
+                                onResetStandard = {
+                                    draftHeightPercent = KeyboardHeightLevel.DEFAULT_PERCENT.toFloat()
+                                    onUpdateKeyboardHeightPercent(KeyboardHeightLevel.DEFAULT_PERCENT)
+                                },
+                                onDone = {
+                                    onUpdateKeyboardHeightPercent(
+                                        KeyboardHeightLevel.clampPercent(draftHeightPercent.roundToInt()),
+                                    )
+                                    showHeightAdjustBar = false
+                                },
+                            )
+                        }
                         showCandidateStrip -> {
                             OnDemandCandidateStrip(
                                 state = state,
@@ -175,7 +224,7 @@ fun KeyVoiceImeRoot(
                     state.isWideScreen &&
                         state.wideLayoutMode == WideLayoutMode.FLICK_WITH_VOICE_DOCK &&
                         state.layoutMode == KeyboardLayoutMode.FLICK_12KEY -> {
-                        val dockHeight = (244f * state.keyboardHeightScale).dp
+                        val dockHeight = (244f * activeHeightScale).dp
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -183,7 +232,7 @@ fun KeyVoiceImeRoot(
                         ) {
                             FlickKeyboard(
                                 hasComposing = state.hasComposing,
-                                heightScale = state.keyboardHeightScale,
+                                heightScale = activeHeightScale,
                                 japaneseSwipeEnabled = state.isJapaneseSwipeEnabled,
                                 onFlickChar = onFlickChar,
                                 onJapaneseSwipe = onJapaneseSwipe,
@@ -236,7 +285,7 @@ fun KeyVoiceImeRoot(
                     state.layoutMode == KeyboardLayoutMode.FLICK_12KEY -> {
                         FlickKeyboard(
                             hasComposing = state.hasComposing,
-                            heightScale = state.keyboardHeightScale,
+                            heightScale = activeHeightScale,
                             japaneseSwipeEnabled = state.isJapaneseSwipeEnabled,
                             onFlickChar = onFlickChar,
                             onJapaneseSwipe = onJapaneseSwipe,
@@ -257,7 +306,7 @@ fun KeyVoiceImeRoot(
                     state.layoutMode == KeyboardLayoutMode.NUMPAD ||
                         state.layoutMode == KeyboardLayoutMode.SYMBOLS -> {
                         NumpadKeyboard(
-                            heightScale = state.keyboardHeightScale,
+                            heightScale = activeHeightScale,
                             onDirectText = onDirectText,
                             onBackspace = onBackspace,
                             onMoveCursor = onMoveCursor,
@@ -277,7 +326,7 @@ fun KeyVoiceImeRoot(
                             splitMode = useSplit,
                             shiftActive = state.shiftActive,
                             hasComposing = state.hasComposing,
-                            heightScale = state.keyboardHeightScale,
+                            heightScale = activeHeightScale,
                             englishSwipeEnabled = state.isEnglishSwipeEnabled,
                             onQwertyChar = onQwertyChar,
                             onEnglishSwipe = onEnglishSwipe,
@@ -314,6 +363,11 @@ fun KeyVoiceImeRoot(
                             showQuickMenu = false
                             onSwitchLayout(layout)
                         },
+                        onStartHeightAdjust = {
+                            showQuickMenu = false
+                            draftHeightPercent = (state.keyboardHeightScale * 100f).roundToInt().toFloat()
+                            showHeightAdjustBar = true
+                        },
                         onSwitchToNextIme = {
                             showQuickMenu = false
                             onSwitchToNextIme()
@@ -328,6 +382,82 @@ fun KeyVoiceImeRoot(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ImeHeightAdjustStrip(
+    currentPercent: Int,
+    onDragDeltaPercent: (Float) -> Unit,
+    onDragFinished: () -> Unit,
+    onResetStandard: () -> Unit,
+    onDone: () -> Unit,
+) {
+    val colors = KeyVoiceColors
+    val density = LocalDensity.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(42.dp)
+            .background(colors.primaryContainer)
+            .pointerInput(Unit) {
+                detectVerticalDragGestures(
+                    onDragEnd = { onDragFinished() },
+                    onDragCancel = { onDragFinished() },
+                    onVerticalDrag = { change, dragAmountPx ->
+                        change.consume()
+                        val dragDp = with(density) { dragAmountPx.toDp().value }
+                        onDragDeltaPercent((-dragDp / 246f) * 100f)
+                    },
+                )
+            }
+            .padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .width(26.dp)
+                .height(4.dp)
+                .clip(CircleShape)
+                .background(colors.primaryAccent.copy(alpha = 0.7f)),
+        )
+        Text(
+            text = "↕ 高さ $currentPercent%",
+            color = colors.primaryAccent,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            modifier = Modifier.weight(1f),
+        )
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(7.dp))
+                .background(colors.popupSurface)
+                .clickable(onClick = onResetStandard)
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+        ) {
+            Text(
+                text = "標準",
+                color = colors.textSecondary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+            )
+        }
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(7.dp))
+                .background(colors.primaryAccent)
+                .clickable(onClick = onDone)
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+        ) {
+            Text(
+                text = "完了",
+                color = colors.onPrimaryAccent,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+            )
         }
     }
 }
@@ -669,6 +799,7 @@ private fun CandidateChip(
 private fun QuickLayoutMenuPopover(
     currentLayout: KeyboardLayoutMode,
     onSelectLayout: (KeyboardLayoutMode) -> Unit,
+    onStartHeightAdjust: () -> Unit,
     onSwitchToNextIme: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
@@ -719,6 +850,23 @@ private fun QuickLayoutMenuPopover(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(8.dp))
+                .clickable(onClick = onStartHeightAdjust)
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Height,
+                contentDescription = "高さ調整",
+                tint = colors.primaryAccent,
+                modifier = Modifier.size(15.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text("高さを調整", color = colors.primaryAccent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
                 .clickable(onClick = onSwitchToNextIme)
                 .padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -747,7 +895,7 @@ private fun QuickLayoutMenuPopover(
                 modifier = Modifier.size(15.dp),
             )
             Spacer(Modifier.width(8.dp))
-            Text("設定・高さ調整", color = colors.textSecondary, fontSize = 12.sp)
+            Text("設定", color = colors.textSecondary, fontSize = 12.sp)
         }
     }
 }
