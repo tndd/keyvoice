@@ -477,4 +477,20 @@ class ImeControllerTest {
         controller.onSelectCandidate(candidate)
         assertEquals(candidate.text + "g", bridge.committed.toString() + bridge.composing)
     }
+
+    @Test
+    fun punctuationKeepsReadingEditable() = runTest {
+        val bridge = FakeBridge()
+        val controller = ImeController(converter = KanaKanjiConverter(TrieDictionary.loadBundled()), scope = this)
+        controller.editorBridge = bridge
+        controller.applySettings(KeyVoiceSettings(enableLiveConversion = false))
+        "きょう".forEach(controller::onFlickChar)
+        controller.onDirectText("、")
+        controller.onFlickChar('は')
+        assertEquals("きょう、は", bridge.composing)
+        controller.onBackspace()
+        controller.onBackspace()
+        assertEquals("きょう", bridge.composing)
+        assertTrue(bridge.committed.isEmpty())
+    }
 }

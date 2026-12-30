@@ -382,6 +382,13 @@ class ImeController(
         clearSelectionReconvert()
         clearSwipeState()
         val state = _uiState.value
+        if (state.hasComposing && !state.isPasswordField && !state.isCandidateCycling &&
+            text.length == 1 && text[0] in "、。？！…"
+        ) {
+            val tail = if (state.pendingRomaji == "n") "ん" else state.pendingRomaji
+            updateComposingAndConvert(state.composingKana + tail + text, "", "")
+            return
+        }
         if (state.hasComposing) {
             commitCurrentComposing(explicitCommit = state.isCandidateCycling || state.userCycledCandidate)
         }

@@ -338,7 +338,12 @@ private fun KeyboardHeightAdjuster(
             val previewPad = (6f * widthRatio).dp
             val previewStripHeight = (TOP_STRIP_HEIGHT_DP * widthRatio).dp
 
-            Column(modifier = Modifier.fillMaxWidth()) {
+            val maxRows = (SCALABLE_KEYS_HEIGHT_DP * maxPct / 100f * widthRatio).dp
+            Column(
+                modifier = Modifier.fillMaxWidth()
+                    .height(maxRows + previewPad * 5 + previewStripHeight.coerceAtLeast(32.dp)),
+                verticalArrangement = Arrangement.Bottom,
+            ) {
                 // ドラッグハンドル（ここを摘んで上下に動かす）
                 Column(
                     modifier = Modifier
