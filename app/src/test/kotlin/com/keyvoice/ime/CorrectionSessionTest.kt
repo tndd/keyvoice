@@ -34,6 +34,10 @@ class CorrectionSessionTest {
     }
     private val converter = KanaKanjiConverter(dict)
 
+    @Test fun homophonesKeepSurroundingWords() {
+        assertEquals(listOf("会議の資料"), CorrectionText(dict).homophones("会議の試料"))
+    }
+
     @Test fun commandsOnlyReplaceUniqueMatch() {
         assertEquals("明日4時", CorrectionText.replaceByCommand("明日3時", "3時じゃなくて4時。"))
         assertEquals("佐藤さん", CorrectionText.replaceByCommand("田中さん", "田中を佐藤に変更"))

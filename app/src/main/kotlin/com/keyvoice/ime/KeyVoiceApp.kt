@@ -4,6 +4,7 @@ import android.app.Application
 import com.keyvoice.ai.asr.SherpaOnnxAsrEngine
 import com.keyvoice.ai.asr.VoiceConfiguration
 import com.keyvoice.ai.asr.VoiceSessionController
+import com.keyvoice.ime.ime.CorrectionText
 import com.keyvoice.ai.llm.LocalLlmEngine
 import com.keyvoice.ai.llm.SpeechContext
 import com.keyvoice.ai.llm.PolishResult
@@ -97,7 +98,15 @@ class KeyVoiceApp : Application() {
             }
             VoiceConfiguration(
                 plan = plan,
-                explicitPolish = { raw, alt -> polishVoiceOnDemand(raw, context(raw, alt)) },
+                variants = { raw, alt ->
+                    val model = resolveOnDemandPolishModel(
+                        if (settings.polish == PolishMode.RULES) PolishMode.RAW else settings.polish
+                    )
+                    val hints = context(raw, alt)
+                    val generated = model?.let { llmEngine.speechVariants(raw, it, hints) }.orEmpty()
+                    val local = if (generated.size < 3) CorrectionText(converter.dictionary).homophones(raw) else emptyList()
+                    LocalLlmEngine.distinctSpeechVariants(raw, generated + alt + local)
+                },
                 autoPolish = settings.polish != PolishMode.RAW,
             ) { raw, alt ->
                 when (settings.polish) {

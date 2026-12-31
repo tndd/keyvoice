@@ -26,6 +26,25 @@ internal class CorrectionText(private val dict: TrieDictionary) {
     fun reading(text: String): String =
         dict.readings(text).firstOrNull() ?: KanaUtils.katakanaToHiragana(text)
 
+    // 原文の一箇所だけを同じ読みの語に置換する。助詞や単音の候補は増やさない。
+    fun homophones(text: String): List<String> {
+        val results = linkedSetOf<String>()
+        var start = 0
+        for (part in split(text)) {
+            val end = start + part.length
+            val sound = reading(part)
+            if (sound.length >= 2) {
+                for (entry in dict.exactMatch(sound).sortedBy { it.cost }) {
+                    if (entry.surface == part || entry.surface == sound) continue
+                    results.add(text.replaceRange(start, end, entry.surface))
+                    if (results.size == 6) return results.toList()
+                }
+            }
+            start = end
+        }
+        return results.toList()
+    }
+
     fun context(raw: String, alternate: String, before: String, after: String): SpeechContext {
         val sounds = listOf(raw, alternate).map { KanaUtils.katakanaToHiragana(it).replace(" ", "") }
         val base = sounds.map(KanaUtils::toBaseKana)

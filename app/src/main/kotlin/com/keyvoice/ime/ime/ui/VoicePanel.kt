@@ -6,6 +6,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -63,6 +64,7 @@ fun VoicePanel(
     isDockMode: Boolean = false,
     onStartVoice: () -> Unit,
     onStopVoice: () -> Unit,
+    onReviewVoice: (() -> Unit)?,
     onStopVoiceAndPolish: () -> Unit,
     onCancelVoice: () -> Unit,
     onTogglePolishLastVoice: () -> Unit,
@@ -73,6 +75,10 @@ fun VoicePanel(
     modifier: Modifier = Modifier,
 ) {
     val colors = KeyVoiceColors
+    if (voiceState is VoiceSessionState.Review) {
+        TranscriptReview(voiceState, onCancelVoice, modifier)
+        return
+    }
     val isListening = voiceState is VoiceSessionState.Listening
     val isBusy = voiceState is VoiceSessionState.LoadingModel || voiceState is VoiceSessionState.Processing
 
@@ -92,6 +98,7 @@ fun VoicePanel(
             Box(
                 modifier = Modifier
                     .clip(CircleShape)
+                    .weight(1f, fill = false)
                     .background(colors.voiceCard)
                     .padding(horizontal = 10.dp, vertical = 4.dp),
             ) {
@@ -109,7 +116,10 @@ fun VoicePanel(
                 )
             }
 
-            if (!isListening && !isBusy) {
+            if (isListening && onReviewVoice != null) {
+                CompactVoicePill("停止して確認", Icons.Rounded.Stop, colors.actionKey,
+                    colors.textPrimary, onReviewVoice)
+            } else if (!isListening && !isBusy) {
                 Box(
                     modifier = Modifier
                         .size(30.dp)
@@ -137,6 +147,7 @@ fun VoicePanel(
             contentAlignment = Alignment.Center,
         ) {
             when (voiceState) {
+                is VoiceSessionState.Review -> Unit
                 is VoiceSessionState.Listening -> {
                     ListeningWaveformHero(
                         partialText = voiceState.partialText,
@@ -152,7 +163,7 @@ fun VoicePanel(
                         label = if (voiceState is VoiceSessionState.LoadingModel) {
                             "モデルを起動中…"
                         } else if (voiceState is VoiceSessionState.Processing && voiceState.rawText.isNotBlank()) {
-                            "テキストを整形中…"
+                            "変換候補を作成中…"
                         } else {
                             "認識を確定中…"
                         }
@@ -208,7 +219,7 @@ fun VoicePanel(
         val polishEnabled = isListening || (lastVoiceInsert != null && !lastVoiceInsert.isPolishing && !isBusy)
         val polishIsRevert = !isListening && lastVoiceInsert?.isPolishedApplied == true
         val polishLabel = when {
-            isListening -> "整形"
+            isListening -> "変換"
             lastVoiceInsert?.isPolishing == true -> "整形中"
             polishIsRevert -> "戻す"
             else -> "整形"
@@ -556,5 +567,48 @@ private fun CompactVoicePill(
     ) {
         Icon(imageVector = icon, contentDescription = label, tint = contentColor, modifier = Modifier.size(15.dp))
         Text(text = label, color = contentColor, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun TranscriptReview(
+    review: VoiceSessionState.Review,
+    cancel: () -> Unit,
+    modifier: Modifier,
+) {
+    val colors = KeyVoiceColors
+    val variants = review.variants
+    Column(modifier.background(colors.voiceSurface).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(when {
+            variants == null -> "認識結果"
+            variants.isEmpty() -> "別候補なし · 原文を確認してください"
+            else -> "候補をタップして入力"
+        }, color = colors.textSecondary, fontSize = 12.sp)
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(variants.orEmpty().size) { index ->
+                val value = variants.orEmpty()[index]
+                Text(value, Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                    .background(colors.aiContainer).clickable { review.choose(value) }.padding(12.dp),
+                    color = colors.textPrimary, fontSize = 16.sp)
+            }
+            item {
+                Text(if (variants.isNullOrEmpty()) review.raw else "原文　${review.raw}", Modifier.fillMaxWidth().padding(6.dp),
+                    color = colors.textPrimary, fontSize = 16.sp)
+            }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.Close, "キャンセル", Modifier.size(40.dp).clip(CircleShape)
+                .clickable(onClick = cancel).padding(9.dp), tint = colors.textSecondary)
+            CompactVoicePill(if (variants == null) "送信" else "原文を送信",
+                Icons.AutoMirrored.Rounded.KeyboardReturn, colors.secondaryAccent, colors.onPrimaryAccent,
+                { review.choose(review.raw) })
+            if (variants == null) {
+                CompactVoicePill("変換", Icons.Rounded.AutoAwesome, colors.aiContainer,
+                    colors.secondaryAccent, { review.choose(null) })
+            }
+        }
     }
 }

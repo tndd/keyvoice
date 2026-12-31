@@ -31,12 +31,20 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 data class VoiceConfiguration(
     val plan: RecognitionPlan,
-    val explicitPolish: (suspend (String, String) -> PolishResult)? = null,
+    val variants: (suspend (String, String) -> List<String>)? = null,
     val autoPolish: Boolean = false,
     val polish: suspend (String, String) -> PolishResult,
 )
 
+internal enum class VoiceFinish { SEND, REVIEW, CONVERT, CONFIGURED }
+
 sealed interface VoiceSessionState {
+    data class Review(
+        val raw: String,
+        val variants: List<String>?,
+        val choose: (String?) -> Unit,
+    ) : VoiceSessionState
+
     data object Idle : VoiceSessionState
     data object LoadingModel : VoiceSessionState
     data class Listening(
@@ -78,7 +86,7 @@ class VoiceSessionController(
     private var idleUnloadJob: Job? = null
     private var memoryPolicy = MemoryPolicy.KEEP_WARM_FOLD
     @Volatile private var stop = AtomicBoolean(false)
-    @Volatile private var polishOnStopOverride: Boolean? = null
+    private var finish = VoiceFinish.SEND
 
     fun setMemoryPolicy(policy: MemoryPolicy) { memoryPolicy = policy }
 
@@ -99,7 +107,7 @@ class VoiceSessionController(
         idleUnloadJob?.cancel()
         val signal = AtomicBoolean(false)
         stop = signal
-        polishOnStopOverride = null
+        finish = if (allowReplay) VoiceFinish.CONFIGURED else VoiceFinish.REVIEW
         recordJob = scope.launch {
             var alternative = ""
             var started = System.nanoTime()
@@ -123,21 +131,21 @@ class VoiceSessionController(
                 }
                 ensureActive()
                 check(raw.any { it.isLetterOrDigit() }) { "音声を聞き取れませんでした。もう一度お試しください。" }
-                val shouldPolish = polishOnStopOverride ?: (replay != null || autoPolishByDefault || config.autoPolish)
-                val result = if (shouldPolish) {
-                    _state.value = VoiceSessionState.Processing(raw)
-                    try {
-                        if (polishOnStopOverride == true && config.explicitPolish != null) {
-                            config.explicitPolish.invoke(raw, alternative)
-                        } else {
-                            config.polish(raw, alternative)
-                        }
-                    } catch (e: Exception) {
-                        ensureActive()
-                        PolishResult(raw, "整形失敗・原文")
+                val result = when (finish) {
+                    VoiceFinish.CONFIGURED -> {
+                        if (replay != null || autoPolishByDefault || config.autoPolish) {
+                            _state.value = VoiceSessionState.Processing(raw)
+                            try {
+                                config.polish(raw, alternative)
+                            } catch (e: Exception) {
+                                ensureActive()
+                                PolishResult(raw, "整形失敗・原文")
+                            }
+                        } else PolishResult(raw, "そのまま入力")
                     }
-                } else {
-                    PolishResult(raw, "そのまま入力")
+                    else -> resolveSpeech(raw, finish, { config.variants?.invoke(raw, alternative).orEmpty() }) {
+                        _state.value = it
+                    }
                 }
                 ensureActive()
                 val label = buildString {
@@ -153,7 +161,7 @@ class VoiceSessionController(
                     status = label,
                     alternative = alternative.takeUnless { it == raw }.orEmpty(),
                     processingMillis = (System.nanoTime() - started) / 1_000_000,
-                    wasPolished = shouldPolish && result.text != raw,
+                    wasPolished = result.text != raw,
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -234,8 +242,17 @@ class VoiceSessionController(
         }
     }
 
-    fun stopListening(withPolish: Boolean? = null) {
-        polishOnStopOverride = withPolish
+    fun stopListening(withPolish: Boolean? = null) = finishRecording(when (withPolish) {
+        false -> VoiceFinish.SEND
+        true -> VoiceFinish.CONVERT
+        null -> VoiceFinish.CONFIGURED
+    })
+
+    fun reviewRecording() = finishRecording(VoiceFinish.REVIEW)
+
+    private fun finishRecording(choice: VoiceFinish) {
+        if (stop.get() || _state.value !is VoiceSessionState.Listening) return
+        finish = choice
         stop.set(true)
     }
 
@@ -271,4 +288,30 @@ class VoiceSessionController(
             unloadPolish()
         }
     }
+}
+
+/** 確定前の選択は録音ジョブと同じ寿命にし、入力先変更後に結果を持ち越さない。 */
+internal suspend fun resolveSpeech(
+    raw: String,
+    finish: VoiceFinish,
+    generate: suspend () -> List<String>,
+    publish: (VoiceSessionState) -> Unit,
+): PolishResult {
+    suspend fun choose(variants: List<String>?): String? {
+        val answer = CompletableDeferred<String?>()
+        publish(VoiceSessionState.Review(raw, variants) { answer.complete(it) })
+        return answer.await()
+    }
+    val original = PolishResult(raw, "そのまま入力")
+    if (finish == VoiceFinish.SEND || finish == VoiceFinish.REVIEW && choose(null) != null) return original
+    publish(VoiceSessionState.Processing(raw))
+    val variants = try {
+        generate()
+    } catch (e: Exception) {
+        currentCoroutineContext().ensureActive()
+        emptyList()
+    }
+    currentCoroutineContext().ensureActive()
+    val selection = choose(variants)
+    return if (selection == null || selection !in variants) original else PolishResult(selection, "AI変換")
 }
