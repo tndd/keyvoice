@@ -4,11 +4,11 @@ set -euo pipefail
 package=com.keyvoice.ime.trial
 runner=$package.test/androidx.test.runner.AndroidJUnitRunner
 if [[ $# == 0 ]]; then
-    set -- tiny live PARAKEET NEMOTRON MOONSHINE_BASE_JA
+    set -- batch tiny live PARAKEET NEMOTRON MOONSHINE_BASE_JA
 fi
 for model in "$@"; do
     case $model in
-        tiny|live|PARAKEET|NEMOTRON|MOONSHINE_BASE_JA) ;;
+        batch|tiny|live|PARAKEET|NEMOTRON|MOONSHINE_BASE_JA) ;;
         *) echo "未知のモデル $model" >&2; exit 2 ;;
     esac
     echo "$model"

@@ -16,7 +16,7 @@ import java.nio.ByteOrder
 class AsrComparisonTest {
     private external fun loadTiny(path: String, vad: String)
     private external fun freeTiny()
-    private external fun decodeTiny(samples: FloatArray, live: Boolean)
+    private external fun decodeTiny(samples: FloatArray, live: Boolean, batch: Boolean)
     private val output = StringBuilder()
     private var first = 0L
 
@@ -43,7 +43,7 @@ class AsrComparisonTest {
     @Test fun compare() = runBlocking {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as KeyVoiceApp
         val name = requireNotNull(InstrumentationRegistry.getArguments().getString("model"))
-        val tiny = name == "tiny" || name == "live"
+        val tiny = name in setOf("tiny", "live", "batch")
         val plan = if (tiny) null else RecognitionPlan(ModelId.valueOf(name))
         val root = app.filesDir
         val files = root.resolve("bench").listFiles().orEmpty().filter { it.extension == "pcm" }.sorted()
@@ -64,7 +64,7 @@ class AsrComparisonTest {
                     output.clear()
                     val start = SystemClock.elapsedRealtime()
                     val text = if (plan == null) {
-                        decodeTiny(samples, name == "live")
+                        decodeTiny(samples, name == "live", name == "batch")
                         output.toString()
                     } else {
                         val audio = Channel<FloatArray>(Channel.UNLIMITED)

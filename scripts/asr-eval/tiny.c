@@ -25,7 +25,7 @@ JNIEXPORT void JNICALL API(freeTiny)(JNIEnv *env, jobject self) {
     model = NULL;
 }
 
-JNIEXPORT void JNICALL API(decodeTiny)(JNIEnv *env, jobject self, jfloatArray samples, jboolean live) {
+JNIEXPORT void JNICALL API(decodeTiny)(JNIEnv *env, jobject self, jfloatArray samples, jboolean live, jboolean batch) {
     char error[512] = {0};
     tinyasr_session *s = live ? tinyasr_session_new(model, "ja", NULL, 4, 0, error, sizeof(error)) : NULL;
     tinyasr_file *f = live ? NULL : tinyasr_file_new(model, "ja", 4, error, sizeof(error));
@@ -45,6 +45,11 @@ JNIEXPORT void JNICALL API(decodeTiny)(JNIEnv *env, jobject self, jfloatArray sa
         } else {
             if (n) tinyasr_file_push(f, chunk, n);
             else tinyasr_file_finish(f);
+            // 録音全体が揃うまで next を呼ばない条件。push 自体の分割幅は固定。
+            if (batch && n && i + n < total) {
+                i += n;
+                continue;
+            }
             json = tinyasr_file_next(f);
         }
         while (json) {

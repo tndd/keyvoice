@@ -49,12 +49,12 @@ done < "$tools/commands.txt"
 uv run --project "$tools" python "$tools/prepare.py"
 COPYFILE_DISABLE=1 tar -cf - bench models | adb shell -T run-as com.keyvoice.ime.trial tar -xf - -C files
 "$tools/run.sh"
-uv run --project "$tools" python "$tools/score.py" tiny.jsonl live.jsonl PARAKEET.jsonl NEMOTRON.jsonl MOONSHINE_BASE_JA.jsonl
+uv run --project "$tools" python "$tools/score.py" batch.jsonl tiny.jsonl live.jsonl PARAKEET.jsonl NEMOTRON.jsonl MOONSHINE_BASE_JA.jsonl
 ```
 
 ## 判定方法
 
 - f は FLEURS、r は ReazonSpeech。各50件をシード53で抽出し、f は原文IDの重複を除く。fr は100件の合計。n は r の先頭10件に約10 dB SNRの白色雑音を加えたもの、t は合成音声。補助評価と3秒の無音は fr から除外する。
-- 16 kHz モノラルの同じ PCM16 を512サンプルずつ渡す。TinyASR は日本語、ビーム幅4、同梱VADを使用。tiny は一括、live は逐次認識の確定部分。既存モデルは KeyVoice の RecognitionPlan の既定値を使用する。外部VAD、句点追加とLLM整形はオフ。
+- 16 kHz モノラルの同じ PCM16 を512サンプルずつ渡す。TinyASR は日本語、ビーム幅4、同梱VADを使用。batch は全サンプルを渡してから file_next を呼び、tiny は512サンプルごとに file_next を呼ぶ。live は逐次認識の確定部分。既存モデルは KeyVoice の RecognitionPlan の既定値を使用する。外部VAD、句点追加とLLM整形はオフ。
 - CER は Unicode NFKC、小文字化、空白と句読点類の除去後の編集距離合計を参照文字数合計で割る。数字と漢数字や同音異表記は区別する。生編集距離は正規化前の合計で、ユーザーが実際に行った修正の回数とは異なる。区間推定は発話単位のペア・ブートストラップ1万回。
 - ms は全音声が揃った状態での認識処理時間。first は最初の途中結果までの計算時間。実際の録音停止後の待ち時間や画面表示の遅延は測っていない。peak はアプリプロセス全体の VmHWM。異なる端末や並行負荷のある環境での速度・メモリの順位付けには使わない。
