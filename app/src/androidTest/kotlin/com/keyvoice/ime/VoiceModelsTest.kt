@@ -93,7 +93,8 @@ class VoiceModelsTest {
         val variants = app.speechVariants("はしをわたる", com.keyvoice.ai.llm.SpeechContext(), ModelId.LFM_JP)
         Log.i("VoiceTest", "音声の別候補 $variants")
         assertTrue(variants.size >= 2 && "橋を渡る" in variants)
-        assertTrue(variants.all { it.startsWith("橋を") || it.startsWith("箸を") })
+        val valid = Regex("(橋|箸|はし)を(渡る|亘る|わたる)")
+        assertTrue(variants.toString(), variants.all { it.matches(valid) && it != "はしをわたる" })
     }
 
     @Test

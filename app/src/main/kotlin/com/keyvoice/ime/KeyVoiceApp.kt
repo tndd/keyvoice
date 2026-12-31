@@ -99,7 +99,7 @@ class KeyVoiceApp : Application() {
         val base = top?.text ?: raw
         val options = LocalLlmEngine.distinctSpeechVariants(
             raw, listOf(context.alternate, words.learned(raw), base) + words.homophones(base, top?.segments.orEmpty()) +
-                conversions.map { it.text } + if (base == raw) emptyList() else words.homophones(raw),
+                conversions.map { it.text } + if (base == raw || raw == reading) emptyList() else words.homophones(raw),
         )
         if (model == null || options.isEmpty()) return options.take(3)
         // 長い文も差分付近で比較し、原文に戻す際は常に全文を使う。
