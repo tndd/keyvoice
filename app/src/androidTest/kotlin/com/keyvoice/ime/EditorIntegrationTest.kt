@@ -221,12 +221,15 @@ class EditorIntegrationTest {
                 })
                 assertEquals(
                     EditorConnection.SelectionSnapshot("[選択部分]", "左側の文脈", "右側の文脈"),
-                    selConn.selectionSnapshot(32, 32),
+                    selConn.selectionUpdate(true).also { assertEquals(null, it.cursor) }.selection,
                 )
                 assertEquals(1, selectionReads)
                 edit.setSelection(5)
-                assertEquals(null, selConn.selectionSnapshot(32, 32))
+                assertEquals(EditorConnection.SelectionUpdate(5, null), selConn.selectionUpdate(true))
                 assertEquals(2, selectionReads)
+                edit.setSelection(11, 5)
+                assertEquals("[選択部分]", selConn.selectionUpdate(false).selection?.selected)
+                assertEquals(3, selectionReads)
             }
         }
     }

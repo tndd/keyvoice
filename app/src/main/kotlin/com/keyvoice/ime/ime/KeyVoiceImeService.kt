@@ -508,8 +508,11 @@ class KeyVoiceImeService :
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
         val ic = editor ?: return
         if (controller.uiState.value.isPasswordField) return
-        if (history.expected != null && (newSelStart != newSelEnd || newSelEnd != history.expected) &&
-            ic.cursor() != history.expected) {
+        val expected = history.expected
+        val range = newSelStart >= 0 && newSelEnd >= 0 && newSelStart != newSelEnd
+        val update = if (range) ic.selectionUpdate(checkCursor = expected != null) else null
+        val checkCursor = expected != null && (newSelStart != newSelEnd || newSelEnd != expected)
+        if (checkCursor && (if (update != null) update.cursor else ic.cursor()) != expected) {
             controller.invalidateRecent()
             history.expected = null
             if (!changingConfiguration && controller.uiState.value.hasComposing && candidatesStart < 0) {
@@ -517,14 +520,12 @@ class KeyVoiceImeService :
                 controller.discardComposition()
             }
         }
-        if (newSelStart >= 0 && newSelEnd >= 0 && newSelStart != newSelEnd) {
-            val selection = ic.selectionSnapshot(32, 32)
-            if (selection != null && selection.selected.isNotBlank()) {
-                controller.onEditorSelectionChanged(selection.selected, selection.before, selection.after)
-                return
-            }
+        val selection = update?.selection
+        if (selection != null && selection.selected.isNotBlank()) {
+            controller.onEditorSelectionChanged(selection.selected, selection.before, selection.after)
+        } else {
+            controller.onEditorSelectionChanged("", "", "")
         }
-        controller.onEditorSelectionChanged("", "", "")
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
