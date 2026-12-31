@@ -240,6 +240,7 @@ class ImeController(
             it.copy(
                 inputMode = initialMode,
                 layoutMode = initialLayout,
+                inputSession = it.inputSession + 1,
                 allowLearning = allowLearning && !isPassword,
                 isPasswordField = isPassword,
                 isLiveConversionEnabled = currentSettings.enableLiveConversion && !isPassword,
@@ -739,6 +740,16 @@ class ImeController(
         commitSegment(Segment(if (session.swipe) candidate.reading else state.lookupReading, candidate.text, session.swipe),
             state.allowLearning && candidate.source != CandidateSource.LITERAL)
         if (pending.isNotEmpty()) updateComposingAndConvert("", pending, pending)
+    }
+
+    /** 未確定文があれば確定してから、本文をそのまま貼り付ける。 */
+    fun paste(text: String) {
+        if (_uiState.value.isPasswordField || text.isEmpty()) return
+        dismissLastVoiceInsert()
+        clearSelectionReconvert()
+        invalidateRecent()
+        if (_uiState.value.hasComposing) commitCurrentComposing(explicitCommit = false)
+        editorBridge?.commitText(text)
     }
 
     fun commitVoiceResult(text: String) {

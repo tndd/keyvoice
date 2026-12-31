@@ -72,7 +72,7 @@ data class KeyVoiceSettings(
     val flickDistanceDp: Int = 20,
     val dialDiameter: Int = 114,
     val dialOpacity: Int = 100,
-    val clipMinutes: Int = 0,
+    val clipMinutes: Int = 60,
     val guideDelayMs: Int = 500,
     val repeatDelayMs: Int = 800,
     val dialDistance: Int = 100,

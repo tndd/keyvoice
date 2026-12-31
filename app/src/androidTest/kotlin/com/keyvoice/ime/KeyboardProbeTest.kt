@@ -192,6 +192,60 @@ class KeyboardProbeTest {
         expect(3, true)
     }
 
+    @Test fun clipboardShortcutAndPanel() = probe {
+        fun expectText(expected: String) {
+            var actual = ""
+            try {
+                waitFor("text") { main { actual = field.text.toString() }; actual == expected }
+            } catch (failure: Throwable) {
+                error("expected=$expected actual=$actual")
+            }
+        }
+        fun tap(name: String) {
+            Thread.sleep(1000)
+            if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
+            touch(key(name))
+        }
+        fun shot(name: String) = automation.takeScreenshot()?.let { bitmap ->
+            app.cacheDir.resolve(name).outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 90, it) }
+        }
+        val clipboard = app.getSystemService(android.content.ClipboardManager::class.java)
+        fun copy(text: String) = main { clipboard.setPrimaryClip(android.content.ClipData.newPlainText("probe", text)) }
+        runBlocking { app.settingsRepository.update { it.copy(clipMinutes = 60) } }
+        launch("")
+        val imm = app.getSystemService(InputMethodManager::class.java)
+        // キーボードを閉じている間のコピーも、開くと貼り付け候補になる。
+        main { imm.hideSoftInputFromWindow(field.windowToken, 0) }
+        Thread.sleep(800)
+        copy("閉じている間")
+        Thread.sleep(500)
+        main { imm.showSoftInput(field, 0) }
+        Thread.sleep(1000)
+        shot("clip-quick.png")
+        tap("貼り付け")
+        expectText("閉じている間")
+        tap("元に戻す")
+        expectText("")
+        // ×を押すと通常のボタンに戻る。
+        copy("二つ目")
+        tap("貼り付け候補を閉じる")
+        tap("クリップボード履歴、2件")
+        Thread.sleep(1000)
+        shot("clip-panel.png")
+        tap("閉じている間")
+        expectText("閉じている間")
+        // 個別に削除できる。
+        tap("クリップボード履歴、2件")
+        tap("履歴を編集")
+        tap("二つ目")
+        tap("編集を終える")
+        tap("キーボードに戻る")
+        tap("クリップボード履歴、1件")
+        tap("クリップボード履歴")
+        Thread.sleep(1000)
+        check(find("クリップボード履歴はオフです") != null) { "off" }
+    }
+
     @Test fun gestures() = probe {
         val seed = "あいうえお".repeat(15)
         launch(seed, 0)

@@ -88,7 +88,7 @@ class KeyVoiceImeService :
     private fun scheduleExpiry() {
         expiry?.cancel()
         expiry = serviceScope.launch {
-            while (true) kotlinx.coroutines.delay(clips.prune() ?: break)
+            while (true) kotlinx.coroutines.delay(clips.nextChange() ?: break)
         }
     }
     private val clipboard by lazy { getSystemService(android.content.ClipboardManager::class.java) }
@@ -100,16 +100,25 @@ class KeyVoiceImeService :
             scheduleExpiry()
         }
     }
-    private val clipListener = android.content.ClipboardManager.OnPrimaryClipChangedListener {
-        if (isInputViewShown && voiceSettings.clipMinutes >= 0 && !controller.uiState.value.isPasswordField) {
-            runCatching {
-                val clip = clipboard.primaryClip ?: return@runCatching
-                if (clip.description.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true) return@runCatching
-                val text = clip.getItemAt(0).text?.toString() ?: return@runCatching
-                if (text.isBlank() || text.length > 4096) return@runCatching
-                clips.add(text)
-                scheduleExpiry()
-            }
+    private var lastClipStamp = 0L
+    private val clipListener = android.content.ClipboardManager.OnPrimaryClipChangedListener { captureClip() }
+
+    /**
+     * 現在のクリップを一度だけ履歴に取り込む。キーボードを閉じている間のコピーも対象にし、
+     * プロセスが止まっていた分は表示を始める時に取り込む。
+     */
+    private fun captureClip() {
+        if (voiceSettings.clipMinutes < 0 || isInputViewShown && controller.uiState.value.isPasswordField) return
+        runCatching {
+            val clip = clipboard.primaryClip ?: return
+            val stamp = clip.description.timestamp
+            if (stamp == lastClipStamp) return
+            lastClipStamp = stamp
+            if (clip.description.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true) return
+            val text = clip.getItemAt(0).text?.toString() ?: return
+            if (text.isBlank() || text.length > 4096) return
+            clips.add(text, (System.currentTimeMillis() - stamp).coerceAtLeast(0))
+            scheduleExpiry()
         }
     }
     private var voiceSettings = KeyVoiceSettings()
@@ -152,6 +161,7 @@ class KeyVoiceImeService :
 
         edits = CorrectionSession(controller, app.converter, serviceScope,
             app::reconvertSelectionWithLlm, app::editByVoice, app::persistWords, app::chooseCandidate)
+        clipboard.addPrimaryClipChangedListener(clipListener)
         voiceController = app.voiceController(autoPolishByDefault = false, context = edits::context)
         edits.record = { voiceController.startListening() }
 
@@ -237,7 +247,20 @@ class KeyVoiceImeService :
                             scheduleExpiry()
                         },
                         paste = { text ->
-                            if (!controller.uiState.value.isPasswordField && clips.contains(text)) controller.onDirectText(text)
+                            if (clips.contains(text)) {
+                                clips.dismissQuick()
+                                controller.paste(text)
+                            }
+                        },
+                        quickClip = clips.quick,
+                        dismissQuick = { clips.dismissQuick() },
+                        removeClip = { clips.remove(it) },
+                        toggleClips = {
+                            serviceScope.launch {
+                                (application as com.keyvoice.ime.KeyVoiceApp).settingsRepository.update {
+                                    it.copy(clipMinutes = if (it.clipMinutes >= 0) -1 else 60)
+                                }
+                            }
                         },
                         undo = controller::undo,
                         redo = controller::redo,
@@ -420,10 +443,9 @@ class KeyVoiceImeService :
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        captureClip()
         clips.prune()
         scheduleExpiry()
-        clipboard.removePrimaryClipChangedListener(clipListener)
-        clipboard.addPrimaryClipChangedListener(clipListener)
         refreshCapabilitiesAndScreen()
 
         val inputType = info?.inputType ?: 0
@@ -500,7 +522,6 @@ class KeyVoiceImeService :
             activeEditor = null
             controller.discardComposition()
         }
-        clipboard.removePrimaryClipChangedListener(clipListener)
         history.detach()
         controller.invalidateRecent()
         edits.clear()

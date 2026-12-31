@@ -98,7 +98,7 @@ class SettingsRepository(
             dialOpacity = number("opacity", 100).coerceIn(45, 100),
             guideDelayMs = (prefs[Keys.GUIDE_DELAY_MS] ?: 500).coerceIn(0, 1500),
             repeatDelayMs = (prefs[Keys.REPEAT_DELAY_MS] ?: 800).coerceIn(300, 2000),
-            clipMinutes = (prefs[Keys.CLIP_MINUTES] ?: 0).coerceIn(-1, 60),
+            clipMinutes = (prefs[Keys.CLIP_MINUTES] ?: 60).coerceIn(-1, 60),
             dialDistance = number("distance", 100).coerceIn(50, 180),
             screen = screen,
             separateScreens = separate,

@@ -1,5 +1,6 @@
 package com.keyvoice.ime.ime.ui
 
+import androidx.compose.ui.zIndex
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -85,6 +86,10 @@ fun KeyVoiceImeRoot(
     clearClips: () -> Unit,
     pruneClips: () -> Unit = {},
     paste: (String) -> Unit,
+    quickClip: String? = null,
+    dismissQuick: () -> Unit = {},
+    removeClip: (String) -> Unit = {},
+    toggleClips: () -> Unit = {},
     undo: () -> Unit,
     redo: () -> Unit,
     state: ImeUiState,
@@ -124,6 +129,8 @@ fun KeyVoiceImeRoot(
     KeyVoiceImeTheme(darkTheme = darkTheme) {
         val colors = KeyVoiceColors
         var showQuickMenu by remember { mutableStateOf(false) }
+        // 入力欄が変わったら履歴の画面は閉じる。
+        var showClips by remember(state.inputSession, state.isPasswordField, state.inputMode) { mutableStateOf(false) }
         var showHeightAdjustBar by remember { mutableStateOf(false) }
         var draftHeightPercent by remember {
             mutableFloatStateOf((state.keyboardHeightScale * 100f).roundToInt().toFloat())
@@ -225,7 +232,12 @@ fun KeyVoiceImeRoot(
                             )
                         }
                         else -> {
-                            IdleTopStrip(state, clips, clearClips, pruneClips, paste, undo, redo, onOpenSettings)
+                            IdleTopStrip(
+                                state, clips,
+                                openClips = { pruneClips(); showClips = true },
+                                quickClip = quickClip, paste = paste, dismissQuick = dismissQuick,
+                                undo = undo, redo = redo, settings = onOpenSettings,
+                            )
                         }
                     }
                     HorizontalDivider(color = colors.divider, thickness = 1.dp)
@@ -252,6 +264,18 @@ fun KeyVoiceImeRoot(
                                 }
                             }
                         }
+                    }
+                    if (showClips) {
+                        ClipboardPanel(
+                            clips = clips,
+                            enabled = state.clipHistoryEnabled,
+                            onToggle = toggleClips,
+                            onPaste = { showClips = false; paste(it) },
+                            onRemove = removeClip,
+                            onClear = clearClips,
+                            onClose = { showClips = false },
+                            modifier = Modifier.matchParentSize().zIndex(1f),
+                        )
                     }
                     Box(Modifier.graphicsLayer { translationY = size.height * slide.value }) {
                         when {
