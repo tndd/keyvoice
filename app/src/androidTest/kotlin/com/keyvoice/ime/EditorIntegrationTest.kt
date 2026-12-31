@@ -199,6 +199,35 @@ class EditorIntegrationTest {
             assertEquals(null, drifted.expected)
             drifted.undo(real)
             assertEquals("abZ", edit.text.toString())
+
+            // 選択範囲と前後文脈を API 31+ では 1 回の getSurroundingText で取得できる。
+            assertEquals(
+                EditorConnection.SelectionSnapshot("漢字", "前の", "後ろ"),
+                EditorConnection.fromSurroundingSelection("前の漢字後ろ", 4, 2, 2, 2),
+            )
+            assertEquals(null, EditorConnection.fromSurroundingSelection("同じ位置", 2, 2, 32, 32))
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                edit.setText("左側の文脈[選択部分]右側の文脈")
+                edit.setSelection(5, 11)
+                var selectionReads = 0
+                val selConn = EditorConnection(object : InputConnectionWrapper(edit.onCreateInputConnection(EditorInfo()), false) {
+                    override fun getSurroundingText(beforeLength: Int, afterLength: Int, flags: Int): SurroundingText? {
+                        selectionReads++
+                        return super.getSurroundingText(beforeLength, afterLength, flags)
+                    }
+                    override fun getSelectedText(flags: Int): CharSequence? = error("extra IPC")
+                    override fun getTextBeforeCursor(n: Int, flags: Int): CharSequence? = error("extra IPC")
+                    override fun getTextAfterCursor(n: Int, flags: Int): CharSequence? = error("extra IPC")
+                })
+                assertEquals(
+                    EditorConnection.SelectionSnapshot("[選択部分]", "左側の文脈", "右側の文脈"),
+                    selConn.selectionSnapshot(32, 32),
+                )
+                assertEquals(1, selectionReads)
+                edit.setSelection(5)
+                assertEquals(null, selConn.selectionSnapshot(32, 32))
+                assertEquals(2, selectionReads)
+            }
         }
     }
 

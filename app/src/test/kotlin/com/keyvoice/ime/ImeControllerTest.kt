@@ -657,4 +657,27 @@ class ImeControllerTest {
         assertEquals("きょう", bridge.composing)
         assertTrue(bridge.committed.isEmpty())
     }
+
+    @Test
+    fun deleteRangeUsesPreloadedPrecedingWithoutExtraBridgeCalls() = runTest {
+        val controller = ImeController(converter = KanaKanjiConverter(TrieDictionary.loadBundled()), scope = this)
+        controller.editorBridge = object : ImeEditorBridge {
+            override fun setComposingText(text: String) {}
+            override fun commitText(text: String) {}
+            override fun deleteBackward() {}
+            override fun sendEnterAction() {}
+            override fun selected(): String = error("extra selected IPC")
+            override fun getPrecedingContext(maxChars: Int): String = error("extra preceding IPC")
+            override fun replacePrecedingText(deleteLength: Int, replacement: String) = error("extra replace IPC")
+        }
+        assertEquals("世界", controller.previewDelete(2, preceding = "こんにちは世界", unselected = true))
+        var deleted = 0
+        controller.deleteRange(
+            text = "世界",
+            preceding = "世界",
+            unselected = true,
+            replaceCommitted = { deleted = it },
+        )
+        assertEquals(2, deleted)
+    }
 }

@@ -514,25 +514,35 @@ class ImeController(
         editorBridge?.commitText(text)
     }
 
-    private fun deletionSource(): String {
+    private fun deletionSource(preceding: String? = null, unselected: Boolean = false): String {
         val state = _uiState.value
-        if (state.isPasswordField || editorBridge?.selected()?.isNotEmpty() == true) return ""
+        if (state.isPasswordField) return ""
+        if (preceding != null) {
+            return if (state.hasComposing) session.prefix + state.displayComposing else preceding
+        }
+        if (!unselected && editorBridge?.selected()?.isNotEmpty() == true) return ""
         return if (state.hasComposing) session.prefix + state.displayComposing
             else editorBridge?.getPrecedingContext(1024).orEmpty()
     }
 
-    fun previewDelete(count: Int): String {
-        val source = deletionSource()
+    fun previewDelete(count: Int, preceding: String? = null, unselected: Boolean = false): String {
+        val source = deletionSource(preceding, unselected)
         var start = source.length
         repeat(count) { start = source.step(start, -1) }
         return source.substring(start)
     }
 
-    fun deleteRange(text: String) {
-        if (text.isEmpty() || !deletionSource().endsWith(text)) return
+    fun deleteRange(
+        text: String,
+        preceding: String? = null,
+        unselected: Boolean = false,
+        replaceCommitted: ((Int) -> Unit)? = null,
+    ) {
+        if (text.isEmpty() || !deletionSource(preceding, unselected).endsWith(text)) return
         invalidateRecent()
         if (!_uiState.value.hasComposing) {
-            editorBridge?.replacePrecedingText(text.length, "")
+            if (replaceCommitted != null) replaceCommitted(text.length)
+            else editorBridge?.replacePrecedingText(text.length, "")
             return
         }
         checkpoint()
