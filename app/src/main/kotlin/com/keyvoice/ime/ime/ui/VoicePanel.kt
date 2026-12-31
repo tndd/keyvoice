@@ -1,5 +1,10 @@
 package com.keyvoice.ime.ime.ui
 
+import com.keyvoice.converter.CandidateText
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.runtime.remember
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -116,10 +121,7 @@ fun VoicePanel(
                 )
             }
 
-            if (isListening && onReviewVoice != null) {
-                CompactVoicePill("停止して確認", Icons.Rounded.Stop, colors.actionKey,
-                    colors.textPrimary, onReviewVoice)
-            } else if (!isListening && !isBusy) {
+            if (!isListening && !isBusy) {
                 Box(
                     modifier = Modifier
                         .size(30.dp)
@@ -279,7 +281,9 @@ fun VoicePanel(
                 }
             }
 
-            // 中央：大きめの「送信」ボタン（完全中央揃え）
+            // 中央：録音中は「決定」で文字起こしを確認し、待機中は「送信」
+            val decides = isListening && onReviewVoice != null
+            val centerLabel = if (decides) "決定" else "送信"
             Row(
                 modifier = Modifier
                     .height(46.dp)
@@ -287,7 +291,11 @@ fun VoicePanel(
                     .clip(CircleShape)
                     .background(colors.secondaryAccent)
                     .clickable(enabled = !isBusy) {
-                        if (isListening) onStopVoice() else onEnter()
+                        when {
+                            !isListening -> onEnter()
+                            onReviewVoice != null -> onReviewVoice()
+                            else -> onStopVoice()
+                        }
                     }
                     .padding(horizontal = if (isDockMode) 16.dp else 24.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -295,13 +303,13 @@ fun VoicePanel(
             ) {
                 Icon(
                     imageVector = if (isListening) Icons.Rounded.Stop else Icons.AutoMirrored.Rounded.KeyboardReturn,
-                    contentDescription = "送信",
+                    contentDescription = centerLabel,
                     tint = colors.onPrimaryAccent,
                     modifier = Modifier.size(if (isListening) 18.dp else 19.dp),
                 )
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    text = "送信",
+                    text = centerLabel,
                     color = colors.onPrimaryAccent,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
@@ -313,7 +321,8 @@ fun VoicePanel(
                 modifier = Modifier.weight(1f),
                 contentAlignment = Alignment.CenterEnd,
             ) {
-                Row(
+                // 決定後の確認画面で変換を選ぶため、ここでは出さない。
+                if (!decides) Row(
                     modifier = Modifier
                         .height(36.dp)
                         .alpha(if (polishEnabled) 1f else 0.45f)
@@ -589,12 +598,13 @@ private fun TranscriptReview(
             verticalArrangement = Arrangement.spacedBy(6.dp)) {
             items(variants.orEmpty().size) { index ->
                 val value = variants.orEmpty()[index]
-                Text(value, Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                Text(markDifferences(value, variants.orEmpty() + review.raw), Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
                     .background(colors.aiContainer).clickable { review.choose(value) }.padding(12.dp),
                     color = colors.textPrimary, fontSize = 16.sp)
             }
             item {
-                Text(if (variants.isNullOrEmpty()) review.raw else "原文　${review.raw}", Modifier.fillMaxWidth().padding(6.dp),
+                Text(if (variants.isNullOrEmpty()) AnnotatedString(review.raw)
+                    else AnnotatedString("原文　") + markDifferences(review.raw, variants), Modifier.fillMaxWidth().padding(6.dp),
                     color = colors.textPrimary, fontSize = 16.sp)
             }
         }
@@ -609,6 +619,19 @@ private fun TranscriptReview(
                 CompactVoicePill("変換", Icons.Rounded.AutoAwesome, colors.aiContainer,
                     colors.secondaryAccent, { review.choose(null) })
             }
+        }
+    }
+}
+
+/** 候補どうしで食い違う語に色を付け、確認する箇所を示す。 */
+@Composable
+private fun markDifferences(text: String, others: List<String>): AnnotatedString {
+    val color = KeyVoiceColors.secondaryAccent
+    val ranges = remember(text, others) { CandidateText.differences(text, others) }
+    return buildAnnotatedString {
+        append(text)
+        for (range in ranges) {
+            addStyle(SpanStyle(color = color, fontWeight = FontWeight.Bold), range.first, range.last + 1)
         }
     }
 }
