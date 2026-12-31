@@ -13,9 +13,9 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 class VoiceModelsTest {
-    // 試用 APK でのみ明示的に実行する。通常のテストではモデルを取得しない。
-    @Test fun tinyTrialSmoke() = runBlocking {
-        assumeTrue(BuildConfig.TINY_TRIAL && InstrumentationRegistry.getArguments().getString("tinySmoke") == "true")
+    // 明示的に実行する。通常のテストではモデルを取得しない。
+    @Test fun tinyAsrSmoke() = runBlocking {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("tinySmoke") == "true")
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as KeyVoiceApp
         val id = ModelId.TINYASR
         val manager = app.modelManager

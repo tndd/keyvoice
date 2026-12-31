@@ -13,6 +13,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VoiceSettingsTest {
+    @Test fun tinyAsrIsOptionalAndUsesItsOwnSpeechDetection() {
+        val settings = KeyVoiceSettings(asr = ModelId.TINYASR, preview = true, useVad = true)
+        assertEquals(RecognitionPlan(ModelId.TINYASR), settings.recognitionPlan { true })
+        assertEquals(ModelId.PARAKEET, settings.recognitionPlan { it == ModelId.PARAKEET }?.model)
+        assertEquals(ModelId.TINYASR, KeyVoiceSettings().recognitionPlan { it == ModelId.TINYASR }?.model)
+    }
+
     @Test
     fun oldInstallKeepsMoonshineAndStartsWithRawText() {
         val settings = KeyVoiceSettings()

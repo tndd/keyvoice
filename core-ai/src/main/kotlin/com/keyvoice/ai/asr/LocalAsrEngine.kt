@@ -79,7 +79,7 @@ class SherpaOnnxAsrEngine(
             check(modelManager.isInstalled(id)) { "音声モデルをモデル管理から導入してください" }
             val dir = modelManager.modelDir(id)
             if (id == ModelId.TINYASR) {
-                TinyTrial.load(dir)
+                TinyAsr.load(dir)
                 loaded = plan
                 return
             }
@@ -244,7 +244,7 @@ class SherpaOnnxAsrEngine(
                     return@withLock if (pausePunct) buildPunctuatedSegments(committed) else committed.joinToString("")
                 }
                 val recording = samples.copyOf(count)
-                if (plan.model == ModelId.TINYASR) return@withLock TinyTrial.recognize(recording)
+                if (plan.model == ModelId.TINYASR) return@withLock TinyAsr.recognize(recording)
                 if (plan.model != ModelId.PARAKEET) {
                     val decoded = decode(recording)
                     return@withLock if (pausePunct) appendPeriodIfNeeded(decoded) else decoded
@@ -274,7 +274,7 @@ class SherpaOnnxAsrEngine(
     suspend fun release() = withContext(Dispatchers.IO) { mutex.withLock { releaseInternal() } }
 
     private fun releaseInternal() {
-        if (loaded?.model == ModelId.TINYASR) TinyTrial.release()
+        if (loaded?.model == ModelId.TINYASR) TinyAsr.release()
         vad?.release()
         vad = null
         online?.release()

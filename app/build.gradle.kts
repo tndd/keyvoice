@@ -14,7 +14,6 @@ android {
         targetSdk = 35
         versionCode = System.getenv("KEYVOICE_VERSION_CODE")?.toInt() ?: 2
         versionName = "0.1.1"
-        buildConfigField("boolean", "TINY_TRIAL", "false")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -40,11 +39,6 @@ android {
     if (providers.gradleProperty("keyvoiceTrial").isPresent) {
         buildTypes.getByName("debug").applicationIdSuffix = ".trial"
         sourceSets.getByName("debug").res.srcDir("src/trial/res")
-        providers.gradleProperty("tinyTrialDir").orNull?.let { dir ->
-            buildTypes.getByName("debug").buildConfigField("boolean", "TINY_TRIAL", "true")
-            sourceSets.getByName("debug").jniLibs.srcDir("$dir/libs")
-            sourceSets.getByName("debug").assets.srcDir("$dir/assets")
-        }
         providers.gradleProperty("asrProbeLibs").orNull?.let { libs ->
             sourceSets.getByName("androidTest").apply {
                 java.srcDir("../scripts/asr-eval/kotlin")

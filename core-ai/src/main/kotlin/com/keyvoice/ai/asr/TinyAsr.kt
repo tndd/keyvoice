@@ -3,8 +3,8 @@ package com.keyvoice.ai.asr
 import java.io.File
 import org.json.JSONArray
 
-/** 試用版の一括認識。呼び出しと解放は認識エンジンの mutex 内に限定する。 */
-internal object TinyTrial {
+/** 日本語の一括認識。呼び出しと解放は認識エンジンの mutex 内に限定する。 */
+internal object TinyAsr {
     private external fun loadTiny(path: String, vad: String)
     private external fun freeTiny()
     private external fun decodeTiny(samples: FloatArray, live: Boolean, batch: Boolean)
@@ -12,9 +12,9 @@ internal object TinyTrial {
 
     fun load(dir: File) {
         try {
-            System.loadLibrary("tinytrial")
+            System.loadLibrary("tinyasr")
         } catch (e: UnsatisfiedLinkError) {
-            throw IllegalStateException("TinyASR 試用版が必要です", e)
+            throw IllegalStateException("TinyASR ライブラリを読み込めません", e)
         }
         loadTiny(dir.resolve("ja.tzf").path, dir.resolve("silero_vad.onnx").path)
     }

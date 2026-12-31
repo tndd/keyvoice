@@ -120,7 +120,7 @@ enum class ModelId(
         id = "tinyasr-ja-c2e03f2",
         category = ModelCategory.ASR,
         displayName = "TinyASR JA",
-        roleLabel = "試用・一括",
+        roleLabel = "軽量・一括",
         description = "日本語の軽量モデル。録音停止後に認識します。専用の発話検出モデルも一緒に取得します。",
         downloadUrl = TINY_BASE + "ja.tzf.gz",
         approxSizeMb = 41,

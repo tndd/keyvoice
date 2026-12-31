@@ -24,7 +24,6 @@ import kotlinx.coroutines.sync.withLock
  */
 class ModelManager(
     context: Context,
-    private val supportsTiny: Boolean = false,
 ) {
     private val modelsRoot = File(context.applicationContext.filesDir, "models").apply { mkdirs() }
 
@@ -54,7 +53,7 @@ class ModelManager(
     }
 
     private fun buildInitialStates(): Map<ModelId, ModelDownloadState> {
-        return ModelId.entries.filter { it != ModelId.TINYASR || supportsTiny }.associateWith { id ->
+        return ModelId.entries.associateWith { id ->
             val size = installedSizeBytes(id)
             if (size > 0L) ModelDownloadState.Installed(size) else ModelDownloadState.NotInstalled
         }
@@ -93,7 +92,7 @@ class ModelManager(
         val dir = modelDir(id)
         if (!dir.exists()) return 0L
         if (id == ModelId.TINYASR) {
-            if (!supportsTiny || id.files.any { File(dir, it.fileName).length() != it.unpackedBytes }) return 0L
+            if (id.files.any { File(dir, it.fileName).length() != it.unpackedBytes }) return 0L
             return id.files.sumOf { File(dir, it.fileName).length() }
         }
         if (id.isArchiveTarBz2) {
