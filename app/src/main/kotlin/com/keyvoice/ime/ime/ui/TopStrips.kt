@@ -8,7 +8,6 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Height
-import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.sp
@@ -163,7 +162,7 @@ internal fun ToolbarMenuPanel(
     val colors = KeyVoiceColors
     val entries: List<Triple<ImageVector, String, () -> Unit>> =
         ToolbarItem.entries.map { item -> Triple(item.icon, item.label) { onPick(item) } } + listOf(
-            Triple(Icons.Rounded.Mic, "音声パネル", onVoicePanel),
+            Triple(KeyVoiceIcons.VoiceWaveSimple, "音声パネル", onVoicePanel),
             Triple(Icons.Rounded.Height, "高さ調整", onHeightAdjust),
         )
     Column(modifier.background(colors.surfaceBar)) {
