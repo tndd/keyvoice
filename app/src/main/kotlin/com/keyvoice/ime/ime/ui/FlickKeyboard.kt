@@ -938,18 +938,20 @@ internal fun CursorKeyBox(
     val tick = directionTick()
     val scope = rememberCoroutineScope()
     var pressedAt by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
+    var pressed by remember { mutableStateOf(false) }
     var active by remember { mutableStateOf<FlickDirection?>(null) }
     var center by remember { mutableStateOf(Offset.Zero) }
     Box(
         modifier.onGloballyPositioned { center = Offset(it.size.width / 2f, it.size.height / 2f) }
             .clip(RoundedCornerShape(10.dp))
-            .background(if (active != null) colors.actionKeyPressed else colors.actionKey)
+            .background(if (pressed) colors.actionKeyPressed else colors.actionKey)
             .pointerInput(direction, options.threshold, options.haptic, options.repeatDelayMs) {
                 val threshold = options.threshold.dp.toPx()
                 awaitEachGesture {
                     val down = awaitFirstDown()
                     down.consume()
                     pressedAt = down.uptimeMillis
+                    pressed = true
                     active = FlickDirection.CENTER
                     val gesture = CursorGesture(direction, size.width, 14.dp.toPx())
                     val feedback = DirectionFeedback()
@@ -957,6 +959,8 @@ internal fun CursorKeyBox(
                         delay(options.repeatDelayMs.toLong())
                         while (isActive) {
                             if (!gesture.hold()) break
+                            // 反復開始後はガイド・方向矢印を閉じ、フリック操作と競合させない。
+                            active = null
                             move(direction, false)
                             delay(80)
                         }
@@ -968,8 +972,8 @@ internal fun CursorKeyBox(
                             c.consume()
                             val displacement = c.position - down.position
                             val next = resolveFlickDirection(arrows, displacement.x, displacement.y, threshold)
-                            if (next != active) {
-                                hold.cancel()
+                            if (next != FlickDirection.CENTER) hold.cancel()
+                            if (!gesture.isRepeating && next != active) {
                                 if (feedback.transition(active ?: FlickDirection.CENTER, next, c.uptimeMillis)) tick()
                                 active = next
                             }
@@ -981,6 +985,7 @@ internal fun CursorKeyBox(
                         }
                     } finally {
                         hold.cancel()
+                        pressed = false
                         active = null
                     }
                 }

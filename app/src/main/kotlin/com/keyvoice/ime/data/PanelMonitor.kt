@@ -22,7 +22,7 @@ internal fun panel(model: String, width: Int, height: Int): String {
 
 // 既定ディスプレイだけを監視する。不要時は close() で解除できる。
 internal class PanelMonitor(context: Context) : AutoCloseable {
-    private val manager = context.getSystemService(DisplayManager::class.java)
+    private val manager: DisplayManager? = context.getSystemService(DisplayManager::class.java)
     private val detectedPanel = MutableStateFlow("")
     val currentPanel: StateFlow<String> = detectedPanel
     private val listener = object : DisplayManager.DisplayListener {
@@ -33,15 +33,15 @@ internal class PanelMonitor(context: Context) : AutoCloseable {
 
     init {
         refresh()
-        manager.registerDisplayListener(listener, Handler(Looper.getMainLooper()))
+        manager?.registerDisplayListener(listener, Handler(Looper.getMainLooper()))
     }
 
     private fun refresh() {
-        val mode = manager.getDisplay(Display.DEFAULT_DISPLAY)?.mode
+        val mode = manager?.getDisplay(Display.DEFAULT_DISPLAY)?.mode
         detectedPanel.value = if (mode == null) "" else panel(Build.MODEL, mode.physicalWidth, mode.physicalHeight)
     }
 
     override fun close() {
-        manager.unregisterDisplayListener(listener)
+        manager?.unregisterDisplayListener(listener)
     }
 }

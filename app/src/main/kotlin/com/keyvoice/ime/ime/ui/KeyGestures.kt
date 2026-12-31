@@ -88,6 +88,7 @@ internal class CursorGesture(private val direction: Int, private val width: Int,
     private var repeated = false
     private var canRepeat = true
     private var anchor: Float? = null
+    val isRepeating: Boolean get() = repeated
 
     fun hold(): Boolean {
         if (!canRepeat) return false
@@ -98,7 +99,7 @@ internal class CursorGesture(private val direction: Int, private val width: Int,
     fun update(next: FlickDirection, dx: Float, released: Boolean): CursorMove? {
         if (next != FlickDirection.CENTER) canRepeat = false
         if (repeated) return null
-        if (anchor == null && next.x != 0 && abs(dx) >= width) {
+        if (anchor == null && width > 0 && step > 0f && next.x != 0 && abs(dx) >= width) {
             anchor = next.x * (width - step)
         }
         anchor?.let {
