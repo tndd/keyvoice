@@ -69,7 +69,9 @@ class KeyboardProbeTest {
                 Thread.sleep(150)
                 check(find("▲") == null)
             }
-            if (dx != 0 || dy != 0) send(MotionEvent.ACTION_MOVE, dx, dy)
+            if (dy < -1) {
+                for (stepY in -1 downTo dy) send(MotionEvent.ACTION_MOVE, dx, stepY)
+            } else if (dx != 0 || dy != 0) send(MotionEvent.ACTION_MOVE, dx, dy)
             if (guide) waitFor("guide") { find("▲") != null && find("▼") != null }
         } finally {
             send(MotionEvent.ACTION_UP, dx, dy)
@@ -129,7 +131,7 @@ class KeyboardProbeTest {
         try {
             runBlocking {
                 repo.update { it.copy(defaultLayout = KeyboardLayoutMode.FLICK_12KEY,
-                    startInVoiceMode = false, flickDistanceDp = 20, enableZenzLlm = false,
+                    startInVoiceMode = false, enableJapaneseSwipe = true, flickDistanceDp = 20, enableZenzLlm = false,
                     guideDelayMs = 500, repeatDelayMs = 800, enableLiveConversion = false) }
             }
             run()
@@ -219,6 +221,12 @@ class KeyboardProbeTest {
         expect(start)
         main { check(field.text.toString() == seed) }
         launch("")
+        // わ→や行→な行をまたぐ高速フリックでも「ん」の未確定入力を維持。
+        touch(key("わ"), dy = -4)
+        expect(1, true)
+        main { check(field.text.toString() == "ん") }
+        touch(key("削除"))
+        expect(0)
         val kana = key("あ")
         val total = pitch + 3
         repeat(total) { touch(kana) }
