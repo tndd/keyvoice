@@ -69,6 +69,12 @@ Android 端末から最新の `keyvoice-*.apk` をダウンロードしてその
 ./gradlew :core-converter:test :app:testDebugUnitTest :app:assembleDebug
 ```
 
+試用版（`com.keyvoice.ime.trial`）のデータや配置済みモデルを消去せずにエミュレーター上で計装テスト・実タッチ回帰を実行する場合は、上書きインストール対応のスクリプトを使用します。
+
+```bash
+scripts/keyboard-probe.sh --install all
+```
+
 初回ビルド時、Gradle タスクにより `sherpa-onnx` Android AAR が `core-ai/libs/` に自動取得され、`llama.cpp` が Android NDK / CMake でビルドされます。
 
 ## ライセンス

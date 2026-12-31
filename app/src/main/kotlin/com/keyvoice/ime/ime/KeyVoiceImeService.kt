@@ -221,16 +221,8 @@ class KeyVoiceImeService :
                 val state by controller.uiState.collectAsState()
                 val options = com.keyvoice.ime.ime.ui.GestureOptions(
                     state.dialDiameter, state.dialOpacity, state.dialDistance, state.flickDistanceDp, state.haptics, state.guideDelayMs, state.repeatDelayMs,
-                    previewDelete = { count ->
-                        previewCursor = editor?.cursor()
-                        if (previewCursor == null) "" else controller.previewDelete(count)
-                    },
-                    deleteRange = { text ->
-                        if (previewCursor != null && previewCursor == editor?.cursor()) {
-                            edits.clear()
-                            controller.deleteRange(text)
-                        }
-                    },
+                    previewDelete = ::previewRangeDeletion,
+                    deleteRange = ::commitRangeDeletion,
                     repeatDelete = { if (!edits.backspace()) controller.onBackspace(ordinary = true) },
                     afterTick = { dropReleaseHaptic = true },
                 )
@@ -526,11 +518,9 @@ class KeyVoiceImeService :
             }
         }
         if (newSelStart >= 0 && newSelEnd >= 0 && newSelStart != newSelEnd) {
-            val selected = ic.getSelectedText(0)?.toString().orEmpty()
-            if (selected.isNotBlank()) {
-                val left = ic.getTextBeforeCursor(32, 0)?.toString().orEmpty()
-                val right = ic.getTextAfterCursor(32, 0)?.toString().orEmpty()
-                controller.onEditorSelectionChanged(selected, left, right)
+            val selection = ic.selectionSnapshot(32, 32)
+            if (selection != null && selection.selected.isNotBlank()) {
+                controller.onEditorSelectionChanged(selection.selected, selection.before, selection.after)
                 return
             }
         }
@@ -585,6 +575,47 @@ class KeyVoiceImeService :
             }
         } catch (_: Throwable) {
         }
+    }
+
+    private fun previewRangeDeletion(count: Int): String {
+        val state = controller.uiState.value
+        val ic = editor
+        if (state.isPasswordField || ic == null) {
+            previewCursor = null
+            return ""
+        }
+        val snap = if (state.hasComposing) ic.snapshot(0, 0) else ic.snapshot(1024, 0)
+        previewCursor = snap?.cursor
+        if (snap == null) return ""
+        return if (state.hasComposing) {
+            controller.previewDelete(count, unselected = true)
+        } else {
+            controller.previewDelete(count, preceding = snap.before(1024), unselected = true)
+        }
+    }
+
+    private fun commitRangeDeletion(text: String) {
+        val expectedCursor = previewCursor
+        previewCursor = null
+        val state = controller.uiState.value
+        val ic = editor ?: return
+        if (expectedCursor == null || text.isEmpty() || state.isPasswordField) return
+        if (state.hasComposing) {
+            val snap = ic.snapshot(0, 0) ?: return
+            if (snap.cursor != expectedCursor) return
+            edits.clear()
+            controller.deleteRange(text, unselected = true)
+            return
+        }
+        val snap = ic.snapshot(text.length + 24, 0) ?: return
+        if (snap.cursor != expectedCursor) return
+        edits.clear()
+        controller.deleteRange(
+            text = text,
+            preceding = snap.before(text.length),
+            unselected = true,
+            replaceCommitted = { len -> history.apply(ic, len, "", snapshot = snap) },
+        )
     }
 
     private fun performHaptic() {
