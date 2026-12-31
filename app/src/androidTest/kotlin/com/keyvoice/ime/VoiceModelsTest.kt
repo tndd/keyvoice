@@ -158,7 +158,7 @@ class VoiceModelsTest {
         app.llmEngine.unloadZenz()
         val file = app.modelManager.resolveSingleModelFile(ModelId.ZENZ_V31_XSMALL)!!
         val native = com.keyvoice.ai.llm.LlamaNative
-        val handle = native.nativeLoadModel(file.absolutePath, 256, 2)
+        val handle = native.nativeLoadModel(file.absolutePath, 256, 2, 1)
         assertTrue(handle != 0L)
         try {
             for (prompt in listOf("\uEE00ニホンゴ\uEE01", "にほんご".repeat(500))) {

@@ -420,6 +420,155 @@ std::string runNBestCompletion(
     return joined;
 }
 
+// 全トークン位置で分岐するビーム探索。先頭だけを分ける N-best と違い、文中の別変換も残る。
+// 返り値は "累積対数確率\x1F本文" を \x1E で連結したもの（確率の高い順）。
+std::string runBeamCompletion(
+        LlamaSession *session,
+        const std::string &prompt,
+        jint maxTokens,
+        const std::string &stopSeq,
+        jint beamWidth) {
+    if (prompt.empty() || beamWidth <= 0) return "";
+
+    std::lock_guard<std::mutex> lock(session->mu);
+    llama_memory_t mem = llama_get_memory(session->ctx);
+    llama_memory_clear(mem, true);
+
+    const int width = std::min<int>(beamWidth, static_cast<int>(llama_n_seq_max(session->ctx)));
+    std::vector<llama_token> tokens(static_cast<size_t>(session->n_ctx));
+    const int n_prompt = llama_tokenize(
+            session->vocab, prompt.c_str(), static_cast<int32_t>(prompt.size()),
+            tokens.data(), static_cast<int32_t>(tokens.size()), true, true);
+    if (n_prompt <= 0 || n_prompt > session->n_ctx - 16) return "";
+
+    llama_batch promptBatch = llama_batch_get_one(tokens.data(), n_prompt);
+    if (llama_decode(session->ctx, promptBatch) != 0) return "";
+
+    struct Beam { std::string text; float score; llama_seq_id seq; llama_token next; int logitIndex; };
+    struct Expansion { size_t parent; llama_token token; float score; };
+
+    const int32_t n_vocab = llama_vocab_n_tokens(session->vocab);
+    const llama_token padTok = llama_vocab_pad(session->vocab);
+    std::vector<Beam> beams{{"", 0.0f, 0, 0, -1}};
+    std::vector<std::pair<float, std::string>> finished;
+    llama_batch batch = llama_batch_init(width, 0, 1);
+    char pieceBuf[256];
+    int position = n_prompt;
+    const int limit = std::max(1, static_cast<int>(maxTokens));
+
+    for (int step = 0; step < limit && !beams.empty(); ++step) {
+        std::vector<Expansion> expansions;
+        for (size_t b = 0; b < beams.size(); ++b) {
+            const float *logits = llama_get_logits_ith(session->ctx, beams[b].logitIndex);
+            if (logits == nullptr) continue;
+            float maxLogit = logits[0];
+            for (int32_t i = 1; i < n_vocab; ++i) maxLogit = std::max(maxLogit, logits[i]);
+            double sum = 0.0;
+            for (int32_t i = 0; i < n_vocab; ++i) sum += std::exp(logits[i] - maxLogit);
+            const float logSum = maxLogit + static_cast<float>(std::log(sum));
+
+            std::vector<std::pair<float, llama_token>> top;
+            for (llama_token tok = 0; tok < n_vocab; ++tok) {
+                const bool eog = llama_vocab_is_eog(session->vocab, tok);
+                if (tok == padTok || (!eog && (llama_vocab_is_control(session->vocab, tok) ||
+                    (llama_vocab_get_attr(session->vocab, tok) & LLAMA_TOKEN_ATTR_UNKNOWN) != 0))) continue;
+                top.emplace_back(logits[tok], tok);
+            }
+            const size_t keep = std::min(top.size(), static_cast<size_t>(width));
+            std::partial_sort(top.begin(), top.begin() + keep, top.end(),
+                              [](const auto &a, const auto &c) { return a.first > c.first; });
+            for (size_t i = 0; i < keep; ++i) {
+                expansions.push_back({b, top[i].second, beams[b].score + top[i].first - logSum});
+            }
+        }
+        std::sort(expansions.begin(), expansions.end(),
+                  [](const Expansion &a, const Expansion &c) { return a.score > c.score; });
+
+        std::vector<Beam> next;
+        for (const auto &e : expansions) {
+            if (static_cast<int>(next.size()) >= width) break;
+            if (llama_vocab_is_eog(session->vocab, e.token)) {
+                finished.emplace_back(e.score, beams[e.parent].text);
+                continue;
+            }
+            std::string text = beams[e.parent].text;
+            const int len = llama_token_to_piece(
+                    session->vocab, e.token, pieceBuf, sizeof(pieceBuf) - 1, 0, false);
+            if (len > 0) text.append(pieceBuf, static_cast<size_t>(len));
+            const auto stop = stopSeq.empty() ? std::string::npos : text.find(stopSeq);
+            if (stop != std::string::npos) {
+                finished.emplace_back(e.score, text.substr(0, stop));
+                continue;
+            }
+            // seq には一旦親の番号を入れ、下で実際の割り当てに置き換える。
+            next.push_back({std::move(text), e.score, static_cast<llama_seq_id>(e.parent), e.token, -1});
+        }
+
+        // 対数確率は増えないため、完成済みが十分あり残りが追い越せなければ終了する。
+        if (static_cast<int>(finished.size()) >= width) {
+            std::sort(finished.begin(), finished.end(),
+                      [](const auto &a, const auto &c) { return a.first > c.first; });
+            if (next.empty() || next.front().score <= finished[width - 1].first) break;
+        }
+        if (next.empty()) break;
+
+        // 親の KV を引き継ぐ。最初の子は親の系列をそのまま使い、2番目以降は空き系列へ複製する。
+        std::vector<bool> used(static_cast<size_t>(width), false);
+        std::vector<bool> claimed(beams.size(), false);
+        std::vector<llama_seq_id> assigned(next.size(), -1);
+        for (size_t i = 0; i < next.size(); ++i) {
+            const size_t parent = static_cast<size_t>(next[i].seq);
+            if (!claimed[parent]) {
+                claimed[parent] = true;
+                assigned[i] = beams[parent].seq;
+                used[static_cast<size_t>(assigned[i])] = true;
+            }
+        }
+        for (size_t i = 0; i < next.size(); ++i) {
+            if (assigned[i] >= 0) continue;
+            llama_seq_id slot = 0;
+            while (used[static_cast<size_t>(slot)]) ++slot;
+            used[static_cast<size_t>(slot)] = true;
+            llama_memory_seq_rm(mem, slot, -1, -1);
+            llama_memory_seq_cp(mem, beams[static_cast<size_t>(next[i].seq)].seq, slot, -1, -1);
+            assigned[i] = slot;
+        }
+        for (int slot = 0; slot < width; ++slot) {
+            if (!used[static_cast<size_t>(slot)]) llama_memory_seq_rm(mem, slot, -1, -1);
+        }
+
+        batch.n_tokens = static_cast<int32_t>(next.size());
+        for (size_t i = 0; i < next.size(); ++i) {
+            next[i].seq = assigned[i];
+            next[i].logitIndex = static_cast<int>(i);
+            batch.token[i] = next[i].next;
+            batch.pos[i] = position;
+            batch.n_seq_id[i] = 1;
+            batch.seq_id[i][0] = assigned[i];
+            batch.logits[i] = 1;
+        }
+        ++position;
+        beams = std::move(next);
+        if (llama_decode(session->ctx, batch) != 0) break;
+    }
+    llama_batch_free(batch);
+
+    std::sort(finished.begin(), finished.end(),
+              [](const auto &a, const auto &c) { return a.first > c.first; });
+    std::string joined;
+    std::vector<std::string> seen;
+    for (const auto &item : finished) {
+        const std::string clean = sanitizeUtf8(item.second);
+        if (clean.empty() || std::find(seen.begin(), seen.end(), clean) != seen.end()) continue;
+        if (!joined.empty()) joined.push_back('\x1E');
+        joined.append(std::to_string(item.first)).push_back('\x1F');
+        joined.append(clean);
+        seen.push_back(clean);
+        if (static_cast<int>(seen.size()) >= width) break;
+    }
+    return joined;
+}
+
 } // namespace
 
 extern "C" {
@@ -445,7 +594,8 @@ Java_com_keyvoice_ai_llm_LlamaNative_nativeLoadModel(
         jobject,
         jstring jModelPath,
         jint nCtx,
-        jint nThreads) {
+        jint nThreads,
+        jint nSeqMax) {
     setLastError("");
     const std::string modelPath = jstringToStdString(env, jModelPath);
     if (modelPath.empty()) {
@@ -481,6 +631,11 @@ Java_com_keyvoice_ai_llm_LlamaNative_nativeLoadModel(
     cparams.n_batch = cparams.n_ctx;
     cparams.n_threads = nThreads > 0 ? nThreads : 4;
     cparams.n_threads_batch = cparams.n_threads;
+    if (nSeqMax > 1) {
+        // ビーム間でプロンプトの KV を共有し、系列ごとに文脈長を分割しない。
+        cparams.n_seq_max = static_cast<uint32_t>(nSeqMax);
+        cparams.kv_unified = true;
+    }
 
     session->ctx = llama_init_from_model(session->model, cparams);
     if (session->ctx == nullptr) {
@@ -563,6 +718,28 @@ Java_com_keyvoice_ai_llm_LlamaNative_nativeCompleteNBest(
             maxTokens,
             jstringToStdString(env, jStopSeq),
             maxCandidates);
+    return env->NewStringUTF(output.c_str());
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_keyvoice_ai_llm_LlamaNative_nativeCompleteBeam(
+        JNIEnv *env,
+        jobject,
+        jlong handle,
+        jstring jPrompt,
+        jint maxTokens,
+        jstring jStopSeq,
+        jint beamWidth) {
+    if (handle == 0) {
+        return env->NewStringUTF("");
+    }
+    auto *session = reinterpret_cast<LlamaSession *>(handle);
+    const std::string output = runBeamCompletion(
+            session,
+            jstringToStdString(env, jPrompt),
+            maxTokens,
+            jstringToStdString(env, jStopSeq),
+            beamWidth);
     return env->NewStringUTF(output.c_str());
 }
 
