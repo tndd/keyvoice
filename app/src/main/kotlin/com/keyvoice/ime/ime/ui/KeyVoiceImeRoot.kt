@@ -122,6 +122,7 @@ fun KeyVoiceImeRoot(
     onSwitchLayout: (KeyboardLayoutMode) -> Unit,
     onCycleLayout: () -> Unit,
     onToggleVoiceMode: () -> Unit,
+    onToggleDictation: () -> Unit,
     onStartVoice: () -> Unit,
     onStopVoice: () -> Unit,
     onReviewVoice: (() -> Unit)?,
@@ -139,6 +140,7 @@ fun KeyVoiceImeRoot(
         // 入力欄が変わったら履歴の画面は閉じる。
         var showClips by remember(state.inputSession, state.isPasswordField, state.inputMode) { mutableStateOf(false) }
         var showEmoji by remember(state.inputSession, state.isPasswordField, state.inputMode) { mutableStateOf(false) }
+        var showMenu by remember(state.inputSession, state.isPasswordField, state.inputMode) { mutableStateOf(false) }
         // 高さのない横画面では、キーを低くして片側に寄せ、反対側にメニューと候補を置く。
         val configuration = LocalConfiguration.current
         val compact = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE &&
@@ -181,6 +183,15 @@ fun KeyVoiceImeRoot(
             Column(modifier = Modifier.fillMaxWidth()) {
                 HorizontalDivider(color = colors.divider, thickness = 1.dp)
 
+                val toolbarActions = ToolbarActions(
+                    undo = undo,
+                    redo = redo,
+                    clipboard = { pruneClips(); showEmoji = false; showMenu = false; showClips = true },
+                    emoji = { showClips = false; showMenu = false; showEmoji = true },
+                    settings = onOpenSettings,
+                    dictation = onToggleDictation,
+                    voicePanel = onToggleVoiceMode,
+                )
                 val topStrip: @Composable () -> Unit = {
                 // キーボード表示時は上部ストリップを常に固定高（42dp）で確保し、打鍵による高さジャンプを防止
                 if (edits.action == null && edits.state != null) {
@@ -251,10 +262,9 @@ fun KeyVoiceImeRoot(
                         else -> {
                             IdleTopStrip(
                                 state, clips,
-                                openClips = { pruneClips(); showClips = true },
                                 quickClip = quickClip, paste = paste, dismissQuick = dismissQuick,
-                                undo = undo, redo = redo, settings = onOpenSettings,
-                                openEmoji = { showEmoji = true },
+                                openMenu = { showClips = false; showEmoji = false; showMenu = true },
+                                actions = toolbarActions,
                             )
                         }
                     }
@@ -442,6 +452,18 @@ fun KeyVoiceImeRoot(
                                 }
                             }
                         }
+                    }
+                    if (showMenu) {
+                        ToolbarMenuPanel(
+                            onPick = toolbarActions::run,
+                            onVoicePanel = onToggleVoiceMode,
+                            onHeightAdjust = {
+                                draftHeightPercent = (state.keyboardHeightScale * 100f).roundToInt().toFloat()
+                                showHeightAdjustBar = true
+                            },
+                            onClose = { showMenu = false },
+                            modifier = Modifier.matchParentSize().zIndex(1f),
+                        )
                     }
                     if (showEmoji) {
                         EmojiPanel(

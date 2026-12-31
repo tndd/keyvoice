@@ -1,5 +1,6 @@
 package com.keyvoice.ime
 
+import com.keyvoice.ime.data.ToolbarItem
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.Intent
 import android.graphics.Rect
@@ -315,6 +316,45 @@ class KeyboardProbeTest {
         shot("land.png")
         automation.setRotation(android.app.UiAutomation.ROTATION_FREEZE_0)
         automation.setRotation(android.app.UiAutomation.ROTATION_UNFREEZE)
+    }
+
+    @Test fun toolbarMenuAndOrder() = probe {
+        fun tap(name: String) {
+            Thread.sleep(1000)
+            if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
+            touch(key(name))
+        }
+        fun shot(name: String) = automation.takeScreenshot()?.let { bitmap ->
+            app.cacheDir.resolve(name).outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 90, it) }
+        }
+        // 前のテストでコピーした内容がツールバーに出ないようにする。
+        runBlocking { app.settingsRepository.update { it.copy(clipMinutes = -1, toolbar = ToolbarItem.entries) } }
+        launch("")
+        Thread.sleep(1500)
+        if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
+        val order = listOf("機能一覧", "元に戻す", "やり直す", "クリップボード履歴、0件", "絵文字", "設定", "音声入力")
+            .map { key(it).left }
+        check(order == order.sorted()) { "order: $order" }
+        shot("toolbar.png")
+        tap("機能一覧")
+        Thread.sleep(800)
+        shot("menu.png")
+        tap("機能一覧を閉じる")
+        runBlocking {
+            app.settingsRepository.update { it.copy(toolbar = listOf(ToolbarItem.VOICE, ToolbarItem.UNDO)) }
+        }
+        Thread.sleep(1500)
+        if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
+        check(key("音声入力").left < key("元に戻す").left)
+        check(find("絵文字") == null)
+        // 非表示の機能は一覧から使える。
+        tap("機能一覧")
+        tap("絵文字")
+        waitFor("emoji panel") {
+            if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
+            find("😃") != null
+        }
+        runBlocking { app.settingsRepository.update { it.copy(clipMinutes = 60, toolbar = ToolbarItem.entries) } }
     }
 
     @Test fun gestures() = probe {

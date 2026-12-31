@@ -146,6 +146,19 @@ class KeyVoiceApp : Application() {
         return (listOfNotNull(best) + options).distinct().take(3)
     }
 
+    /** 連続入力は区切りごとの一括認識なので、TinyASR があれば優先する。 */
+    suspend fun dictationModel(): ModelId? {
+        val settings = settingsRepository.settingsFlow.first()
+        return (listOf(ModelId.TINYASR) + listOfNotNull(settings.asr) +
+            listOf(ModelId.MOONSHINE_BASE_JA, ModelId.PARAKEET))
+            .firstOrNull { it.isAsr && it != ModelId.NEMOTRON && modelManager.isInstalled(it) }
+    }
+
+    fun dictation(
+        onActive: (Boolean) -> Unit, onText: (String) -> Unit,
+        onMessage: (String) -> Unit, onFinished: () -> Unit,
+    ) = com.keyvoice.ai.asr.ContinuousDictation(this, asrEngine, onActive, onText, onMessage, onFinished)
+
     fun voiceController(
         allowReplay: Boolean = false,
         autoPolishByDefault: Boolean = false,
