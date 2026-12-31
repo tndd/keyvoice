@@ -124,6 +124,8 @@ class KeyboardProbeTest {
         val service = automation.serviceInfo
         service.flags = service.flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
         automation.serviceInfo = service
+        val captureFile = app.cacheDir.resolve("keyboard-probe.png")
+        captureFile.delete()
         try {
             runBlocking {
                 repo.update { it.copy(defaultLayout = KeyboardLayoutMode.FLICK_12KEY,
@@ -135,8 +137,7 @@ class KeyboardProbeTest {
             if (InstrumentationRegistry.getArguments().getString("capture") != "true") throw failure
             val shot = automation.takeScreenshot()
             if (shot != null) {
-                val file = app.cacheDir.resolve("keyboard-probe.png")
-                file.outputStream().use { shot.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+                captureFile.outputStream().use { shot.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
             }
             throw failure
         } finally {
@@ -170,12 +171,47 @@ class KeyboardProbeTest {
         expect(start + 1)
         runBlocking { app.settingsRepository.update { it.copy(repeatDelayMs = 300) } }
         Thread.sleep(200)
-        touch(key("カーソル右"), holdMs = 550)
+        // 反復開始後（repeatDelayMs < guideDelayMs）はガイドを表示せずに連続移動する。
+        val repeatArrow = key("カーソル右")
+        val repeatDown = SystemClock.uptimeMillis()
+        val downEvent = MotionEvent.obtain(repeatDown, repeatDown, MotionEvent.ACTION_DOWN,
+            repeatArrow.exactCenterX(), repeatArrow.exactCenterY(), 0).apply { source = InputDevice.SOURCE_TOUCHSCREEN }
+        check(automation.injectInputEvent(downEvent, true))
+        downEvent.recycle()
+        try {
+            Thread.sleep(550)
+            check(find("▲") == null)
+        } finally {
+            val upEvent = MotionEvent.obtain(repeatDown, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP,
+                repeatArrow.exactCenterX(), repeatArrow.exactCenterY(), 0).apply { source = InputDevice.SOURCE_TOUCHSCREEN }
+            check(automation.injectInputEvent(upEvent, true))
+            upEvent.recycle()
+        }
         waitFor("repeat") {
             var pos = -1
             main { pos = field.selectionStart }
             pos >= start + 3
         }
+        // guideDelayMs = 0 へ変更すると即座にガイドが表示され、離指後に消える。
+        runBlocking { app.settingsRepository.update { it.copy(guideDelayMs = 0, repeatDelayMs = 800) } }
+        Thread.sleep(200)
+        val immediateArrow = key("カーソル左")
+        val immDown = SystemClock.uptimeMillis()
+        val immDownEv = MotionEvent.obtain(immDown, immDown, MotionEvent.ACTION_DOWN,
+            immediateArrow.exactCenterX(), immediateArrow.exactCenterY(), 0).apply { source = InputDevice.SOURCE_TOUCHSCREEN }
+        check(automation.injectInputEvent(immDownEv, true))
+        immDownEv.recycle()
+        try {
+            waitFor("immediate-guide") { find("▲") != null && find("▼") != null }
+        } finally {
+            val immUpEv = MotionEvent.obtain(immDown, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP,
+                immediateArrow.exactCenterX(), immediateArrow.exactCenterY(), 0).apply { source = InputDevice.SOURCE_TOUCHSCREEN }
+            check(automation.injectInputEvent(immUpEv, true))
+            immUpEv.recycle()
+        }
+        waitFor("immediate-dismiss") { find("▲") == null }
+        runBlocking { app.settingsRepository.update { it.copy(guideDelayMs = 500) } }
+        Thread.sleep(200)
         main { field.setSelection(start) }
         touch(key("削除"))
         expect(start - 1)
@@ -184,14 +220,18 @@ class KeyboardProbeTest {
         main { check(field.text.toString() == seed) }
         launch("")
         val kana = key("あ")
-        repeat(pitch + 3) { touch(kana) }
-        expect(pitch + 3, true)
+        val total = pitch + 3
+        repeat(total) { touch(kana) }
+        expect(total, true)
         Thread.sleep(300)
+        var composingPitch = 0
+        main { composingPitch = field.layout.getLineStart(1) }
+        check(composingPitch in 1 until total)
         touch(key("カーソル左"), dy = -1)
-        expect(3, true)
+        expect(total - composingPitch, true)
         Thread.sleep(200)
         touch(key("カーソル右"), dy = 1)
-        expect(pitch + 3, true)
+        expect(total, true)
     }
 
     @Test fun latency() = probe {
@@ -246,10 +286,14 @@ class KeyboardProbeTest {
                     }
                 }
                 main { field.addTextChangedListener(watcher) }
-                val start = System.nanoTime()
-                touch(kanaKey)
-                check(done.await(3, java.util.concurrent.TimeUnit.SECONDS)) { "frame=$index" }
-                samples.add((stamp - start) / 1000)
+                try {
+                    val start = System.nanoTime()
+                    touch(kanaKey)
+                    check(done.await(3, java.util.concurrent.TimeUnit.SECONDS)) { "frame=$index" }
+                    samples.add((stamp - start) / 1000)
+                } finally {
+                    main { field.removeTextChangedListener(watcher) }
+                }
                 Thread.sleep(180)
             }
             main { activity.window.removeOnFrameMetricsAvailableListener(listener) }

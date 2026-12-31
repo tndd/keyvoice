@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 # 試用版をインストール済みのエミュレーターで実行。終了時に既定IMEを戻す。
-[[ $(adb get-serialno) == emulator-* ]] || exit 2
+serial=$(adb get-serialno 2>/dev/null || true)
+if [[ $serial != emulator-* ]]; then
+    echo "エミュレーターが1台だけ接続されている必要があります（複数接続時は ANDROID_SERIAL=emulator-XXXX を指定してください）" >&2
+    exit 2
+fi
 package=com.keyvoice.ime.trial
 ime=$package/com.keyvoice.ime.ime.KeyVoiceImeService
 previous=$(adb shell settings get secure default_input_method | tr -d '\r')

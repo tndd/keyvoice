@@ -217,8 +217,9 @@ fun SettingsTab(
                         onUpdate { it.copy(flickDistanceDp = value) }
                     },
                 )
+                val sharedNote = if (settings.separateScreens && settings.screen.isNotEmpty()) "（全画面共通）" else ""
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                SubsectionLabel("矢印キーの長押し")
+                SubsectionLabel("矢印キーの長押し$sharedNote")
                 DialAdjuster("反復開始", settings.repeatDelayMs, 300..2000, "ms", step = 50) { n -> onUpdate { it.copy(repeatDelayMs = n) } }
                 if (settings.repeatDelayMs <= settings.guideDelayMs) {
                     Text(
@@ -232,7 +233,7 @@ fun SettingsTab(
                 }) { Text("反復開始を標準に戻す") }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 SubsectionLabel("フリックガイド")
-                DialAdjuster("表示まで", settings.guideDelayMs, 0..1500, "ms", step = 50) { n -> onUpdate { it.copy(guideDelayMs = n) } }
+                DialAdjuster("表示まで$sharedNote", settings.guideDelayMs, 0..1500, "ms", step = 50) { n -> onUpdate { it.copy(guideDelayMs = n) } }
                 DialAdjuster("直径", settings.dialDiameter, 90..156, "dp") { n -> onUpdate { it.copy(dialDiameter = n) } }
                 DialAdjuster("背景の不透明度", settings.dialOpacity, 45..100, "%") { n -> onUpdate { it.copy(dialOpacity = n) } }
                 DialAdjuster("表示距離（1段 = 100%）", settings.dialDistance, 50..180, "%") { n -> onUpdate { it.copy(dialDistance = n) } }
@@ -241,7 +242,7 @@ fun SettingsTab(
                     onUpdate { it.copy(dialDiameter = 114, dialOpacity = 100, dialDistance = 100, guideDelayMs = 500) }
                 }) { Text("ガイドを標準に戻す") }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                SubsectionLabel("クリップボード履歴の自動消去")
+                SubsectionLabel("クリップボード履歴の自動消去$sharedNote")
                 val choices = mapOf(-1 to "履歴を無効化", 0 to "期限なし", 1 to "1分", 5 to "5分", 15 to "15分", 60 to "1時間")
                 for ((minutes, label) in choices) {
                     RadioOptionRow(label, null, settings.clipMinutes == minutes) {

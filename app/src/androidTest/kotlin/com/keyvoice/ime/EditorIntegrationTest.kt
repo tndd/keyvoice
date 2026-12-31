@@ -52,14 +52,31 @@ class EditorIntegrationTest {
             .build()
         assertEquals(1, mixed.visualTarget("あいうえ", 0, 3, -1))
         assertEquals(null, mixed.visualTarget("あいうえ", 0, 3, 1))
+        assertEquals(null, mixed.visualTarget("あいうえ", 0, 3, 0))
+        assertEquals(null, mixed.visualTarget("あいうえ", 0, 3, 2))
+
+        // 空 Rect が混在しても別行と誤認しない。
+        val withEmpty = CursorAnchorInfo.Builder().setMatrix(android.graphics.Matrix())
+            .setComposingText(0, "あい").setSelectionRange(1, 1)
+            .setInsertionMarkerLocation(20f, 30f, 52f, 60f, 1)
+            .addCharacterBounds(0, 0f, 0f, 0f, 0f, 1)
+            .addCharacterBounds(1, 20f, 30f, 40f, 60f, 1)
+            .build()
+        assertEquals(null, withEmpty.visualTarget("あい", 0, 1, -1))
 
         val single = android.text.InputType.TYPE_CLASS_TEXT
         val multi = single or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+        val imeMulti = single or android.text.InputType.TYPE_TEXT_FLAG_IME_MULTI_LINE
         assertEquals(false, com.keyvoice.ime.ime.shouldSendVerticalMove(single, -1, 3, false))
+        assertEquals(false, com.keyvoice.ime.ime.shouldSendVerticalMove(android.text.InputType.TYPE_CLASS_NUMBER, 1, 1, false))
+        assertEquals(false, com.keyvoice.ime.ime.shouldSendVerticalMove(android.text.InputType.TYPE_CLASS_PHONE, -1, 2, false))
+        assertEquals(false, com.keyvoice.ime.ime.shouldSendVerticalMove(android.text.InputType.TYPE_CLASS_DATETIME, 1, 2, false))
         assertEquals(false, com.keyvoice.ime.ime.shouldSendVerticalMove(multi, -1, 0, false))
         assertEquals(false, com.keyvoice.ime.ime.shouldSendVerticalMove(multi, 1, 10, true))
         assertEquals(true, com.keyvoice.ime.ime.shouldSendVerticalMove(multi, -1, 3, false))
         assertEquals(true, com.keyvoice.ime.ime.shouldSendVerticalMove(multi, 1, 3, false))
+        assertEquals(true, com.keyvoice.ime.ime.shouldSendVerticalMove(imeMulti, -1, 3, false))
+        assertEquals(true, com.keyvoice.ime.ime.shouldSendVerticalMove(android.text.InputType.TYPE_NULL, 1, 3, false))
     }
 
     @Test fun migrationAndPanelSwitches() = runBlocking {
@@ -172,6 +189,16 @@ class EditorIntegrationTest {
             assertEquals("abXY", edit.text.toString())
             replacing.undo(real)
             assertEquals("abcd", edit.text.toString())
+
+            // composingStart が実態とずれて確定後のカーソル位置が一致しない場合は履歴に積まない。
+            edit.setText("ab")
+            edit.setSelection(2)
+            val drifted = EditorHistory().apply { composingStart = 0 }
+            drifted.apply(real, 0, "Z")
+            assertEquals("abZ", edit.text.toString())
+            assertEquals(null, drifted.expected)
+            drifted.undo(real)
+            assertEquals("abZ", edit.text.toString())
         }
     }
 
