@@ -39,6 +39,12 @@ android {
     if (providers.gradleProperty("keyvoiceTrial").isPresent) {
         buildTypes.getByName("debug").applicationIdSuffix = ".trial"
         sourceSets.getByName("debug").res.srcDir("src/trial/res")
+        providers.gradleProperty("asrProbeLibs").orNull?.let { libs ->
+            sourceSets.getByName("androidTest").apply {
+                java.srcDir("../scripts/asr-eval/kotlin")
+                jniLibs.srcDir(libs)
+            }
+        }
     }
 
     buildTypes {
