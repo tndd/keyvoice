@@ -61,9 +61,16 @@ internal fun resolveFlickDirection(
 // 1回の押下につき1インスタンス。キャンセル時は離指を通知せず破棄する。
 internal class KanaGesture(start: Int?) {
     private val visited = mutableSetOf<Int>().apply { if (start != null) add(start) }
-    fun visit(key: Int?): Boolean {
+    private var axis: FlickDirection? = null
+
+    // 素早い直線は行をまたいでもフリック。方向転換または丁寧になぞる操作で移行。
+    fun visit(key: Int?, dx: Float, dy: Float, elapsed: Long): Boolean {
         if (key != null) visited.add(key)
-        return visited.size >= 3
+        if (axis == null && maxOf(abs(dx), abs(dy)) >= 0.5f) {
+            axis = if (abs(dx) > abs(dy)) FlickDirection.RIGHT else FlickDirection.UP
+        }
+        val cross = if (axis == FlickDirection.RIGHT) abs(dy) else abs(dx)
+        return visited.size >= 3 && (cross >= 0.75f || elapsed >= 220L)
     }
 }
 

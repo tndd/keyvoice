@@ -10,6 +10,14 @@ class KanaKanjiConverterTest {
         KanaKanjiConverter(TrieDictionary.loadBundled())
     }
 
+    @Test fun kanaFormsSurviveRankingAndAsyncMerge() {
+        assertEquals("ｶﾞｯﾂﾎﾟｰｽﾞ･ｳﾞA", KanaUtils.halfWidthKatakana("ガッツポーズ・ヴA"))
+        val base = converter.convert(ConversionRequest(reading = "にほんご", maxCandidates = 3))
+        assertEquals(listOf("日本語", "ニホンゴ", "ﾆﾎﾝｺﾞ"), base.map { it.text })
+        val merged = converter.mergeExternalCandidates(base, listOf(base.first().copy(text = "別案")), 3)
+        assertEquals(listOf("別案", "ニホンゴ", "ﾆﾎﾝｺﾞ"), merged.map { it.text })
+    }
+
     @Test
     fun bundledDictionaryLoadsSubstantialEntries() {
         assertTrue("Expected >= 10000 entries, got ${converter.dictionary.entryCount}", converter.dictionary.entryCount >= 10000)

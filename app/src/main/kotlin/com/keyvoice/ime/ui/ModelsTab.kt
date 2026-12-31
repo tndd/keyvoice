@@ -184,7 +184,11 @@ fun ModelsTab(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                 // 3. 認識後のテキスト整形
-                SubsectionLabel("認識後のテキスト整形（IME 音声確定時にも適用）")
+                SubsectionLabel("比較画面と入力後の整形")
+                Text(
+                    "録音中の「送信」は常に原文を入力します。「停止して確認」で原文を確認し、「変換」で別の表記を選べます。AI候補には LFM または Qwen が必要です。",
+                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 val availablePolish = PolishMode.entries.filter { it.model == null || installed(it.model) }
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -220,7 +224,7 @@ fun ModelsTab(
 
                 Text(
                     text = when {
-                        settings.polish == PolishMode.RAW -> "認識結果をそのまま入力します。入力後でも右下の「AI校正」から随時整形できます。"
+                        settings.polish == PolishMode.RAW -> "認識結果をそのまま入力します。入力後でも右下の「整形」から随時整形できます。"
                         settings.polish == PolishMode.RULES -> "余分な空白・フィラー（「えーと」等）をルールベースで整理します。"
                         settings.polishStyle == SpeechPolishStyle.SMART_EDIT ->
                             "LFM / Qwen が誤認識・同音異義語・ひらがな・句読点を自然な日本語へ校正します（長文は自動分割）。"

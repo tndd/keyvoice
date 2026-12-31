@@ -346,6 +346,14 @@ class LocalLlmEngine(
             append("<|im_start|>assistant\n")
         }
 
+        fun distinctSpeechVariants(original: String, proposals: List<String>): List<String> {
+            fun key(value: String) = value.filterNot { it.isWhitespace() || it in "、。,.!?！？" }
+            val seen = mutableSetOf(key(original))
+            return proposals.mapNotNull { SpeechTextPostProcessor.acceptSmartEdit(original, it) }
+                .filter { seen.add(key(it)) }
+                .take(6)
+        }
+
         fun parseReconvertCandidates(
             raw: String,
             original: String,

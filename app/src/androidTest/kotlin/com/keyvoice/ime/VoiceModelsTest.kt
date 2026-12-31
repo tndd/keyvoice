@@ -87,6 +87,17 @@ class VoiceModelsTest {
     }
 
     @Test
+    fun speechVariants() = runBlocking {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as KeyVoiceApp
+        assumeTrue(app.modelManager.isInstalled(ModelId.LFM_JP))
+        val variants = app.speechVariants("はしをわたる", com.keyvoice.ai.llm.SpeechContext(), ModelId.LFM_JP)
+        Log.i("VoiceTest", "音声の別候補 $variants")
+        assertTrue(variants.size >= 2 && "橋を渡る" in variants)
+        val valid = Regex("(橋|箸|はし)を(渡る|亘る|わたる)")
+        assertTrue(variants.toString(), variants.all { it.matches(valid) && it != "はしをわたる" })
+    }
+
+    @Test
     fun voiceCommandAndContext() = runBlocking {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as KeyVoiceApp
         assumeTrue(app.modelManager.isInstalled(ModelId.LFM_JP))

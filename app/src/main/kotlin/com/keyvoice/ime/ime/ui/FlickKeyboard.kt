@@ -100,7 +100,7 @@ private val flickGrid: List<List<FlickKeySpec>> = listOf(
  * フラット 12キー 5方向フリック ＋ 日本語連続グライド（スワイプ）キーボード。
  * - 左列: [マイク] [◀] [123] [あ/A (長押しで配列・設定メニュー)]
  * - 数字は専用テンキーで入力
- * - 3キー以上を連続でなぞると自動で日本語グライド軌跡へ移行して一括変換
+ * - 3キー以上を方向転換またはゆっくりなぞると自動で日本語グライド軌跡へ移行して一括変換
  */
 @Composable
 fun FlickKeyboard(
@@ -513,10 +513,12 @@ private fun FlickKeyButton(
                                     glideTrail.add(posInContainer)
                                 }
                             }
-                            // 3キー以上を通過した瞬間に通常フリックから日本語グライドへ自動移行
+                            // 移動量をキーの幅・高さで正規化し、配列や端末サイズに依存させない
                             if (currentSwipeEnabled && spec.glideKeyIndex != null && !isGliding) {
                                 val hitIdx = findHitKanaKey(posInContainer, localKanaRects)
-                                if (gesture.visit(hitIdx)) {
+                                val delta = change.position - startPos
+                                if (gesture.visit(hitIdx, delta.x / size.width, delta.y / size.height,
+                                        change.uptimeMillis - down.uptimeMillis)) {
                                     isGliding = true
                                     activeDirection = null
                                     currentOnOverlay(null)

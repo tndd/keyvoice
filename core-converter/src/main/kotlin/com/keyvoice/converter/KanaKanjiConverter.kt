@@ -95,6 +95,10 @@ class KanaKanjiConverter(
                 )
             )
             val katakana = KanaUtils.hiraganaToKatakana(reading)
+            val narrow = KanaUtils.halfWidthKatakana(katakana)
+            if (narrow != katakana) {
+                putCandidate(Candidate(text = narrow, reading = reading, score = 8400, source = CandidateSource.LITERAL))
+            }
             if (katakana != reading) {
                 putCandidate(
                     Candidate(
@@ -117,12 +121,22 @@ class KanaKanjiConverter(
             )
         }
 
-        return resultMap.values
+        val ranked = resultMap.values
             .sortedBy {
                 val contextual = it.text.length >= 2 && request.precedingContext.contains(it.text)
                 it.score - (if (contextual) 1200 else 0)
             }
-            .take(request.maxCandidates)
+        return withKanaForms(ranked, reading, request.maxCandidates)
+    }
+
+    // 先頭候補は維持し、辞書や遅着したLLM候補で定型候補が押し出されるのを防ぐ。
+    private fun withKanaForms(ranked: List<Candidate>, reading: String, limit: Int): List<Candidate> {
+        if (ranked.size <= limit || limit <= 1) return ranked.take(limit)
+        val wide = KanaUtils.hiraganaToKatakana(reading)
+        val forms = setOf(wide, KanaUtils.halfWidthKatakana(wide))
+        val fixed = ranked.drop(1).filter { it.text in forms }.take(limit - 1)
+        val keep = ranked.filterNot { it in fixed }.take(limit - fixed.size)
+        return ranked.filter { it in keep || it in fixed }
     }
 
     /**
@@ -152,7 +166,7 @@ class KanaKanjiConverter(
             merged.putIfAbsent(c.text, c)
         }
 
-        return merged.values.take(maxCandidates)
+        return withKanaForms(merged.values.toList(), baseCandidates.firstOrNull()?.reading.orEmpty(), maxCandidates)
     }
 
     fun learnSelection(reading: String, surface: String) {

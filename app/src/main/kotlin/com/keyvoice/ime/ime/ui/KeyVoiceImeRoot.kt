@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Height
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -110,6 +111,7 @@ fun KeyVoiceImeRoot(
     onToggleVoiceMode: () -> Unit,
     onStartVoice: () -> Unit,
     onStopVoice: () -> Unit,
+    onReviewVoice: (() -> Unit)?,
     onStopVoiceAndPolish: () -> Unit,
     onCancelVoice: () -> Unit,
     onTogglePolishLastVoice: () -> Unit,
@@ -261,6 +263,7 @@ fun KeyVoiceImeRoot(
                                     isDockMode = false,
                                     onStartVoice = onStartVoice,
                                     onStopVoice = onStopVoice,
+                                    onReviewVoice = onReviewVoice,
                                     onStopVoiceAndPolish = onStopVoiceAndPolish,
                                     onCancelVoice = onCancelVoice,
                                     onTogglePolishLastVoice = onTogglePolishLastVoice,
@@ -324,6 +327,7 @@ fun KeyVoiceImeRoot(
                                         isDockMode = true,
                                         onStartVoice = onStartVoice,
                                         onStopVoice = onStopVoice,
+                                        onReviewVoice = onReviewVoice,
                                         onStopVoiceAndPolish = onStopVoiceAndPolish,
                                         onCancelVoice = onCancelVoice,
                                         onTogglePolishLastVoice = onTogglePolishLastVoice,
@@ -525,6 +529,29 @@ private fun ImeHeightAdjustStrip(
 }
 
 @Composable
+private fun ToolbarAction(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    enabled: Boolean = true,
+    active: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val colors = KeyVoiceColors
+    Box(
+        Modifier.size(48.dp, 42.dp).clip(RoundedCornerShape(16.dp))
+            .clickable(enabled = enabled, role = androidx.compose.ui.semantics.Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, label, Modifier.size(22.dp),
+            tint = if (enabled) colors.textPrimary else colors.hintText.copy(alpha = 0.55f))
+        if (active) {
+            Box(Modifier.align(Alignment.TopEnd).padding(top = 7.dp, end = 8.dp)
+                .size(6.dp).background(colors.primaryAccent, RoundedCornerShape(50)))
+        }
+    }
+}
+
+@Composable
 private fun IdleTopStrip(
     state: ImeUiState, clips: List<String>, clearClips: () -> Unit, pruneClips: () -> Unit,
     paste: (String) -> Unit, undo: () -> Unit, settings: () -> Unit,
@@ -537,11 +564,11 @@ private fun IdleTopStrip(
         else {
             if (state.clipHistoryEnabled) {
                 Box {
-                    Text(
-                        "履歴（${clips.size}）",
-                        Modifier.clickable { pruneClips(); open = true }.padding(10.dp),
-                        color = colors.textPrimary,
-                    )
+                    ToolbarAction(Icons.Rounded.ContentPaste, "クリップボード履歴、${clips.size}件",
+                        active = clips.isNotEmpty()) {
+                        pruneClips()
+                        open = true
+                    }
                     androidx.compose.material3.DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
                         if (clips.isEmpty()) Text("表示中にコピーしたテキストがここに入ります", Modifier.padding(12.dp))
                         for (clip in clips) androidx.compose.material3.DropdownMenuItem(
@@ -553,11 +580,11 @@ private fun IdleTopStrip(
                     }
                 }
             } else {
-                Text("履歴オフ", Modifier.padding(10.dp), color = colors.hintText)
+                ToolbarAction(Icons.Rounded.ContentPaste, "クリップボード履歴オフ", enabled = false) {}
             }
-            Text("↶ 元に戻す", Modifier.clickable(onClick = undo).padding(10.dp), color = colors.textPrimary)
+            ToolbarAction(Icons.AutoMirrored.Rounded.Undo, "元に戻す", onClick = undo)
         }
-        Text("設定", Modifier.clickable(onClick = settings).padding(10.dp), color = colors.textPrimary)
+        ToolbarAction(Icons.Rounded.Settings, "設定", onClick = settings)
     }
 }
 

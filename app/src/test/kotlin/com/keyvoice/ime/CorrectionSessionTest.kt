@@ -34,6 +34,20 @@ class CorrectionSessionTest {
     }
     private val converter = KanaKanjiConverter(dict)
 
+    @Test fun voiceReadingRespectsOriginalSegmentsAndIndependentNouns() {
+        dict.insert("きょう", "橋", 100, PosTag.SUFFIX)
+        dict.insert("きょう", "強", 200, PosTag.SUFFIX)
+        dict.insert("はし", "橋", 500, PosTag.NOUN)
+        dict.insert("はし", "箸", 700, PosTag.NOUN)
+        val words = CorrectionText(dict)
+        assertEquals("はし", words.speechReading("橋"))
+        assertEquals(listOf("箸"), words.homophones("橋", listOf("はし" to "橋")))
+    }
+
+    @Test fun homophonesKeepSurroundingWords() {
+        assertEquals(listOf("会議の資料"), CorrectionText(dict).homophones("会議の試料"))
+    }
+
     @Test fun commandsOnlyReplaceUniqueMatch() {
         assertEquals("明日4時", CorrectionText.replaceByCommand("明日3時", "3時じゃなくて4時。"))
         assertEquals("佐藤さん", CorrectionText.replaceByCommand("田中さん", "田中を佐藤に変更"))

@@ -1,6 +1,8 @@
 package com.keyvoice.ime.ime
 
 import com.keyvoice.ai.llm.SpeechContext
+import com.keyvoice.converter.Candidate
+import com.keyvoice.converter.PosTag
 import com.keyvoice.converter.KanaUtils
 import com.keyvoice.converter.TrieDictionary
 import java.text.BreakIterator
@@ -25,6 +27,47 @@ internal class CorrectionText(private val dict: TrieDictionary) {
 
     fun reading(text: String): String =
         dict.readings(text).firstOrNull() ?: KanaUtils.katakanaToHiragana(text)
+
+    // 「ヲ」「ノ」だけを入れ替えた案や、助詞の直前が動詞の語幹になる案を除く。
+    fun naturalSegments(candidate: Candidate): Boolean {
+        val parts = candidate.segments
+        val entries = parts.map { (sound, text) -> dict.exactMatch(sound).find { it.surface == text } }
+        return parts.indices.none { i ->
+            val (sound, surface) = parts[i]
+            val pos = entries[i]?.pos
+            (pos == PosTag.PARTICLE && surface != sound) ||
+                (pos == PosTag.VERB_STEM && entries.getOrNull(i + 1)?.pos == PosTag.PARTICLE)
+        }
+    }
+
+    // 逆引きの格納順は五十音順。単独の「橋」に接尾辞の「きょう」を使わない。
+    fun speechReading(text: String): String = dict.readings(text).flatMap { sound ->
+        dict.exactMatch(sound).filter { it.surface == text }
+    }.minByOrNull {
+        it.cost + if (it.pos == PosTag.SUFFIX || it.pos == PosTag.PREFIX) 2000 else 0
+    }?.reading ?: KanaUtils.katakanaToHiragana(text)
+
+    // 原文の一箇所だけを同じ読みの語に置換する。助詞や単音の候補は増やさない。
+    fun homophones(text: String, segments: List<Pair<String, String>> = emptyList()): List<String> {
+        val results = linkedSetOf<String>()
+        var start = 0
+        val parts = segments.ifEmpty { split(text).map { speechReading(it) to it } }
+        for ((sound, part) in parts) {
+            val end = start + part.length
+            if (sound.length >= 2) {
+                val matches = dict.exactMatch(sound)
+                val pos = matches.find { it.surface == part }?.pos
+                for (entry in matches.sortedBy { it.cost }) {
+                    if (pos != null && entry.pos != pos) continue
+                    if (entry.surface == part || KanaUtils.katakanaToHiragana(entry.surface) == sound) continue
+                    results.add(text.replaceRange(start, end, entry.surface))
+                    if (results.size == 6) return results.toList()
+                }
+            }
+            start = end
+        }
+        return results.toList()
+    }
 
     fun context(raw: String, alternate: String, before: String, after: String): SpeechContext {
         val sounds = listOf(raw, alternate).map { KanaUtils.katakanaToHiragana(it).replace(" ", "") }

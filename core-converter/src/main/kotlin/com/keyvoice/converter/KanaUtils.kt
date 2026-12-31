@@ -124,6 +124,24 @@ object KanaUtils {
         return sb.toString()
     }
 
+    // 半角に対応する文字だけを分解する。英数字や対応のない小書き文字は保持する。
+    private val narrowKana = buildMap<Char, Char> {
+        for (narrow in '｡'..'ﾟ') {
+            val wide = java.text.Normalizer.normalize(narrow.toString(), java.text.Normalizer.Form.NFKC)
+            put(wide.single(), narrow)
+        }
+    }
+
+    fun halfWidthKatakana(text: String): String = buildString {
+        for (ch in text) {
+            val parts = if (ch in 'ァ'..'ヺ') {
+                java.text.Normalizer.normalize(ch.toString(), java.text.Normalizer.Form.NFD)
+            } else ch.toString()
+            if (parts.all { it in narrowKana }) parts.forEach { append(narrowKana.getValue(it)) }
+            else append(ch)
+        }
+    }
+
     fun katakanaToHiragana(text: String): String {
         val sb = StringBuilder(text.length)
         for (ch in text) {

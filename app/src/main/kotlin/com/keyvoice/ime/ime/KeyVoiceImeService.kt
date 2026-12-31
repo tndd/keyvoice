@@ -358,9 +358,9 @@ class KeyVoiceImeService :
                         },
                         onStopVoice = {
                             performHaptic()
-                            // 設定の整形モード（LFM / Qwen / ルール / RAW）に従って確定する
-                            voiceController.stopListening(withPolish = if (edits.action == null) null else false)
+                            voiceController.stopListening(withPolish = false)
                         },
+                        onReviewVoice = if (edits.action == null) voiceController::reviewRecording else null,
                         onStopVoiceAndPolish = {
                             performHaptic()
                             voiceController.stopListening(withPolish = edits.action == null)
