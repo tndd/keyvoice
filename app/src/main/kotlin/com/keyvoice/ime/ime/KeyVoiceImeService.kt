@@ -739,7 +739,15 @@ class KeyVoiceImeService :
         override fun sendEnterAction() {
             val ic = editor ?: return
             val editorInfo = currentInputEditorInfo
-            val action = editorInfo?.imeOptions?.and(EditorInfo.IME_MASK_ACTION) ?: EditorInfo.IME_ACTION_NONE
+            // 送信などの指定があっても、Enter で実行しない入力欄では改行にする。
+            val enterRunsAction = (editorInfo?.imeOptions ?: 0) and EditorInfo.IME_FLAG_NO_ENTER_ACTION == 0
+            if (!enterRunsAction && (editorInfo?.inputType ?: 0) and InputType.TYPE_TEXT_FLAG_MULTI_LINE != 0) {
+                history.apply(ic, 0, "\n", !controller.uiState.value.isPasswordField)
+                return
+            }
+            val action = if (enterRunsAction) {
+                editorInfo?.imeOptions?.and(EditorInfo.IME_MASK_ACTION) ?: EditorInfo.IME_ACTION_NONE
+            } else EditorInfo.IME_ACTION_NONE
             val handled = when (action) {
                 EditorInfo.IME_ACTION_SEARCH,
                 EditorInfo.IME_ACTION_GO,

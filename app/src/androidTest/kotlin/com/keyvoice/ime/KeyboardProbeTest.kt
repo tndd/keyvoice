@@ -246,6 +246,29 @@ class KeyboardProbeTest {
         check(find("クリップボード履歴はオフです") != null) { "off" }
     }
 
+    /** Enter で実行しない複数行の欄では、送信せず改行する。 */
+    @Test fun enterInsertsNewlineWhenActionIsDisabled() = probe {
+        var sent = 0
+        launch("abc")
+        val imm = app.getSystemService(InputMethodManager::class.java)
+        main {
+            field.inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            field.imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEND or
+                android.view.inputmethod.EditorInfo.IME_FLAG_NO_ENTER_ACTION
+            field.setOnEditorActionListener { _, _, _ -> sent++; true }
+            field.setSelection(3)
+            imm.restartInput(field)
+        }
+        Thread.sleep(2000)
+        touch(key("改行"))
+        waitFor("newline") {
+            var text = ""
+            main { text = field.text.toString() }
+            text == "abc\n"
+        }
+        check(sent == 0) { "send=$sent" }
+    }
+
     @Test fun gestures() = probe {
         val seed = "あいうえお".repeat(15)
         launch(seed, 0)
