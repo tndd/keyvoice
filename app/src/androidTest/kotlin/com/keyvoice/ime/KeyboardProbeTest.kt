@@ -215,7 +215,7 @@ class KeyboardProbeTest {
         main { field.setSelection(start) }
         touch(key("削除"))
         expect(start - 1)
-        touch(key("↶ 元に戻す"))
+        touch(key("元に戻す"))
         expect(start)
         main { check(field.text.toString() == seed) }
         launch("")
