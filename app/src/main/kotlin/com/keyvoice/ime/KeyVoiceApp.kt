@@ -263,6 +263,12 @@ class KeyVoiceApp : Application() {
         llmEngine = LocalLlmEngine(modelManager = modelManager, nThreads = 4)
         speechPostProcessor = SpeechTextPostProcessor(llmEngine = llmEngine)
 
+        appScope.launch {
+            // 失敗しても辞書変換は使えるため、次の起動で展開し直す。
+            runCatching { modelManager.installBundled(ModelId.ZENZ_V31_XSMALL) { assets.open(it) } }
+                .onFailure { android.util.Log.w("KeyVoice", "同梱モデルの展開に失敗", it) }
+        }
+
         // バックグラウンドで辞書とユーザー学習履歴を事前ウォームアップ
         appScope.launch {
             val history = settingsRepository.loadUserHistory()

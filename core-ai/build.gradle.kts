@@ -40,6 +40,8 @@ android {
         }
     }
 
+    sourceSets.getByName("main").assets.srcDir("libs/assets")
+
     externalNativeBuild {
         cmake {
             path = file("src/main/cpp/CMakeLists.txt")

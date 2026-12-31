@@ -61,6 +61,21 @@ class ModelManager(
 
     fun modelDir(id: ModelId): File = File(modelsRoot, id.id)
 
+    /**
+     * APK に同梱したモデルを、推論ライブラリが読めるファイルとして展開する。
+     * 展開済みなら何もしない。途中で止まっても不完全なファイルは残さない。
+     */
+    fun installBundled(id: ModelId, open: (String) -> InputStream) {
+        val asset = id.bundledAsset ?: return
+        val target = File(modelDir(id), id.fileName)
+        if (target.length() == id.bundledBytes) return
+        target.parentFile?.mkdirs()
+        val tmp = File(target.path + ".part")
+        open(asset).use { input -> tmp.outputStream().use { input.copyTo(it) } }
+        check(tmp.length() == id.bundledBytes && tmp.renameTo(target)) { "${id.displayName} を展開できません" }
+        refreshStates()
+    }
+
     fun isInstalled(id: ModelId): Boolean = installedSizeBytes(id) > 0L
 
     data class MoonshineFiles(

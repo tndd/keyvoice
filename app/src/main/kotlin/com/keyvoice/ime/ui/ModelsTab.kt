@@ -450,7 +450,8 @@ private fun ModelCard(
                                 color = extra.successFg,
                             )
                         }
-                        IconButton(onClick = onDelete) {
+                        // 同梱モデルは消しても次の起動で戻るため、削除を出さない。
+                        if (model.bundledAsset == null) IconButton(onClick = onDelete) {
                             Icon(
                                 imageVector = Icons.Rounded.DeleteOutline,
                                 contentDescription = "削除",
