@@ -173,13 +173,16 @@ enum class ModelId(
         category = ModelCategory.KEYBOARD_AI,
         displayName = "zenz v3.1 xsmall",
         roleLabel = "かな漢字文脈変換",
-        description = "約21 MBの超軽量な日本語かな漢字変換特化 LLM。直前文脈を考慮した変換候補を非同期追加します。",
+        description = "アプリに同梱する約21 MBの日本語かな漢字変換モデル。直前文脈を考慮した変換候補を非同期追加します。",
         downloadUrl = "https://huggingface.co/Miwa-Keita/zenz-v3.1-xsmall-gguf/resolve/main/ggml-model-Q5_K_M.gguf",
         approxSizeMb = 21,
         isArchiveTarBz2 = false,
         fileName = "zenz-v3.1-xsmall-q5_k_m.gguf",
     );
 
+    /** APK に同梱するモデルの assets 内の場所。取得と削除の操作は出さない。 */
+    val bundledAsset get() = if (this == ZENZ_V31_XSMALL) "models/$fileName" else null
+    val bundledBytes get() = if (this == ZENZ_V31_XSMALL) 20_970_304L else 0L
     val isAsr get() = category == ModelCategory.ASR
     val isPolish get() = category == ModelCategory.SPEECH_POLISH
 }

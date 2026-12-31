@@ -31,6 +31,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.InputStream
+import com.keyvoice.converter.CandidateText
+import com.keyvoice.converter.JapaneseReader
 
 /**
  * アプリ全体（MainActivity と KeyVoiceImeService）で変換エンジン・AIエンジン・設定を共有する。
@@ -86,8 +88,34 @@ class KeyVoiceApp : Application() {
         persistWords()
     }
 
-    // 自由生成による無関係な文の混入を避け、AIの出力を候補番号に限定する。
+    private val japaneseReader by lazy { JapaneseReader() }
+
+    /**
+     * 認識結果の文全体の変換候補。かな漢字変換モデルがあれば、漢字を捨てて読みから変換し直し、
+     * 認識の誤った表記に引きずられないようにする。
+     */
     internal suspend fun speechVariants(raw: String, context: SpeechContext, model: ModelId?): List<String> {
+        if (llmEngine.isZenzAvailable()) {
+            val converted = sentenceVariants(raw, context)
+            if (converted.isNotEmpty()) return converted
+        }
+        return dictionaryVariants(raw, context, model)
+    }
+
+    private suspend fun sentenceVariants(raw: String, context: SpeechContext): List<String> =
+        withContext(Dispatchers.Default) {
+            val proposals = llmEngine.convertSentenceCandidates(japaneseReader.reading(raw), context.before)
+            val kept = mutableListOf<Pair<String, List<JapaneseReader.Token>>>()
+            for (text in listOf(context.alternate) + proposals) {
+                if (text.isBlank() || text == raw) continue
+                val tokens = japaneseReader.tokens(text)
+                if (kept.none { CandidateText.isNotationVariant(it.second, tokens) }) kept += text to tokens
+            }
+            kept.take(5).map { it.first }
+        }
+
+    // 変換モデルがない場合は辞書の同音語を示す。AIの出力は候補番号に限定する。
+    private suspend fun dictionaryVariants(raw: String, context: SpeechContext, model: ModelId?): List<String> {
         val words = CorrectionText(converter.dictionary)
         val reading = words.split(raw).joinToString("") { words.speechReading(it) }
         val conversions = if (reading.length <= 80 && reading.all { it in 'ぁ'..'ゖ' || it == 'ー' }) {
@@ -234,6 +262,12 @@ class KeyVoiceApp : Application() {
         asrEngine = SherpaOnnxAsrEngine(modelManager = modelManager, numThreads = 4)
         llmEngine = LocalLlmEngine(modelManager = modelManager, nThreads = 4)
         speechPostProcessor = SpeechTextPostProcessor(llmEngine = llmEngine)
+
+        appScope.launch {
+            // 失敗しても辞書変換は使えるため、次の起動で展開し直す。
+            runCatching { modelManager.installBundled(ModelId.ZENZ_V31_XSMALL) { assets.open(it) } }
+                .onFailure { android.util.Log.w("KeyVoice", "同梱モデルの展開に失敗", it) }
+        }
 
         // バックグラウンドで辞書とユーザー学習履歴を事前ウォームアップ
         appScope.launch {

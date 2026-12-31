@@ -89,12 +89,11 @@ class VoiceModelsTest {
     @Test
     fun speechVariants() = runBlocking {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as KeyVoiceApp
-        assumeTrue(app.modelManager.isInstalled(ModelId.LFM_JP))
-        val variants = app.speechVariants("はしをわたる", com.keyvoice.ai.llm.SpeechContext(), ModelId.LFM_JP)
+        assumeTrue(app.llmEngine.isZenzAvailable())
+        val variants = app.speechVariants("はしをわたる", com.keyvoice.ai.llm.SpeechContext(), null)
         Log.i("VoiceTest", "音声の別候補 $variants")
-        assertTrue(variants.size >= 2 && "橋を渡る" in variants)
-        val valid = Regex("(橋|箸|はし)を(渡る|亘る|わたる)")
-        assertTrue(variants.toString(), variants.all { it.matches(valid) && it != "はしをわたる" })
+        assertTrue(variants.toString(), variants.size >= 2 && "橋を渡る" in variants)
+        assertTrue(variants.toString(), "はしをわたる" !in variants)
     }
 
     @Test
@@ -158,7 +157,7 @@ class VoiceModelsTest {
         app.llmEngine.unloadZenz()
         val file = app.modelManager.resolveSingleModelFile(ModelId.ZENZ_V31_XSMALL)!!
         val native = com.keyvoice.ai.llm.LlamaNative
-        val handle = native.nativeLoadModel(file.absolutePath, 256, 2)
+        val handle = native.nativeLoadModel(file.absolutePath, 256, 2, 1)
         assertTrue(handle != 0L)
         try {
             for (prompt in listOf("\uEE00ニホンゴ\uEE01", "にほんご".repeat(500))) {

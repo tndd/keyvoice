@@ -35,6 +35,8 @@ interface ImeEditorBridge {
     fun forgetLast() {}
     fun recordDeletion(restore: () -> Unit) {}
     fun undoEditor() {}
+    fun redoEditor() {}
+    fun recordUndoneComposition(restore: () -> Unit) {}
     fun commitText(text: String)
     fun deleteBackward()
     fun sendEnterAction()
@@ -71,42 +73,53 @@ class ImeController(
 
     var editorBridge: ImeEditorBridge? = null
     private var session = CompositionSession()
-    private val undoSteps = ArrayDeque<Pair<CompositionSession, ImeUiState>>()
+    private var beforeDeletion: Pair<CompositionSession, ImeUiState>? = null
 
-    private fun checkpoint() {
-        val state = _uiState.value
-        if (state.isPasswordField) return
-        if (!state.hasComposing) undoSteps.clear()
-        undoSteps.addLast(session.snapshot() to state.copy(lastVoiceInsert = null, selectionReconvert = null))
-        if (undoSteps.size > 32) undoSteps.removeFirst()
+    /** 続けて削除する前の未確定文を覚え、全部消えた後に1回で戻せるようにする。 */
+    private fun rememberDeletion() {
+        if (beforeDeletion == null && !_uiState.value.isPasswordField) beforeDeletion = savedComposition()
     }
+
+    private fun savedComposition() =
+        session.snapshot() to _uiState.value.copy(lastVoiceInsert = null, selectionReconvert = null)
 
     internal fun composingRegion(): Pair<String, Int> {
         return session.region(_uiState.value.displayComposing)
     }
 
+    /** 未確定中は塊ごと、確定後は直近の変更を取り消す。 */
     fun undo() {
-        val state = _uiState.value
-        if (state.isPasswordField) return
+        if (_uiState.value.isPasswordField) return
         invalidateRecent()
-        if (state.hasComposing) undoComposition() else editorBridge?.undoEditor()
+        beforeDeletion = null
+        if (!_uiState.value.hasComposing) {
+            editorBridge?.undoEditor()
+            return
+        }
+        val saved = savedComposition()
+        clearComposingInternal()
+        render("")
+        editorBridge?.recordUndoneComposition { restoreComposition(saved) }
+    }
+
+    fun redo() {
+        if (_uiState.value.isPasswordField || _uiState.value.hasComposing) return
+        invalidateRecent()
+        editorBridge?.redoEditor()
     }
 
     private fun finishDeletion() {
-        if (_uiState.value.hasComposing || undoSteps.isEmpty()) return
-        val saved = undoSteps.toList()
-        undoSteps.clear()
-        editorBridge?.recordDeletion {
-            undoSteps.clear()
-            undoSteps.addAll(saved)
-            undoComposition()
-        }
+        if (_uiState.value.hasComposing) return
+        val saved = beforeDeletion ?: return
+        beforeDeletion = null
+        editorBridge?.recordDeletion { restoreComposition(saved) }
     }
 
-    internal fun undoComposition() {
-        val (before, old) = undoSteps.removeLastOrNull() ?: return
+    private fun restoreComposition(saved: Pair<CompositionSession, ImeUiState>) {
+        val (before, old) = saved
         llmJob?.cancel()
-        session = before
+        beforeDeletion = null
+        session = before.snapshot()
         _uiState.update {
             it.copy(composingKana = old.composingKana, pendingRomaji = old.pendingRomaji,
                 rawRomajiBuffer = old.rawRomajiBuffer, candidates = old.candidates,
@@ -164,6 +177,7 @@ class ImeController(
                     !state.isPasswordField && state.layoutMode != KeyboardLayoutMode.NUMPAD
                 ) settings.defaultLayout else state.layoutMode,
                 wideLayoutMode = settings.wideLayout,
+                landscapeKeysLeft = settings.landscapeKeysLeft,
                 flickDistanceDp = settings.flickDistanceDp,
                 dialDiameter = settings.dialDiameter,
                 dialOpacity = settings.dialOpacity,
@@ -227,6 +241,7 @@ class ImeController(
             it.copy(
                 inputMode = initialMode,
                 layoutMode = initialLayout,
+                inputSession = it.inputSession + 1,
                 allowLearning = allowLearning && !isPassword,
                 isPasswordField = isPassword,
                 isLiveConversionEnabled = currentSettings.enableLiveConversion && !isPassword,
@@ -297,7 +312,7 @@ class ImeController(
      * 手動選択した表記を未確定文に残して次の文節を開始する。
      */
     fun onFlickChar(ch: Char) {
-        checkpoint()
+        beforeDeletion = null
         dismissLastVoiceInsert()
         clearSelectionReconvert()
         var state = _uiState.value
@@ -327,7 +342,7 @@ class ImeController(
         if (state.composingKana.isEmpty()) return
         val last = state.composingKana.last()
         val toggled = KanaUtils.cycleModifier(last) ?: return
-        checkpoint()
+        beforeDeletion = null
         val nextKana = state.composingKana.dropLast(1) + toggled
         updateComposingAndConvert(
             composingKana = nextKana,
@@ -360,7 +375,7 @@ class ImeController(
             return
         }
 
-        checkpoint()
+        beforeDeletion = null
         if (state.isCandidateCycling || state.userCycledCandidate || session.swipe) {
             freeze()
             state = _uiState.value
@@ -394,7 +409,7 @@ class ImeController(
         val decoded = japaneseSwipeDecoder.decode(path, keyCenters, maxCandidates = 8)
         if (decoded.isEmpty()) return
 
-        checkpoint()
+        beforeDeletion = null
         restore = null
         freeze()
         session.swipe = true
@@ -500,7 +515,7 @@ class ImeController(
         clearSwipeState()
         restore = null
         val current = _uiState.value
-        if (current.hasComposing) checkpoint()
+        beforeDeletion = null
         if (current.isCandidateCycling || current.userCycledCandidate || session.swipe) freeze()
         val state = _uiState.value
         if (state.hasComposing && !state.isPasswordField) {
@@ -545,7 +560,7 @@ class ImeController(
             else editorBridge?.replacePrecedingText(text.length, "")
             return
         }
-        checkpoint()
+        rememberDeletion()
         freeze(_uiState.value.displayComposing)
         session.eraseText(text.length)
         _uiState.update { it.copy(hasSegments = session.hasContext) }
@@ -588,7 +603,7 @@ class ImeController(
             return
         }
 
-        checkpoint()
+        rememberDeletion()
         deleteFromComposition(state)
         finishDeletion()
     }
@@ -644,7 +659,7 @@ class ImeController(
      * Enter または候補タップで確定する（1位即確定による誤確定を防止）。
      */
     fun onSpace() {
-        if (_uiState.value.hasComposing) checkpoint()
+        beforeDeletion = null
         restore = null
         if (_uiState.value.displayComposing.isEmpty() && session.hasContext) {
             val previous = session.pop() ?: return
@@ -726,6 +741,16 @@ class ImeController(
         commitSegment(Segment(if (session.swipe) candidate.reading else state.lookupReading, candidate.text, session.swipe),
             state.allowLearning && candidate.source != CandidateSource.LITERAL)
         if (pending.isNotEmpty()) updateComposingAndConvert("", pending, pending)
+    }
+
+    /** 未確定文があれば確定してから、本文をそのまま貼り付ける。 */
+    fun paste(text: String) {
+        if (_uiState.value.isPasswordField || text.isEmpty()) return
+        dismissLastVoiceInsert()
+        clearSelectionReconvert()
+        invalidateRecent()
+        if (_uiState.value.hasComposing) commitCurrentComposing(explicitCommit = false)
+        editorBridge?.commitText(text)
     }
 
     fun commitVoiceResult(text: String) {
@@ -898,7 +923,7 @@ class ImeController(
     private fun clearComposingInternal() {
         llmJob?.cancel()
         session.reset()
-        undoSteps.clear()
+        beforeDeletion = null
         lastSwipeInsertedLength = 0
         lastSwipePrependedSpace = false
         _uiState.update {

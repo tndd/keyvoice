@@ -34,9 +34,7 @@ class VoicePanelTest {
             )
         }
         fun tap(text: String) = compose.onNodeWithText(text).assertIsDisplayed().performClick()
-        tap("送信")
-        tap("変換")
-        tap("停止して確認")
+        tap("決定")
         state.value = VoiceSessionState.Review("きしゃがきた", null) { actions.add(it ?: "generate") }
         tap("変換")
         state.value = VoiceSessionState.Review("きしゃがきた", listOf("記者が来た", "汽車が来た")) {
@@ -44,6 +42,6 @@ class VoicePanelTest {
         }
         tap("汽車が来た")
         tap("原文を送信")
-        assertEquals(listOf("send", "convert", "review", "generate", "汽車が来た", "きしゃがきた"), actions)
+        assertEquals(listOf("review", "generate", "汽車が来た", "きしゃがきた"), actions)
     }
 }

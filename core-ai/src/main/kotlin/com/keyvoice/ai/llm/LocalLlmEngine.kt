@@ -5,6 +5,8 @@ import com.keyvoice.ai.model.ModelManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 /**
@@ -70,28 +72,7 @@ class LocalLlmEngine(
         if (!LlamaNative.isAvailable || hiraganaReading.isBlank()) return@withContext emptyList()
 
         zenzMutex.withLock {
-            val modelFile = modelManager.resolveSingleModelFile(ModelId.ZENZ_V31_XSMALL)
-                ?: return@withLock emptyList()
-
-            if (zenzHandle == 0L) {
-                // 同一ファイルでロード失敗済みなら毎打鍵リトライしない
-                if (zenzFailedPath == modelFile.absolutePath) {
-                    return@withLock emptyList()
-                }
-                val handle = LlamaNative.nativeLoadModel(
-                    modelPath = modelFile.absolutePath,
-                    nCtx = 256,
-                    nThreads = minOf(nThreads, 4),
-                )
-                if (handle == 0L) {
-                    zenzFailedPath = modelFile.absolutePath
-                    zenzLastError = LlamaNative.nativeGetLastError().ifBlank { "zenz モデルの読み込みに失敗しました" }
-                    return@withLock emptyList()
-                }
-                zenzHandle = handle
-                zenzFailedPath = null
-                zenzLastError = null
-            }
+            if (!ensureZenzLoadedLocked()) return@withLock emptyList()
 
             val prompt = buildZenzPrompt(hiraganaReading, leftContext)
             val maxTokens = (hiraganaReading.length * 2 + 12).coerceIn(16, 64)
@@ -105,6 +86,72 @@ class LocalLlmEngine(
             )
             parseNBestOutputs(rawJoined)
         }
+    }
+
+    /**
+     * 文全体の読みから、漢字かな交じりの変換候補を確率の高い順に複数返す。
+     * 句読点で区切ってビーム探索し、区切りごとの別候補を1か所ずつ差し替えて全文にする。
+     */
+    suspend fun convertSentenceCandidates(
+        hiraganaReading: String,
+        leftContext: String = "",
+        maxCandidates: Int = BEAM_WIDTH,
+    ): List<String> = withContext(Dispatchers.Default) {
+        if (!LlamaNative.isAvailable || hiraganaReading.isBlank()) return@withContext emptyList()
+        zenzMutex.withLock {
+            if (!ensureZenzLoadedLocked()) return@withLock emptyList()
+            var context = leftContext
+            val segments = SentenceCandidates.split(hiraganaReading).map { (reading, delimiter) ->
+                currentCoroutineContext().ensureActive()
+                val options = if (reading.isBlank()) emptyList() else parseBeamOutputs(
+                    LlamaNative.nativeCompleteBeam(
+                        handle = zenzHandle,
+                        prompt = buildZenzPrompt(reading, context),
+                        maxTokens = (reading.length * 3 + 12).coerceAtMost(192),
+                        stopSeq = "\n",
+                        beamWidth = BEAM_WIDTH,
+                    ),
+                )
+                context += (options.firstOrNull()?.text ?: reading) + delimiter
+                // 変換できない区切りは読みをそのまま残し、本文が欠けないようにする。
+                SentenceCandidates.Segment(options.ifEmpty { listOf(SentenceCandidates.Option(reading, 0f)) }, delimiter)
+            }
+            SentenceCandidates.combine(segments, maxCandidates)
+        }
+    }
+
+    private fun parseBeamOutputs(rawJoined: String): List<SentenceCandidates.Option> =
+        rawJoined.split('\u001E').mapNotNull { item ->
+            val score = item.substringBefore('\u001F', "").toFloatOrNull() ?: return@mapNotNull null
+            val text = cleanZenzOutput(item.substringAfter('\u001F')) ?: return@mapNotNull null
+            SentenceCandidates.Option(text, score)
+        }
+
+    private fun ensureZenzLoadedLocked(): Boolean {
+        val modelFile = modelManager.resolveSingleModelFile(ModelId.ZENZ_V31_XSMALL)
+            ?: return false
+
+        if (zenzHandle == 0L) {
+            // 同一ファイルでロード失敗済みなら毎打鍵リトライしない
+            if (zenzFailedPath == modelFile.absolutePath) {
+                return false
+            }
+            val handle = LlamaNative.nativeLoadModel(
+                modelPath = modelFile.absolutePath,
+                nCtx = 1024,
+                nThreads = minOf(nThreads, 4),
+                nSeqMax = BEAM_WIDTH,
+            )
+            if (handle == 0L) {
+                zenzFailedPath = modelFile.absolutePath
+                zenzLastError = LlamaNative.nativeGetLastError().ifBlank { "zenz モデルの読み込みに失敗しました" }
+                return false
+            }
+            zenzHandle = handle
+            zenzFailedPath = null
+            zenzLastError = null
+        }
+        return true
     }
 
     /**
@@ -239,6 +286,7 @@ class LocalLlmEngine(
                 modelPath = modelFile.absolutePath,
                 nCtx = 1536,
                 nThreads = nThreads,
+                nSeqMax = 1,
             )
             if (handle == 0L) {
                 polishFailedModel = model
@@ -282,6 +330,8 @@ class LocalLlmEngine(
     }
 
     companion object {
+        const val BEAM_WIDTH = 8
+
         /**
          * zenz-v3 系プロンプト形式:
          * 左文脈あり: "\uEE02<左文脈>\uEE00<カタカナ読み>\uEE01"

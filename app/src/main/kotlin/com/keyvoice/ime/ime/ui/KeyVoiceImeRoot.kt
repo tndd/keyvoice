@@ -1,5 +1,8 @@
 package com.keyvoice.ime.ime.ui
 
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.zIndex
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -79,13 +82,23 @@ import kotlin.math.roundToInt
  * - 端末のライト／ダーク設定と縦幅スケール設定に連動
  * - 「あ/A」長押しで 3配列（かな / ABC / 123）・IME切替・設定のクイックメニューを展開
  */
+private const val COMPACT_HEIGHT_DP = 480
+private const val COMPACT_SCALE = 0.72f
+private const val COMPACT_KEYS_WIDTH_DP = 400
+
 @Composable
 fun KeyVoiceImeRoot(
     clips: List<String>,
     clearClips: () -> Unit,
     pruneClips: () -> Unit = {},
     paste: (String) -> Unit,
+    quickClip: String? = null,
+    dismissQuick: () -> Unit = {},
+    removeClip: (String) -> Unit = {},
+    toggleClips: () -> Unit = {},
+    insertEmoji: (String) -> Unit = {},
     undo: () -> Unit,
+    redo: () -> Unit,
     state: ImeUiState,
     edits: com.keyvoice.ime.ime.CorrectionSession,
     darkTheme: Boolean,
@@ -123,6 +136,13 @@ fun KeyVoiceImeRoot(
     KeyVoiceImeTheme(darkTheme = darkTheme) {
         val colors = KeyVoiceColors
         var showQuickMenu by remember { mutableStateOf(false) }
+        // 入力欄が変わったら履歴の画面は閉じる。
+        var showClips by remember(state.inputSession, state.isPasswordField, state.inputMode) { mutableStateOf(false) }
+        var showEmoji by remember(state.inputSession, state.isPasswordField, state.inputMode) { mutableStateOf(false) }
+        // 高さのない横画面では、キーを低くして片側に寄せ、反対側にメニューと候補を置く。
+        val configuration = LocalConfiguration.current
+        val compact = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE &&
+            configuration.screenHeightDp < COMPACT_HEIGHT_DP
         var showHeightAdjustBar by remember { mutableStateOf(false) }
         var draftHeightPercent by remember {
             mutableFloatStateOf((state.keyboardHeightScale * 100f).roundToInt().toFloat())
@@ -146,7 +166,11 @@ fun KeyVoiceImeRoot(
             expanded = false
             onSelectCandidate(it)
         }
-        val voiceHeight = (242f * activeHeightScale).dp
+        val keyScale = if (compact) minOf(activeHeightScale, COMPACT_SCALE) else activeHeightScale
+        val voiceHeight = (242f * keyScale).dp
+        val sideLayout = compact && state.inputMode == InputMode.KEYBOARD && !showHeightAdjustBar &&
+            (state.layoutMode == KeyboardLayoutMode.FLICK_12KEY || state.layoutMode == KeyboardLayoutMode.NUMPAD ||
+                state.layoutMode == KeyboardLayoutMode.SYMBOLS)
 
         Box(
             modifier = Modifier
@@ -157,15 +181,16 @@ fun KeyVoiceImeRoot(
             Column(modifier = Modifier.fillMaxWidth()) {
                 HorizontalDivider(color = colors.divider, thickness = 1.dp)
 
+                val topStrip: @Composable () -> Unit = {
                 // キーボード表示時は上部ストリップを常に固定高（42dp）で確保し、打鍵による高さジャンプを防止
                 if (edits.action == null && edits.state != null) {
-                    CorrectionBar(edits)
+                    CorrectionBar(edits, undo, redo)
                 } else if (edits.action != null) {
                     Text(if (edits.action == com.keyvoice.ime.ime.VoiceAction.COMMAND) "編集指示を話してください" else "選んだ部分を話し直してください",
                         color = colors.textPrimary, modifier = Modifier.padding(8.dp))
                 }
                 if (state.inputMode == InputMode.KEYBOARD && (edits.state == null || state.lastVoiceInsert != null)) {
-                    val showCandidateStrip = state.candidates.isNotEmpty() || state.isLlmThinking
+                    val showCandidateStrip = !sideLayout && (state.candidates.isNotEmpty() || state.isLlmThinking)
                     val selectionReconvert = state.selectionReconvert
                     val showSelectionStrip = !showCandidateStrip && selectionReconvert?.isVisible == true
                     val showPostVoiceStrip = !showCandidateStrip && !showSelectionStrip && state.lastVoiceInsert != null
@@ -224,35 +249,21 @@ fun KeyVoiceImeRoot(
                             )
                         }
                         else -> {
-                            IdleTopStrip(state, clips, clearClips, pruneClips, paste, undo, onOpenSettings)
+                            IdleTopStrip(
+                                state, clips,
+                                openClips = { pruneClips(); showClips = true },
+                                quickClip = quickClip, paste = paste, dismissQuick = dismissQuick,
+                                undo = undo, redo = redo, settings = onOpenSettings,
+                                openEmoji = { showEmoji = true },
+                            )
                         }
                     }
                     HorizontalDivider(color = colors.divider, thickness = 1.dp)
                 }
 
-                Box(Modifier.fillMaxWidth().clipToBounds()) {
-                    if (expanded || slide.value > 0f) {
-                        LazyVerticalGrid(
-                            columns = GridCells.Adaptive(104.dp),
-                            modifier = Modifier.matchParentSize().background(colors.surfaceBar),
-                            contentPadding = PaddingValues(6.dp),
-                        ) {
-                            items(state.candidates.size) { index ->
-                                val candidate = state.candidates[index]
-                                Box(
-                                    Modifier.fillMaxWidth().clickable { select(candidate) }.padding(12.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        candidate.text,
-                                        color = if (index == state.selectedCandidateIndex) colors.primaryAccent else colors.textPrimary,
-                                        fontSize = 16.sp,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    Box(Modifier.graphicsLayer { translationY = size.height * slide.value }) {
+                }
+                val keyboard: @Composable (Modifier) -> Unit = { keysModifier ->
+                    Box(keysModifier.graphicsLayer { translationY = size.height * slide.value }) {
                         when {
                             state.inputMode == InputMode.VOICE -> {
                                 VoicePanel(
@@ -278,10 +289,10 @@ fun KeyVoiceImeRoot(
                             }
 
                             // ワイド画面: 左 12キー ＋ 右 常時音声ドック
-                            state.isWideScreen &&
+                            !compact && state.isWideScreen &&
                                 state.wideLayoutMode == WideLayoutMode.FLICK_WITH_VOICE_DOCK &&
                                 state.layoutMode == KeyboardLayoutMode.FLICK_12KEY -> {
-                                val dockHeight = (244f * activeHeightScale).dp
+                                val dockHeight = (244f * keyScale).dp
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -289,7 +300,7 @@ fun KeyVoiceImeRoot(
                                 ) {
                                     FlickKeyboard(
                                         hasComposing = state.hasComposing,
-                                        heightScale = activeHeightScale,
+                                        heightScale = keyScale,
                                         japaneseSwipeEnabled = state.isJapaneseSwipeEnabled,
                                         onFlickChar = onFlickChar,
                                         onJapaneseSwipe = onJapaneseSwipe,
@@ -345,7 +356,7 @@ fun KeyVoiceImeRoot(
                             state.layoutMode == KeyboardLayoutMode.FLICK_12KEY -> {
                                 FlickKeyboard(
                                     hasComposing = state.hasComposing,
-                                    heightScale = activeHeightScale,
+                                    heightScale = keyScale,
                                     japaneseSwipeEnabled = state.isJapaneseSwipeEnabled,
                                     onFlickChar = onFlickChar,
                                     onJapaneseSwipe = onJapaneseSwipe,
@@ -368,7 +379,7 @@ fun KeyVoiceImeRoot(
                             state.layoutMode == KeyboardLayoutMode.NUMPAD ||
                                 state.layoutMode == KeyboardLayoutMode.SYMBOLS -> {
                                 NumpadKeyboard(
-                                    heightScale = activeHeightScale,
+                                    heightScale = keyScale,
                                     onDirectText = onDirectText,
                                     onBackspace = onBackspace,
                                     onMoveCursor = onMoveCursor,
@@ -388,7 +399,7 @@ fun KeyVoiceImeRoot(
                                     splitMode = useSplit,
                                     shiftActive = state.shiftActive,
                                     hasComposing = state.hasComposing,
-                                    heightScale = activeHeightScale,
+                                    heightScale = keyScale,
                                     englishSwipeEnabled = state.isEnglishSwipeEnabled,
                                     onQwertyChar = onQwertyChar,
                                     onEnglishSwipe = onEnglishSwipe,
@@ -407,6 +418,64 @@ fun KeyVoiceImeRoot(
                                 )
                             }
                         }
+                    }
+                }
+                if (!sideLayout) topStrip()
+                Box(Modifier.fillMaxWidth().clipToBounds()) {
+                    if (expanded || slide.value > 0f) {
+                        LazyVerticalGrid(
+                            columns = GridCells.Adaptive(104.dp),
+                            modifier = Modifier.matchParentSize().background(colors.surfaceBar),
+                            contentPadding = PaddingValues(6.dp),
+                        ) {
+                            items(state.candidates.size) { index ->
+                                val candidate = state.candidates[index]
+                                Box(
+                                    Modifier.fillMaxWidth().clickable { select(candidate) }.padding(12.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        candidate.text,
+                                        color = if (index == state.selectedCandidateIndex) colors.primaryAccent else colors.textPrimary,
+                                        fontSize = 16.sp,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (showEmoji) {
+                        EmojiPanel(
+                            onPick = insertEmoji,
+                            onBackspace = onBackspace,
+                            onClose = { showEmoji = false },
+                            modifier = Modifier.matchParentSize().zIndex(1f),
+                        )
+                    }
+                    if (showClips) {
+                        ClipboardPanel(
+                            clips = clips,
+                            enabled = state.clipHistoryEnabled,
+                            onToggle = toggleClips,
+                            onPaste = { showClips = false; paste(it) },
+                            onRemove = removeClip,
+                            onClear = clearClips,
+                            onClose = { showClips = false },
+                            modifier = Modifier.matchParentSize().zIndex(1f),
+                        )
+                    }
+                    if (sideLayout) {
+                        val keysHeight = (216f * keyScale + 26f).dp
+                        Row(Modifier.fillMaxWidth()) {
+                            val side: @Composable RowScope.() -> Unit = {
+                                LandscapeSidePanel(state, keysHeight, topStrip, onSelectCandidate, onRevertLiveToHiragana,
+                                    Modifier.weight(1f))
+                            }
+                            if (!state.landscapeKeysLeft) side()
+                            keyboard(Modifier.width(minOf(COMPACT_KEYS_WIDTH_DP, configuration.screenWidthDp * 3 / 5).dp))
+                            if (state.landscapeKeysLeft) side()
+                        }
+                    } else {
+                        keyboard(Modifier)
                     }
                 }
             }
@@ -525,66 +594,6 @@ private fun ImeHeightAdjustStrip(
                 fontWeight = FontWeight.Bold,
             )
         }
-    }
-}
-
-@Composable
-private fun ToolbarAction(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
-    enabled: Boolean = true,
-    active: Boolean = false,
-    onClick: () -> Unit,
-) {
-    val colors = KeyVoiceColors
-    Box(
-        Modifier.size(48.dp, 42.dp).clip(RoundedCornerShape(16.dp))
-            .clickable(enabled = enabled, role = androidx.compose.ui.semantics.Role.Button, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(icon, label, Modifier.size(22.dp),
-            tint = if (enabled) colors.textPrimary else colors.hintText.copy(alpha = 0.55f))
-        if (active) {
-            Box(Modifier.align(Alignment.TopEnd).padding(top = 7.dp, end = 8.dp)
-                .size(6.dp).background(colors.primaryAccent, RoundedCornerShape(50)))
-        }
-    }
-}
-
-@Composable
-private fun IdleTopStrip(
-    state: ImeUiState, clips: List<String>, clearClips: () -> Unit, pruneClips: () -> Unit,
-    paste: (String) -> Unit, undo: () -> Unit, settings: () -> Unit,
-) {
-    val colors = KeyVoiceColors
-    var open by remember(state.isPasswordField, state.clipHistoryEnabled) { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().height(42.dp).background(colors.surfaceBar),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceEvenly) {
-        if (state.isPasswordField) Text("パスワード入力", color = colors.hintText)
-        else {
-            if (state.clipHistoryEnabled) {
-                Box {
-                    ToolbarAction(Icons.Rounded.ContentPaste, "クリップボード履歴、${clips.size}件",
-                        active = clips.isNotEmpty()) {
-                        pruneClips()
-                        open = true
-                    }
-                    androidx.compose.material3.DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-                        if (clips.isEmpty()) Text("表示中にコピーしたテキストがここに入ります", Modifier.padding(12.dp))
-                        for (clip in clips) androidx.compose.material3.DropdownMenuItem(
-                            text = { Text(clip.take(60), maxLines = 2) }, onClick = { open = false; paste(clip) })
-                        if (clips.isNotEmpty()) {
-                            androidx.compose.material3.DropdownMenuItem(text = { Text("すべて消去") },
-                                onClick = { open = false; clearClips() })
-                        }
-                    }
-                }
-            } else {
-                ToolbarAction(Icons.Rounded.ContentPaste, "クリップボード履歴オフ", enabled = false) {}
-            }
-            ToolbarAction(Icons.AutoMirrored.Rounded.Undo, "元に戻す", onClick = undo)
-        }
-        ToolbarAction(Icons.Rounded.Settings, "設定", onClick = settings)
     }
 }
 
@@ -843,7 +852,7 @@ private fun OnDemandCandidateStrip(
         if (state.candidates.isNotEmpty()) {
             if (state.hasComposing) {
                 Box(Modifier.size(42.dp).clickable(onClick = undo), contentAlignment = Alignment.Center) {
-                    Text("↶", fontSize = 22.sp, color = KeyVoiceColors.textPrimary)
+                    Icon(Icons.AutoMirrored.Rounded.Undo, "元に戻す", Modifier.size(22.dp), tint = KeyVoiceColors.textPrimary)
                 }
             }
             Box(Modifier.size(42.dp).clickable(onClick = onToggle), contentAlignment = Alignment.Center) {

@@ -12,6 +12,7 @@ kotlin {
 }
 
 dependencies {
+    implementation(libs.kuromoji.ipadic)
     implementation(libs.kotlinx.coroutines.core)
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

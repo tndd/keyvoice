@@ -68,7 +68,7 @@ class KeyVoiceImeService :
                 val previous = connection
                 if (previous != null) {
                     previous.requestCursorUpdates(0)
-                    history.reset()
+                    history.detach()
                     previewCursor = null
                     anchor = null
                     if (cursorUpdatesActive) {
@@ -80,13 +80,15 @@ class KeyVoiceImeService :
         }
     private var changingConfiguration = false
     private var activeEditor: Pair<String?, Int>? = null
+    private var historyEditor: Pair<String?, Int>? = null
+    private var inputFinished = false
     private val clips = ClipHistory { android.os.SystemClock.elapsedRealtime() }
     private var expiry: kotlinx.coroutines.Job? = null
 
     private fun scheduleExpiry() {
         expiry?.cancel()
         expiry = serviceScope.launch {
-            while (true) kotlinx.coroutines.delay(clips.prune() ?: break)
+            while (true) kotlinx.coroutines.delay(clips.nextChange() ?: break)
         }
     }
     private val clipboard by lazy { getSystemService(android.content.ClipboardManager::class.java) }
@@ -98,16 +100,25 @@ class KeyVoiceImeService :
             scheduleExpiry()
         }
     }
-    private val clipListener = android.content.ClipboardManager.OnPrimaryClipChangedListener {
-        if (isInputViewShown && voiceSettings.clipMinutes >= 0 && !controller.uiState.value.isPasswordField) {
-            runCatching {
-                val clip = clipboard.primaryClip ?: return@runCatching
-                if (clip.description.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true) return@runCatching
-                val text = clip.getItemAt(0).text?.toString() ?: return@runCatching
-                if (text.isBlank() || text.length > 4096) return@runCatching
-                clips.add(text)
-                scheduleExpiry()
-            }
+    private var lastClipStamp = 0L
+    private val clipListener = android.content.ClipboardManager.OnPrimaryClipChangedListener { captureClip() }
+
+    /**
+     * 現在のクリップを一度だけ履歴に取り込む。キーボードを閉じている間のコピーも対象にし、
+     * プロセスが止まっていた分は表示を始める時に取り込む。
+     */
+    private fun captureClip() {
+        if (voiceSettings.clipMinutes < 0 || isInputViewShown && controller.uiState.value.isPasswordField) return
+        runCatching {
+            val clip = clipboard.primaryClip ?: return
+            val stamp = clip.description.timestamp
+            if (stamp == lastClipStamp) return
+            lastClipStamp = stamp
+            if (clip.description.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true) return
+            val text = clip.getItemAt(0).text?.toString() ?: return
+            if (text.isBlank() || text.length > 4096) return
+            clips.add(text, (System.currentTimeMillis() - stamp).coerceAtLeast(0))
+            scheduleExpiry()
         }
     }
     private var voiceSettings = KeyVoiceSettings()
@@ -150,6 +161,7 @@ class KeyVoiceImeService :
 
         edits = CorrectionSession(controller, app.converter, serviceScope,
             app::reconvertSelectionWithLlm, app::editByVoice, app::persistWords, app::chooseCandidate)
+        clipboard.addPrimaryClipChangedListener(clipListener)
         voiceController = app.voiceController(autoPolishByDefault = false, context = edits::context)
         edits.record = { voiceController.startListening() }
 
@@ -235,9 +247,24 @@ class KeyVoiceImeService :
                             scheduleExpiry()
                         },
                         paste = { text ->
-                            if (!controller.uiState.value.isPasswordField && clips.contains(text)) controller.onDirectText(text)
+                            if (clips.contains(text)) {
+                                clips.dismissQuick()
+                                controller.paste(text)
+                            }
+                        },
+                        quickClip = clips.quick,
+                        dismissQuick = { clips.dismissQuick() },
+                        removeClip = { clips.remove(it) },
+                        insertEmoji = { performHaptic(); controller.paste(it) },
+                        toggleClips = {
+                            serviceScope.launch {
+                                (application as com.keyvoice.ime.KeyVoiceApp).settingsRepository.update {
+                                    it.copy(clipMinutes = if (it.clipMinutes >= 0) -1 else 60)
+                                }
+                            }
                         },
                         undo = controller::undo,
+                        redo = controller::redo,
                         state = state,
                         edits = edits,
                         darkTheme = isDarkTheme,
@@ -417,10 +444,9 @@ class KeyVoiceImeService :
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        captureClip()
         clips.prune()
         scheduleExpiry()
-        clipboard.removePrimaryClipChangedListener(clipListener)
-        clipboard.addPrimaryClipChangedListener(clipListener)
         refreshCapabilitiesAndScreen()
 
         val inputType = info?.inputType ?: 0
@@ -454,7 +480,11 @@ class KeyVoiceImeService :
 
         edits.clear()
         voiceController.cancelSession()
-        history.reset()
+        // キーボードの開閉や入力欄の再開では履歴を残し、別の入力欄へ移ったら捨てる。
+        if (isPassword || editorKey == null || editorKey != historyEditor || inputFinished && !restarting) history.reset()
+        else history.detach()
+        historyEditor = editorKey
+        inputFinished = false
         controller.onStartInput(
             allowLearning = (info?.imeOptions ?: 0) and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING == 0,
             isPassword = isPassword,
@@ -477,6 +507,14 @@ class KeyVoiceImeService :
         return true
     }
 
+    // 横画面でも全画面の入力欄に切り替えず、アプリの画面を見せたまま入力する。
+    override fun onEvaluateFullscreenMode() = false
+
+    override fun onFinishInput() {
+        super.onFinishInput()
+        inputFinished = true
+    }
+
     override fun onFinishInputView(finishingInput: Boolean) {
         super.onFinishInputView(finishingInput)
         connection?.requestCursorUpdates(0)
@@ -488,8 +526,7 @@ class KeyVoiceImeService :
             activeEditor = null
             controller.discardComposition()
         }
-        clipboard.removePrimaryClipChangedListener(clipListener)
-        history.reset()
+        history.detach()
         controller.invalidateRecent()
         edits.clear()
         controller.dismissLastVoiceInsert()
@@ -522,7 +559,7 @@ class KeyVoiceImeService :
             controller.invalidateRecent()
             history.expected = null
             if (!changingConfiguration && controller.uiState.value.hasComposing && candidatesStart < 0) {
-                history.reset()
+                history.detach()
                 controller.discardComposition()
             }
         }
@@ -644,9 +681,10 @@ class KeyVoiceImeService :
             val ic = editor ?: return
             anchor = null
             val start = history.composingStart ?: ic.cursor()
+            if (history.composingStart == null && text.isNotEmpty()) history.startComposing()
             ic.beginBatchEdit()
             try {
-                if (!ic.setComposingText(text, 1)) return history.reset()
+                if (!ic.setComposingText(text, 1)) return history.detach()
                 history.composingStart = start?.takeIf { text.isNotEmpty() }
                 history.expected = start?.plus(cursor)
                 if (start != null && cursor != text.length) ic.setSelection(start + cursor, start + cursor)
@@ -659,12 +697,24 @@ class KeyVoiceImeService :
         override fun forgetLast() = history.forget()
 
         override fun recordDeletion(restore: () -> Unit) {
-            val ic = editor ?: return history.reset()
+            val ic = editor ?: return
             history.recordDeletion(ic, restore)
         }
 
         override fun undoEditor() {
-            editor?.let(history::undo)
+            notifyMismatch(editor?.let(history::undo), "文面が変わっているため元に戻せません")
+        }
+
+        override fun redoEditor() {
+            notifyMismatch(editor?.let(history::redo), "文面が変わっているためやり直せません")
+        }
+
+        override fun recordUndoneComposition(restore: () -> Unit) = history.recordUndoneComposition(restore)
+
+        private fun notifyMismatch(result: EditorHistory.Result?, message: String) {
+            if (result == EditorHistory.Result.MISMATCH) {
+                android.widget.Toast.makeText(this@KeyVoiceImeService, message, android.widget.Toast.LENGTH_SHORT).show()
+            }
         }
 
         override fun commitText(text: String) {
@@ -676,7 +726,7 @@ class KeyVoiceImeService :
             val ic = editor ?: return
             val data = if (controller.uiState.value.isPasswordField) null else ic.snapshot(256, 0)
             if (data == null) {
-                history.reset()
+                history.detach()
                 ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
                 ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL))
                 return
@@ -693,7 +743,15 @@ class KeyVoiceImeService :
         override fun sendEnterAction() {
             val ic = editor ?: return
             val editorInfo = currentInputEditorInfo
-            val action = editorInfo?.imeOptions?.and(EditorInfo.IME_MASK_ACTION) ?: EditorInfo.IME_ACTION_NONE
+            // 送信などの指定があっても、Enter で実行しない入力欄では改行にする。
+            val enterRunsAction = (editorInfo?.imeOptions ?: 0) and EditorInfo.IME_FLAG_NO_ENTER_ACTION == 0
+            if (!enterRunsAction && (editorInfo?.inputType ?: 0) and InputType.TYPE_TEXT_FLAG_MULTI_LINE != 0) {
+                history.apply(ic, 0, "\n", !controller.uiState.value.isPasswordField)
+                return
+            }
+            val action = if (enterRunsAction) {
+                editorInfo?.imeOptions?.and(EditorInfo.IME_MASK_ACTION) ?: EditorInfo.IME_ACTION_NONE
+            } else EditorInfo.IME_ACTION_NONE
             val handled = when (action) {
                 EditorInfo.IME_ACTION_SEARCH,
                 EditorInfo.IME_ACTION_GO,

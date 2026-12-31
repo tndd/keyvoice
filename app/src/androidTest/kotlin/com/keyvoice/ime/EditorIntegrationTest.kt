@@ -289,4 +289,52 @@ class EditorIntegrationTest {
             }
         }
     }
+
+    @Test fun undoRedoWorksPerUnit() {
+        instrumentation.runOnMainSync {
+            val edit = EditText(instrumentation.targetContext)
+            val ic = EditorConnection(edit.onCreateInputConnection(EditorInfo())!!)
+            val history = EditorHistory()
+            fun text() = edit.text.toString()
+            // 続けて打った文字は1つの塊、確定した語は別の塊になる。
+            for (char in "abc") history.apply(ic, 0, char.toString())
+            history.apply(ic, 0, "日本語")
+            assertEquals(EditorHistory.Result.DONE, history.undo(ic))
+            assertEquals("abc", text())
+            history.undo(ic)
+            assertEquals("", text())
+            history.redo(ic)
+            history.redo(ic)
+            assertEquals("abc日本語", text())
+            assertEquals(EditorHistory.Result.EMPTY, history.redo(ic))
+            // 続けて消した文字は1回で戻る。
+            repeat(3) { history.apply(ic, 1, "") }
+            assertEquals("abc", text())
+            history.undo(ic)
+            assertEquals("abc日本語", text())
+            // カーソルを動かしても文面が合えば戻り、接続が切れても履歴は残る。
+            edit.setSelection(0)
+            history.detach()
+            assertEquals(EditorHistory.Result.DONE, history.undo(ic))
+            assertEquals("abc", text())
+            // 文面が変わっていれば何も変えず、元の文面に戻れば使える。
+            edit.setText("xyz")
+            assertEquals(EditorHistory.Result.MISMATCH, history.undo(ic))
+            assertEquals("xyz", text())
+            edit.setText("abc")
+            assertEquals(EditorHistory.Result.DONE, history.undo(ic))
+            assertEquals("", text())
+            // 新しい入力の後はやり直せない。
+            history.apply(ic, 0, "新規")
+            assertEquals(EditorHistory.Result.EMPTY, history.redo(ic))
+            // 選択範囲への上書きも元に戻る。
+            history.reset()
+            edit.setText("前の語です")
+            edit.setSelection(2, 3)
+            history.apply(ic, 0, "単語")
+            assertEquals("前の単語です", text())
+            history.undo(ic)
+            assertEquals("前の語です", text())
+        }
+    }
 }

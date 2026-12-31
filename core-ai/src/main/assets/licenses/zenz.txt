@@ -1,0 +1,5 @@
+zenz-v3.1-xsmall (ggml-model-Q5_K_M.gguf) by Miwa-Keita
+https://huggingface.co/Miwa-Keita/zenz-v3.1-xsmall-gguf
+License: Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)
+https://creativecommons.org/licenses/by-sa/4.0/
+The file is redistributed unmodified.

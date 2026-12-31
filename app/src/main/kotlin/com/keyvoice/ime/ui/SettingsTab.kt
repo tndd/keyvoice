@@ -280,6 +280,13 @@ fun SettingsTab(
                         onClick = { onUpdate { it.copy(wideLayout = mode) } },
                     )
                 }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                SubsectionLabel("横画面の12キーの位置")
+                for ((left, label) in listOf(false to "右に寄せる", true to "左に寄せる")) {
+                    RadioOptionRow(label, null, settings.landscapeKeysLeft == left) {
+                        onUpdate { it.copy(landscapeKeysLeft = left) }
+                    }
+                }
             }
         }
 

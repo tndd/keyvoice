@@ -148,6 +148,175 @@ class KeyboardProbeTest {
         }
     }
 
+    @Test fun undoRedoAcrossKeyboardSessions() = probe {
+        fun expectText(expected: String) {
+            var actual = ""
+            try {
+                waitFor("text") { main { actual = field.text.toString() }; actual == expected }
+            } catch (failure: Throwable) {
+                error("expected=$expected actual=$actual")
+            }
+        }
+        // 画面の切り替わり後に押すため、ボタンの位置は少し待ってから取り直す。
+        fun tap(name: String) {
+            Thread.sleep(1000)
+            if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
+            touch(key(name))
+        }
+        val imm = app.getSystemService(InputMethodManager::class.java)
+        launch("")
+        Thread.sleep(700)
+        val enter = key("改行")
+        touch(key("あ")); expect(1, true)
+        touch(key("か")); expect(2, true)
+        Thread.sleep(300)
+        touch(enter); expect(2)
+        fun cycle() {
+            tap("元に戻す"); expectText("")
+            tap("やり直す"); expectText("あか")
+        }
+        cycle()
+        main { imm.hideSoftInputFromWindow(field.windowToken, 0) }
+        Thread.sleep(800)
+        main { imm.showSoftInput(field, 0) }
+        key("カーソル左")
+        cycle()
+        main { imm.restartInput(field) }
+        Thread.sleep(800)
+        cycle()
+        // 未確定中は塊ごと取り消し、やり直しで戻る。
+        Thread.sleep(1000)
+        touch(key("か")); expect(3, true)
+        tap("元に戻す"); expectText("あか")
+        tap("やり直す"); expectText("あかか")
+        expect(3, true)
+    }
+
+    @Test fun clipboardShortcutAndPanel() = probe {
+        fun expectText(expected: String) {
+            var actual = ""
+            try {
+                waitFor("text") { main { actual = field.text.toString() }; actual == expected }
+            } catch (failure: Throwable) {
+                error("expected=$expected actual=$actual")
+            }
+        }
+        fun tap(name: String) {
+            Thread.sleep(1000)
+            if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
+            touch(key(name))
+        }
+        fun shot(name: String) = automation.takeScreenshot()?.let { bitmap ->
+            app.cacheDir.resolve(name).outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 90, it) }
+        }
+        val clipboard = app.getSystemService(android.content.ClipboardManager::class.java)
+        fun copy(text: String) = main { clipboard.setPrimaryClip(android.content.ClipData.newPlainText("probe", text)) }
+        runBlocking { app.settingsRepository.update { it.copy(clipMinutes = 60) } }
+        launch("")
+        val imm = app.getSystemService(InputMethodManager::class.java)
+        // キーボードを閉じている間のコピーも、開くと貼り付け候補になる。
+        main { imm.hideSoftInputFromWindow(field.windowToken, 0) }
+        Thread.sleep(800)
+        copy("閉じている間")
+        Thread.sleep(500)
+        main { imm.showSoftInput(field, 0) }
+        Thread.sleep(1000)
+        shot("clip-quick.png")
+        tap("貼り付け")
+        expectText("閉じている間")
+        tap("元に戻す")
+        expectText("")
+        // ×を押すと通常のボタンに戻る。
+        copy("二つ目")
+        tap("貼り付け候補を閉じる")
+        tap("クリップボード履歴、2件")
+        Thread.sleep(1000)
+        shot("clip-panel.png")
+        tap("閉じている間")
+        expectText("閉じている間")
+        // 個別に削除できる。
+        tap("クリップボード履歴、2件")
+        tap("履歴を編集")
+        tap("二つ目")
+        tap("編集を終える")
+        tap("キーボードに戻る")
+        tap("クリップボード履歴、1件")
+        tap("クリップボード履歴")
+        Thread.sleep(1000)
+        check(find("クリップボード履歴はオフです") != null) { "off" }
+    }
+
+    /** Enter で実行しない複数行の欄では、送信せず改行する。 */
+    @Test fun enterInsertsNewlineWhenActionIsDisabled() = probe {
+        var sent = 0
+        launch("abc")
+        val imm = app.getSystemService(InputMethodManager::class.java)
+        main {
+            field.inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            field.imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEND or
+                android.view.inputmethod.EditorInfo.IME_FLAG_NO_ENTER_ACTION
+            field.setOnEditorActionListener { _, _, _ -> sent++; true }
+            field.setSelection(3)
+            imm.restartInput(field)
+        }
+        Thread.sleep(2000)
+        touch(key("改行"))
+        waitFor("newline") {
+            var text = ""
+            main { text = field.text.toString() }
+            text == "abc\n"
+        }
+        check(sent == 0) { "send=$sent" }
+    }
+
+    /** 絵文字の挿入と削除、横画面で入力欄とキーが両方見えること。 */
+    @Test fun emojiAndLandscape() = probe {
+        fun expectText(expected: String) {
+            var actual = ""
+            try {
+                waitFor("text") { main { actual = field.text.toString() }; actual == expected }
+            } catch (failure: Throwable) {
+                error("expected=$expected actual=$actual")
+            }
+        }
+        fun tap(name: String) {
+            Thread.sleep(1000)
+            if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
+            touch(key(name))
+        }
+        fun shot(name: String) = automation.takeScreenshot()?.let { bitmap ->
+            app.cacheDir.resolve(name).outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 90, it) }
+        }
+        app.getSharedPreferences("keyvoice_emoji", android.content.Context.MODE_PRIVATE).edit().clear().commit()
+        launch("")
+        tap("絵文字")
+        tap("😃")
+        expectText("😃")
+        shot("emoji.png")
+        tap("1文字削除")
+        expectText("")
+        tap("キーボードに戻る")
+        // 回転で Activity が作り直されるため、先に端末を回してから開き直す。
+        check(automation.setRotation(android.app.UiAutomation.ROTATION_FREEZE_90))
+        Thread.sleep(3000)
+        launch("")
+        Thread.sleep(2000)
+        if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
+        val screen = android.util.DisplayMetrics().also {
+            @Suppress("DEPRECATION") activity.windowManager.defaultDisplay.getRealMetrics(it)
+        }
+        val top = key("絵文字")
+        val letter = key("か")
+        check(screen.widthPixels > screen.heightPixels) { "not landscape" }
+        check(top.top > screen.heightPixels * 2 / 5) { "keyboard too tall: ${top.top}/${screen.heightPixels}" }
+        check(letter.centerX() > screen.widthPixels / 2) { "keys not on right: $letter" }
+        touch(letter); expect(1, true)
+        Thread.sleep(1500)
+        shot("land.png")
+        automation.setRotation(android.app.UiAutomation.ROTATION_FREEZE_0)
+        automation.setRotation(android.app.UiAutomation.ROTATION_UNFREEZE)
+    }
+
     @Test fun gestures() = probe {
         val seed = "あいうえお".repeat(15)
         launch(seed, 0)

@@ -28,6 +28,9 @@ android {
                     "-DGGML_OPENMP=OFF",
                     "-DGGML_LLAMAFILE=OFF",
                     "-DGGML_NATIVE=OFF",
+                    // 基準の armv8-a では量子化推論の内積命令が使われないため明示する。
+                    // この指定により dotprod 非対応の端末（Cortex-A73 以前）では推論できない。
+                    "-DGGML_CPU_ARM_ARCH=armv8.2-a+dotprod+fp16",
                 )
             }
         }
@@ -36,6 +39,8 @@ android {
             abiFilters += listOf("arm64-v8a")
         }
     }
+
+    sourceSets.getByName("main").assets.srcDir("libs/assets")
 
     externalNativeBuild {
         cmake {

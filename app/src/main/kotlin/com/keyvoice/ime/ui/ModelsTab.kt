@@ -186,7 +186,7 @@ fun ModelsTab(
                 // 3. 認識後のテキスト整形
                 SubsectionLabel("比較画面と入力後の整形")
                 Text(
-                    "録音中の「送信」は常に原文を入力します。「停止して確認」で原文を確認し、「変換」で別の表記を選べます。AI候補には LFM または Qwen が必要です。",
+                    "録音中の「決定」で原文を確認し、「送信」か「変換」を選びます。文全体の変換候補には「かな漢字文脈変換」の zenz が必要です。ない場合は辞書の同音語を示します。",
                     fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 val availablePolish = PolishMode.entries.filter { it.model == null || installed(it.model) }
@@ -450,7 +450,8 @@ private fun ModelCard(
                                 color = extra.successFg,
                             )
                         }
-                        IconButton(onClick = onDelete) {
+                        // 同梱モデルは消しても次の起動で戻るため、削除を出さない。
+                        if (model.bundledAsset == null) IconButton(onClick = onDelete) {
                             Icon(
                                 imageVector = Icons.Rounded.DeleteOutline,
                                 contentDescription = "削除",

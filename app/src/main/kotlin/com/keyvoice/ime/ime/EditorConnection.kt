@@ -66,6 +66,16 @@ internal class EditorConnection(val target: InputConnection) : InputConnection b
 
     fun cursor() = snapshot(0, 0)?.cursor
 
+    /** 範囲選択中の開始位置。 */
+    fun selectionStart(): Int? = try {
+        target.getExtractedText(ExtractedTextRequest(), 0)?.let {
+            if (it.selectionStart < 0 || it.selectionEnd < 0) null
+            else it.startOffset + minOf(it.selectionStart, it.selectionEnd)
+        }
+    } catch (_: RuntimeException) {
+        null
+    }
+
     companion object {
         internal fun fromSurrounding(raw: CharSequence?, offset: Int, selStart: Int, selEnd: Int): Snapshot? {
             val text = raw?.toString() ?: return null
