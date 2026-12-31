@@ -52,7 +52,7 @@ internal class EditorHistory {
         if (end == null || inserted.length + deleted > 4096) return reset()
         val after = ic.snapshot(inserted.length + 24, 24) ?: return reset()
         val around = after.before(inserted.length + 24)
-        if (!around.endsWith(inserted)) return reset()
+        if (after.cursor != end || !around.endsWith(inserted)) return reset()
         val right = after.after(24)
         record(Change(end, old, inserted, around.dropLast(inserted.length), right))
     }

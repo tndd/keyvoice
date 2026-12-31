@@ -21,11 +21,8 @@ internal class EditorConnection(val target: InputConnection) : InputConnection b
                 val surrounding = target.getSurroundingText(before, after, 0) ?: return null
                 fromSurrounding(surrounding.text, surrounding.offset, surrounding.selectionStart, surrounding.selectionEnd)
             } else {
-                val request = ExtractedTextRequest().apply {
-                    hintMaxChars = before + after + 1
-                    hintMaxLines = 16
-                }
-                fromExtracted(target.getExtractedText(request, 0) ?: return null)
+                // API 30 以下では hintMaxChars 指定による先頭切り詰めを避け、制限なしで取得する。
+                fromExtracted(target.getExtractedText(ExtractedTextRequest(), 0) ?: return null)
             }
         } catch (_: RuntimeException) {
             null

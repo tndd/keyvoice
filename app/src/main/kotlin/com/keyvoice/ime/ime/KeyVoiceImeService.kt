@@ -72,7 +72,7 @@ class KeyVoiceImeService :
                     previewCursor = null
                     anchor = null
                     if (cursorUpdatesActive) {
-                        it.requestCursorUpdates(android.view.inputmethod.InputConnection.CURSOR_UPDATE_MONITOR)
+                        it.requestCursorUpdates(CURSOR_UPDATE_FLAGS)
                     }
                 }
                 connection = it
@@ -445,8 +445,14 @@ class KeyVoiceImeService :
 
         anchor = null
         cursorUpdatesActive = !isPassword && !isNumericOnly
+        val previous = connection
+        val ic = editor
         if (cursorUpdatesActive) {
-            editor?.requestCursorUpdates(android.view.inputmethod.InputConnection.CURSOR_UPDATE_MONITOR)
+            if (previous == null || previous === ic) {
+                ic?.requestCursorUpdates(CURSOR_UPDATE_FLAGS)
+            }
+        } else {
+            ic?.requestCursorUpdates(0)
         }
         val editorKey = info?.let { it.packageName to it.fieldId }
         val sameEditor = editorKey != null && activeEditor == editorKey
@@ -715,5 +721,11 @@ class KeyVoiceImeService :
                 ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, key))
             }
         }
+    }
+
+    companion object {
+        private const val CURSOR_UPDATE_FLAGS =
+            android.view.inputmethod.InputConnection.CURSOR_UPDATE_MONITOR or
+                android.view.inputmethod.InputConnection.CURSOR_UPDATE_IMMEDIATE
     }
 }
