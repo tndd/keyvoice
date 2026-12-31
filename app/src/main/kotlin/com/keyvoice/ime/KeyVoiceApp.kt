@@ -14,6 +14,7 @@ import com.keyvoice.converter.EnglishSwipeDecoder
 import com.keyvoice.converter.Japanese12KeySwipeDecoder
 import com.keyvoice.converter.KanaKanjiConverter
 import com.keyvoice.converter.TrieDictionary
+import com.keyvoice.ime.data.PanelMonitor
 import com.keyvoice.ime.data.PolishMode
 import com.keyvoice.ime.data.SettingsRepository
 import kotlinx.coroutines.CoroutineScope
@@ -34,6 +35,8 @@ import java.io.InputStream
 class KeyVoiceApp : Application() {
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private lateinit var panelMonitor: PanelMonitor
 
     lateinit var settingsRepository: SettingsRepository
         private set
@@ -185,7 +188,8 @@ class KeyVoiceApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        settingsRepository = SettingsRepository(this)
+        panelMonitor = PanelMonitor(this)
+        settingsRepository = SettingsRepository(this, currentPanel = panelMonitor.currentPanel)
         modelManager = ModelManager(this)
         asrEngine = SherpaOnnxAsrEngine(modelManager = modelManager, numThreads = 4)
         llmEngine = LocalLlmEngine(modelManager = modelManager, nThreads = 4)

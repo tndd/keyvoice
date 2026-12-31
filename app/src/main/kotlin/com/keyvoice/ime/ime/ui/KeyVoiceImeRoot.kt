@@ -82,6 +82,7 @@ import kotlin.math.roundToInt
 fun KeyVoiceImeRoot(
     clips: List<String>,
     clearClips: () -> Unit,
+    pruneClips: () -> Unit = {},
     paste: (String) -> Unit,
     undo: () -> Unit,
     state: ImeUiState,
@@ -221,7 +222,7 @@ fun KeyVoiceImeRoot(
                             )
                         }
                         else -> {
-                            IdleTopStrip(state, clips, clearClips, paste, undo, onOpenSettings)
+                            IdleTopStrip(state, clips, clearClips, pruneClips, paste, undo, onOpenSettings)
                         }
                     }
                     HorizontalDivider(color = colors.divider, thickness = 1.dp)
@@ -525,24 +526,34 @@ private fun ImeHeightAdjustStrip(
 
 @Composable
 private fun IdleTopStrip(
-    state: ImeUiState, clips: List<String>, clearClips: () -> Unit,
+    state: ImeUiState, clips: List<String>, clearClips: () -> Unit, pruneClips: () -> Unit,
     paste: (String) -> Unit, undo: () -> Unit, settings: () -> Unit,
 ) {
     val colors = KeyVoiceColors
-    var open by remember(state.isPasswordField) { mutableStateOf(false) }
+    var open by remember(state.isPasswordField, state.clipHistoryEnabled) { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().height(42.dp).background(colors.surfaceBar),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceEvenly) {
         if (state.isPasswordField) Text("パスワード入力", color = colors.hintText)
         else {
-            Box {
-                Text("履歴（${clips.size}）", Modifier.clickable { open = true }.padding(10.dp), color = colors.textPrimary)
-                androidx.compose.material3.DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-                    if (clips.isEmpty()) Text("表示中にコピーしたテキストがここに入ります", Modifier.padding(12.dp))
-                    for (clip in clips) androidx.compose.material3.DropdownMenuItem(
-                        text = { Text(clip.take(60), maxLines = 2) }, onClick = { open = false; paste(clip) })
-                    androidx.compose.material3.DropdownMenuItem(text = { Text("すべて消去") },
-                        onClick = { open = false; clearClips() })
+            if (state.clipHistoryEnabled) {
+                Box {
+                    Text(
+                        "履歴（${clips.size}）",
+                        Modifier.clickable { pruneClips(); open = true }.padding(10.dp),
+                        color = colors.textPrimary,
+                    )
+                    androidx.compose.material3.DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                        if (clips.isEmpty()) Text("表示中にコピーしたテキストがここに入ります", Modifier.padding(12.dp))
+                        for (clip in clips) androidx.compose.material3.DropdownMenuItem(
+                            text = { Text(clip.take(60), maxLines = 2) }, onClick = { open = false; paste(clip) })
+                        if (clips.isNotEmpty()) {
+                            androidx.compose.material3.DropdownMenuItem(text = { Text("すべて消去") },
+                                onClick = { open = false; clearClips() })
+                        }
+                    }
                 }
+            } else {
+                Text("履歴オフ", Modifier.padding(10.dp), color = colors.hintText)
             }
             Text("↶ 元に戻す", Modifier.clickable(onClick = undo).padding(10.dp), color = colors.textPrimary)
         }

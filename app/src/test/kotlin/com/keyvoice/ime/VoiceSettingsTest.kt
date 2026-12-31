@@ -61,7 +61,13 @@ class VoiceSettingsTest {
         assertEquals(75, com.keyvoice.ime.data.migrateHeight(90, false))
         assertEquals(90, com.keyvoice.ime.data.migrateHeight(90, true))
         assertEquals(20, KeyVoiceSettings().flickDistanceDp)
-        assertEquals("inner", com.keyvoice.ime.data.panel("SM-F966Q", 1968, 2184))
+        // 分割ウィンドウ幅を渡さず、物理モードを回転させても判定は同じ。
+        for ((w, h) in listOf(1968 to 2184, 2184 to 1968)) {
+            assertEquals("inner", com.keyvoice.ime.data.panel("SM-F966Q", w, h))
+        }
+        assertEquals("cover", com.keyvoice.ime.data.panel("SM-F966Q", 1080, 2520))
+        assertEquals("", com.keyvoice.ime.data.panel("SM-F966Q", 0, 2184))
+        assertEquals("", com.keyvoice.ime.data.panel("SM-F966Q", 1200, 1920))
         assertEquals("cover", com.keyvoice.ime.data.panel("SM-F966Q", 2520, 1080))
         assertEquals("", com.keyvoice.ime.data.panel("Pixel", 1080, 2520))
     }

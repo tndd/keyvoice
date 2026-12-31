@@ -217,15 +217,39 @@ fun SettingsTab(
                         onUpdate { it.copy(flickDistanceDp = value) }
                     },
                 )
+                val sharedNote = if (settings.separateScreens && settings.screen.isNotEmpty()) "（全画面共通）" else ""
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                SubsectionLabel("フリックガイド（0.5秒後に表示）")
+                SubsectionLabel("矢印キーの長押し$sharedNote")
+                DialAdjuster("反復開始", settings.repeatDelayMs, 300..2000, "ms", step = 50) { n -> onUpdate { it.copy(repeatDelayMs = n) } }
+                if (settings.repeatDelayMs <= settings.guideDelayMs) {
+                    Text(
+                        "ガイド表示前または同時に移動を開始します",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.secondary,
+                    )
+                }
+                androidx.compose.material3.TextButton(onClick = {
+                    onUpdate { it.copy(repeatDelayMs = 800) }
+                }) { Text("反復開始を標準に戻す") }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                SubsectionLabel("フリックガイド")
+                DialAdjuster("表示まで$sharedNote", settings.guideDelayMs, 0..1500, "ms", step = 50) { n -> onUpdate { it.copy(guideDelayMs = n) } }
                 DialAdjuster("直径", settings.dialDiameter, 90..156, "dp") { n -> onUpdate { it.copy(dialDiameter = n) } }
                 DialAdjuster("背景の不透明度", settings.dialOpacity, 45..100, "%") { n -> onUpdate { it.copy(dialOpacity = n) } }
                 DialAdjuster("表示距離（1段 = 100%）", settings.dialDistance, 50..180, "%") { n -> onUpdate { it.copy(dialDistance = n) } }
                 com.keyvoice.ime.ime.ui.DialPreview(settings)
                 androidx.compose.material3.TextButton(onClick = {
-                    onUpdate { it.copy(dialDiameter = 114, dialOpacity = 100, dialDistance = 100) }
+                    onUpdate { it.copy(dialDiameter = 114, dialOpacity = 100, dialDistance = 100, guideDelayMs = 500) }
                 }) { Text("ガイドを標準に戻す") }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                SubsectionLabel("クリップボード履歴の自動消去$sharedNote")
+                val choices = mapOf(-1 to "履歴を無効化", 0 to "期限なし", 1 to "1分", 5 to "5分", 15 to "15分", 60 to "1時間")
+                for ((minutes, label) in choices) {
+                    RadioOptionRow(label, null, settings.clipMinutes == minutes) {
+                        onUpdate { it.copy(clipMinutes = minutes) }
+                    }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 SubsectionLabel("キーボードの縦幅（高さ）")
                 KeyboardHeightAdjuster(
                     currentPercent = settings.keyboardHeightPercent,
@@ -665,10 +689,19 @@ private fun KeyboardPreviewKeysGrid(
 }
 
 @Composable
-private fun DialAdjuster(label: String, value: Int, range: IntRange, unit: String, save: (Int) -> Unit) {
+private fun DialAdjuster(label: String, value: Int, range: IntRange, unit: String, step: Int = 1, save: (Int) -> Unit) {
     var draft by remember(value) { mutableFloatStateOf(value.toFloat()) }
-    SubsectionLabel("$label　${draft.roundToInt()} $unit")
-    Slider(value = draft, onValueChange = { draft = it },
+    val steps = if (step > 1) ((range.last - range.first) / step - 1).coerceAtLeast(0) else 0
+    fun snapped() = if (step > 1) {
+        val offset = ((draft - range.first) / step).roundToInt() * step
+        (range.first + offset).coerceIn(range.first, range.last)
+    } else draft.roundToInt()
+    SubsectionLabel("$label　${snapped()} $unit")
+    Slider(
+        value = draft,
+        onValueChange = { draft = it },
         valueRange = range.first.toFloat()..range.last.toFloat(),
-        onValueChangeFinished = { save(draft.roundToInt()) })
+        steps = steps,
+        onValueChangeFinished = { save(snapped()) },
+    )
 }

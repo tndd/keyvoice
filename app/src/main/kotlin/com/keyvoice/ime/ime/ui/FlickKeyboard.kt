@@ -68,45 +68,11 @@ import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
-internal class DirectionFeedback {
-    private var last = -100L
-    val notified get() = last >= 0
-    fun transition(from: FlickDirection, to: FlickDirection, time: Long): Boolean {
-        if (from == to || to == FlickDirection.CENTER || time - last < 55L) return false
-        last = time
-        return true
-    }
-}
-
-internal enum class FlickDirection(val x: Int, val y: Int) {
-    CENTER(0, 0),
-    LEFT(-1, 0),
-    UP(0, -1),
-    RIGHT(1, 0),
-    DOWN(0, 1),
-}
-
-private data class FlickKeySpec(
-    val center: Char,
-    val left: Char?,
-    val up: Char?,
-    val right: Char?,
-    val down: Char?,
-    val glideKeyIndex: Int? = null,
-) {
-    fun charFor(direction: FlickDirection): Char = when (direction) {
-        FlickDirection.CENTER -> center
-        FlickDirection.LEFT -> left ?: center
-        FlickDirection.UP -> up ?: center
-        FlickDirection.RIGHT -> right ?: center
-        FlickDirection.DOWN -> down ?: center
-    }
-}
-
 private data class ActiveFlickOverlay(
     val spec: FlickKeySpec,
     val direction: FlickDirection,
     val keyCenterInContainer: Offset,
+    val pressedAt: Long,
 )
 
 private val flickGrid: List<List<FlickKeySpec>> = listOf(
@@ -519,14 +485,13 @@ private fun FlickKeyButton(
                     val feedback = DirectionFeedback()
                     var dir = FlickDirection.CENTER
                     var isGliding = false
-                    val visitedKeys = LinkedHashSet<Int>(6)
-                    spec.glideKeyIndex?.let { visitedKeys.add(it) }
+                    val gesture = KanaGesture(spec.glideKeyIndex)
                     val localPath = ArrayList<Offset>(32)
                     var lastTrailPt = btnOriginInContainer + startPos
                     localPath.add(lastTrailPt)
 
                     activeDirection = dir
-                    currentOnOverlay(ActiveFlickOverlay(spec, dir, relativeCenter))
+                    currentOnOverlay(ActiveFlickOverlay(spec, dir, relativeCenter, down.uptimeMillis))
 
 
                     var releasedCleanly = false
@@ -534,6 +499,7 @@ private fun FlickKeyButton(
                         while (true) {
                             val event = awaitPointerEvent()
                             val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (change.isConsumed) break
                             if (!change.pressed) {
                                 change.consume()
                                 releasedCleanly = true
@@ -550,10 +516,7 @@ private fun FlickKeyButton(
                             // 3キー以上を通過した瞬間に通常フリックから日本語グライドへ自動移行
                             if (currentSwipeEnabled && spec.glideKeyIndex != null && !isGliding) {
                                 val hitIdx = findHitKanaKey(posInContainer, localKanaRects)
-                                if (hitIdx != null) {
-                                    visitedKeys.add(hitIdx)
-                                }
-                                if (visitedKeys.size >= 3) {
+                                if (gesture.visit(hitIdx)) {
                                     isGliding = true
                                     activeDirection = null
                                     currentOnOverlay(null)
@@ -569,7 +532,7 @@ private fun FlickKeyButton(
                                     if (feedback.transition(dir, nextDir, change.uptimeMillis)) tick()
                                     dir = nextDir
                                     activeDirection = dir
-                                    currentOnOverlay(ActiveFlickOverlay(spec, dir, relativeCenter))
+                                    currentOnOverlay(ActiveFlickOverlay(spec, dir, relativeCenter, down.uptimeMillis))
                                 }
                             }
                             change.consume()
@@ -667,6 +630,8 @@ private fun findHitKanaKey(position: Offset, keyRects: Map<Int, Rect>): Int? {
 internal data class GestureOptions(
     val diameter: Int = 114, val opacity: Int = 100, val distance: Int = 100,
     val threshold: Int = 20, val haptic: Boolean = true,
+    val guideDelayMs: Int = 500,
+    val repeatDelayMs: Int = 800,
     val previewDelete: (Int) -> String = { "" },
     val deleteRange: (String) -> Unit = {},
     val repeatDelete: () -> Unit = {},
@@ -693,9 +658,13 @@ private fun FlickDial(
     rowGap: Dp,
 ) {
     // 下端をキー中心からちょうど1段上に置く。最上段でもIME領域の外に描画する。
-    var ready by remember { mutableStateOf(false) }
-    androidx.compose.runtime.LaunchedEffect(Unit) {
-        delay(500)
+    val waitMs = LocalGestures.current.guideDelayMs
+    var ready by remember(overlay.pressedAt, waitMs) {
+        mutableStateOf(waitMs <= 0 || overlay.pressedAt + waitMs <= android.os.SystemClock.uptimeMillis())
+    }
+    androidx.compose.runtime.LaunchedEffect(overlay.pressedAt, waitMs) {
+        if (ready) return@LaunchedEffect
+        delay((overlay.pressedAt + waitMs - android.os.SystemClock.uptimeMillis()).coerceAtLeast(0L))
         ready = true
     }
     if (!ready) return
@@ -777,27 +746,6 @@ private fun DialFace(overlay: ActiveFlickOverlay) {
                 )
             }
         }
-    }
-}
-
-private fun resolveFlickDirection(
-    spec: FlickKeySpec,
-    dx: Float,
-    dy: Float,
-    threshold: Float,
-): FlickDirection {
-    if (abs(dx) < threshold && abs(dy) < threshold) return FlickDirection.CENTER
-    val candidate = if (abs(dx) >= abs(dy)) {
-        if (dx < 0) FlickDirection.LEFT else FlickDirection.RIGHT
-    } else {
-        if (dy < 0) FlickDirection.UP else FlickDirection.DOWN
-    }
-    return when (candidate) {
-        FlickDirection.LEFT -> if (spec.left != null) candidate else FlickDirection.CENTER
-        FlickDirection.UP -> if (spec.up != null) candidate else FlickDirection.CENTER
-        FlickDirection.RIGHT -> if (spec.right != null) candidate else FlickDirection.CENTER
-        FlickDirection.DOWN -> if (spec.down != null) candidate else FlickDirection.CENTER
-        FlickDirection.CENTER -> FlickDirection.CENTER
     }
 }
 
@@ -936,12 +884,10 @@ internal fun RepeatableActionKeyBox(
                     val down = awaitFirstDown()
                     down.consume()
                     pressed = true
-                    var ranged = false
-                    var repeating = false
-                    var count = 0
+                    val gesture = DeleteGesture()
                     val job = scope.launch {
                         delay(360)
-                        repeating = true
+                        if (!gesture.hold()) return@launch
                         while (isActive) {
                             options.repeatDelete()
                             delay(60)
@@ -953,14 +899,12 @@ internal fun RepeatableActionKeyBox(
                             if (c.isConsumed) break
                             c.consume()
                             val n = ((down.position.x - c.position.x) / step).toInt().coerceIn(0, 64)
-                            if (!repeating && n != count) {
+                            if (gesture.drag(n)) {
                                 job.cancel()
-                                ranged = true
-                                count = n
                                 preview = if (n > 0) options.previewDelete(n) else ""
                             }
                             if (!c.pressed) {
-                                if (!repeating && !ranged) currentOnTrigger()
+                                if (gesture.tap()) currentOnTrigger()
                                 else if (preview.isNotEmpty()) options.deleteRange(preview)
                                 break
                             }
@@ -993,27 +937,30 @@ internal fun CursorKeyBox(
     val options = LocalGestures.current
     val tick = directionTick()
     val scope = rememberCoroutineScope()
+    var pressedAt by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
+    var pressed by remember { mutableStateOf(false) }
     var active by remember { mutableStateOf<FlickDirection?>(null) }
     var center by remember { mutableStateOf(Offset.Zero) }
     Box(
         modifier.onGloballyPositioned { center = Offset(it.size.width / 2f, it.size.height / 2f) }
             .clip(RoundedCornerShape(10.dp))
-            .background(if (active != null) colors.actionKeyPressed else colors.actionKey)
-            .pointerInput(direction, options.threshold, options.haptic) {
+            .background(if (pressed) colors.actionKeyPressed else colors.actionKey)
+            .pointerInput(direction, options.threshold, options.haptic, options.repeatDelayMs) {
                 val threshold = options.threshold.dp.toPx()
                 awaitEachGesture {
                     val down = awaitFirstDown()
                     down.consume()
+                    pressedAt = down.uptimeMillis
+                    pressed = true
                     active = FlickDirection.CENTER
-                    var repeated = false
-                    var dragging = false
-                    var anchor = down.position.x
-                    val step = 14.dp.toPx()
+                    val gesture = CursorGesture(direction, size.width, 14.dp.toPx())
                     val feedback = DirectionFeedback()
                     val hold = scope.launch {
-                        delay(800)
+                        delay(options.repeatDelayMs.toLong())
                         while (isActive) {
-                            repeated = true
+                            if (!gesture.hold()) break
+                            // 反復開始後はガイド・方向矢印を閉じ、フリック操作と競合させない。
+                            active = null
                             move(direction, false)
                             delay(80)
                         }
@@ -1025,38 +972,20 @@ internal fun CursorKeyBox(
                             c.consume()
                             val displacement = c.position - down.position
                             val next = resolveFlickDirection(arrows, displacement.x, displacement.y, threshold)
-                            if (next != active) {
-                                hold.cancel()
+                            if (next != FlickDirection.CENTER) hold.cancel()
+                            if (!gesture.isRepeating && next != active) {
                                 if (feedback.transition(active ?: FlickDirection.CENTER, next, c.uptimeMillis)) tick()
                                 active = next
                             }
-                            // 短いフリックは1文字。キー幅を越えた横ドラッグは反転にも追従する。
-                            if (!dragging && next.x != 0 && abs(displacement.x) >= size.width) {
-                                dragging = true
-                                anchor = down.position.x + next.x * (size.width - step)
+                            gesture.update(next, displacement.x, !c.pressed)?.let {
+                                if (feedback.notified) options.afterTick()
+                                move(it.delta, it.vertical)
                             }
-                            if (dragging) {
-                                val delta = ((c.position.x - anchor) / step).toInt()
-                                if (delta != 0) {
-                                    if (feedback.notified) options.afterTick()
-                                    move(delta, false)
-                                    anchor += delta * step
-                                }
-                            }
-                            if (!c.pressed) {
-                                if (!dragging && (!repeated || next != FlickDirection.CENTER)) {
-                                    if (feedback.notified) options.afterTick()
-                                    when (next) {
-                                        FlickDirection.CENTER -> move(direction, false)
-                                        FlickDirection.UP, FlickDirection.DOWN -> move(next.y, true)
-                                        else -> move(next.x, false)
-                                    }
-                                }
-                                break
-                            }
+                            if (!c.pressed) break
                         }
                     } finally {
                         hold.cancel()
+                        pressed = false
                         active = null
                     }
                 }
@@ -1065,7 +994,7 @@ internal fun CursorKeyBox(
     ) {
         content()
         active?.let {
-            FlickDial(ActiveFlickOverlay(arrows, it, center), with(LocalDensity.current) { center.y.toDp() * 2 }, 4.dp)
+            FlickDial(ActiveFlickOverlay(arrows, it, center, pressedAt), with(LocalDensity.current) { center.y.toDp() * 2 }, 4.dp)
             if (it != FlickDirection.CENTER) FlickTriangle(it, Modifier.matchParentSize())
         }
     }
@@ -1080,7 +1009,7 @@ internal fun DialPreview(settings: com.keyvoice.ime.data.KeyVoiceSettings) {
     KeyVoiceImeTheme {
         androidx.compose.runtime.CompositionLocalProvider(LocalGestures provides GestureOptions(
             settings.dialDiameter, settings.dialOpacity, settings.dialDistance,
-            settings.flickDistanceDp, settings.hapticFeedback,
+            settings.flickDistanceDp, settings.hapticFeedback, settings.guideDelayMs, settings.repeatDelayMs,
         )) {
             Row(Modifier.fillMaxWidth().onGloballyPositioned { origin = it.positionInRoot() },
                 verticalAlignment = Alignment.CenterVertically) {

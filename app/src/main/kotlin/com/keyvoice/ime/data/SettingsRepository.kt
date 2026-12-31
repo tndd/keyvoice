@@ -13,46 +13,18 @@ import com.keyvoice.ai.model.ModelId
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlin.math.roundToInt
 
 internal fun migrateHeight(raw: Int, migrated: Boolean): Int =
     KeyboardHeightLevel.clampPercent(if (migrated || raw == 100) raw else (raw / 1.2f).roundToInt())
 
-// ウィンドウ幅は分割表示でも変化する。対応端末の物理パネルの縦横比のみ使用する。
-internal fun panel(model: String, width: Int, height: Int): String {
-    if (!model.startsWith("SM-F966") || minOf(width, height) <= 0) return ""
-    val ratio = minOf(width, height).toFloat() / maxOf(width, height)
-    return when {
-        ratio < 0.56f -> "cover"
-        ratio > 0.75f -> "inner"
-        else -> ""
-    }
-}
-
 private val Context.keyVoiceDataStore by preferencesDataStore(name = "keyvoice_settings")
 
 class SettingsRepository(
-    private val context: Context,
+    context: Context,
     private val store: androidx.datastore.core.DataStore<androidx.datastore.preferences.core.Preferences> = context.keyVoiceDataStore,
-    private val panelOverride: kotlinx.coroutines.flow.StateFlow<String>? = null,
+    private val currentPanel: kotlinx.coroutines.flow.StateFlow<String> = kotlinx.coroutines.flow.MutableStateFlow(""),
 ) {
-
-    private val detectedPanel = MutableStateFlow("")
-    private val currentPanel = panelOverride ?: detectedPanel
-    init {
-        val manager = context.getSystemService(android.hardware.display.DisplayManager::class.java)
-        fun refresh() {
-            val mode = manager.getDisplay(android.view.Display.DEFAULT_DISPLAY)?.mode
-            detectedPanel.value = if (mode == null) "" else panel(android.os.Build.MODEL, mode.physicalWidth, mode.physicalHeight)
-        }
-        refresh()
-        if (panelOverride == null) manager.registerDisplayListener(object : android.hardware.display.DisplayManager.DisplayListener {
-            override fun onDisplayAdded(id: Int) = refresh()
-            override fun onDisplayRemoved(id: Int) = refresh()
-            override fun onDisplayChanged(id: Int) = refresh()
-        }, android.os.Handler(android.os.Looper.getMainLooper()))
-    }
 
     private object Keys {
         val NEW_SCALE = booleanPreferencesKey("height_scale_v2")
@@ -76,6 +48,9 @@ class SettingsRepository(
         val KEYBOARD_HEIGHT_PERCENT = intPreferencesKey("keyboard_height_percent")
         val START_IN_VOICE_MODE = booleanPreferencesKey("start_in_voice_mode")
         val HAPTIC_FEEDBACK = booleanPreferencesKey("haptic_feedback")
+        val GUIDE_DELAY_MS = intPreferencesKey("guideDelayMs")
+        val REPEAT_DELAY_MS = intPreferencesKey("repeatDelayMs")
+        val CLIP_MINUTES = intPreferencesKey("clipMinutes")
         val USER_HISTORY = stringPreferencesKey("user_history_tsv")
     }
 
@@ -121,6 +96,9 @@ class SettingsRepository(
             flickDistanceDp = if (!migrated && distance == 26) 20 else distance.coerceIn(10, 42),
             dialDiameter = number("diameter", 114).coerceIn(90, 156),
             dialOpacity = number("opacity", 100).coerceIn(45, 100),
+            guideDelayMs = (prefs[Keys.GUIDE_DELAY_MS] ?: 500).coerceIn(0, 1500),
+            repeatDelayMs = (prefs[Keys.REPEAT_DELAY_MS] ?: 800).coerceIn(300, 2000),
+            clipMinutes = (prefs[Keys.CLIP_MINUTES] ?: 0).coerceIn(-1, 60),
             dialDistance = number("distance", 100).coerceIn(50, 180),
             screen = screen,
             separateScreens = separate,
@@ -151,6 +129,9 @@ class SettingsRepository(
             } else if (updated.separateScreens == previous.separateScreens) {
                 save(if (updated.separateScreens && screen.isNotEmpty()) screen + "_" else "", updated)
             }
+            prefs[Keys.GUIDE_DELAY_MS] = updated.guideDelayMs
+            prefs[Keys.REPEAT_DELAY_MS] = updated.repeatDelayMs
+            prefs[Keys.CLIP_MINUTES] = updated.clipMinutes
             prefs[Keys.NEW_SCALE] = true
             prefs[Keys.SEPARATE] = updated.separateScreens
             prefs[Keys.ENABLE_LIVE_CONVERSION] = updated.enableLiveConversion

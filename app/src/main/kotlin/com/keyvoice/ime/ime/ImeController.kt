@@ -29,6 +29,7 @@ import kotlinx.coroutines.launch
 interface ImeEditorBridge {
     fun setComposingText(text: String)
     fun compose(text: String, cursor: Int) = setComposingText(text)
+    fun visualOffset(text: String, offset: Int, direction: Int): Int? = null
     fun moveLine(direction: Int) {}
     fun matchesLast(text: String) = getPrecedingContext(text.length) == text
     fun forgetLast() {}
@@ -166,6 +167,9 @@ class ImeController(
                 flickDistanceDp = settings.flickDistanceDp,
                 dialDiameter = settings.dialDiameter,
                 dialOpacity = settings.dialOpacity,
+                guideDelayMs = settings.guideDelayMs,
+                repeatDelayMs = settings.repeatDelayMs,
+                clipHistoryEnabled = settings.clipMinutes >= 0,
                 dialDistance = settings.dialDistance,
                 haptics = settings.hapticFeedback,
                 keyboardHeightScale = settings.keyboardHeightScale,
@@ -276,7 +280,7 @@ class ImeController(
         }
         val (text, current) = composingRegion()
         var offset = current
-        if (vertical) offset = lineTarget(text, offset, delta)
+        if (vertical) offset = editorBridge?.visualOffset(text, current, delta) ?: lineTarget(text, current, delta)
         else repeat(kotlin.math.abs(delta)) { offset = text.step(offset, delta) }
         if (offset == current) return
         freeze(_uiState.value.displayComposing)

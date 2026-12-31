@@ -1,6 +1,5 @@
 package com.keyvoice.ime
 
-import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.edit
@@ -9,7 +8,10 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.keyvoice.ime.data.KeyboardLayoutMode
 import com.keyvoice.ime.data.SettingsRepository
 import com.keyvoice.ime.ime.EditorHistory
+import com.keyvoice.ime.ime.EditorConnection
+import android.view.inputmethod.*
 import com.keyvoice.ime.ime.step
+import com.keyvoice.ime.ime.visualTarget
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -23,6 +25,59 @@ import java.io.File
 
 class EditorIntegrationTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
+
+    @Test fun visualRowsRejectStaleOrMissingBounds() {
+        val builder = CursorAnchorInfo.Builder().setMatrix(android.graphics.Matrix())
+            .setComposingText(10, "あいうえ").setSelectionRange(13, 13)
+            .setInsertionMarkerLocation(20f, 30f, 52f, 60f, 1)
+        assertEquals(null, builder.build().visualTarget("あいうえ", 10, 3, -1))
+        repeat(4) {
+            val x = it % 2 * 20f
+            val y = it / 2 * 30f
+            builder.addCharacterBounds(10 + it, x, y, x + 20, y + 30, 1)
+        }
+        val info = builder.build()
+        assertEquals(1, info.visualTarget("あいうえ", 10, 3, -1))
+        assertEquals(null, info.visualTarget("あいうえ", 10, 2, -1))
+        assertEquals(null, info.visualTarget("別の文字", 10, 3, -1))
+
+        // 混在フォント等で同行に数pxの上下差があっても、同じ行へ横飛びせず隣の行を選ぶ。
+        val mixed = CursorAnchorInfo.Builder().setMatrix(android.graphics.Matrix())
+            .setComposingText(0, "あいうえ").setSelectionRange(3, 3)
+            .setInsertionMarkerLocation(20f, 30f, 52f, 60f, 1)
+            .addCharacterBounds(0, 0f, 1f, 20f, 30f, 1)
+            .addCharacterBounds(1, 20f, 0f, 40f, 30f, 1)
+            .addCharacterBounds(2, 0f, 28f, 20f, 60f, 1)
+            .addCharacterBounds(3, 20f, 30f, 40f, 60f, 1)
+            .build()
+        assertEquals(1, mixed.visualTarget("あいうえ", 0, 3, -1))
+        assertEquals(null, mixed.visualTarget("あいうえ", 0, 3, 1))
+        assertEquals(null, mixed.visualTarget("あいうえ", 0, 3, 0))
+        assertEquals(null, mixed.visualTarget("あいうえ", 0, 3, 2))
+
+        // 空 Rect が混在しても別行と誤認しない。
+        val withEmpty = CursorAnchorInfo.Builder().setMatrix(android.graphics.Matrix())
+            .setComposingText(0, "あい").setSelectionRange(1, 1)
+            .setInsertionMarkerLocation(20f, 30f, 52f, 60f, 1)
+            .addCharacterBounds(0, 0f, 0f, 0f, 0f, 1)
+            .addCharacterBounds(1, 20f, 30f, 40f, 60f, 1)
+            .build()
+        assertEquals(null, withEmpty.visualTarget("あい", 0, 1, -1))
+
+        val single = android.text.InputType.TYPE_CLASS_TEXT
+        val multi = single or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+        val imeMulti = single or android.text.InputType.TYPE_TEXT_FLAG_IME_MULTI_LINE
+        assertEquals(false, com.keyvoice.ime.ime.shouldSendVerticalMove(single, -1, 3, false))
+        assertEquals(false, com.keyvoice.ime.ime.shouldSendVerticalMove(android.text.InputType.TYPE_CLASS_NUMBER, 1, 1, false))
+        assertEquals(false, com.keyvoice.ime.ime.shouldSendVerticalMove(android.text.InputType.TYPE_CLASS_PHONE, -1, 2, false))
+        assertEquals(false, com.keyvoice.ime.ime.shouldSendVerticalMove(android.text.InputType.TYPE_CLASS_DATETIME, 1, 2, false))
+        assertEquals(false, com.keyvoice.ime.ime.shouldSendVerticalMove(multi, -1, 0, false))
+        assertEquals(false, com.keyvoice.ime.ime.shouldSendVerticalMove(multi, 1, 10, true))
+        assertEquals(true, com.keyvoice.ime.ime.shouldSendVerticalMove(multi, -1, 3, false))
+        assertEquals(true, com.keyvoice.ime.ime.shouldSendVerticalMove(multi, 1, 3, false))
+        assertEquals(true, com.keyvoice.ime.ime.shouldSendVerticalMove(imeMulti, -1, 3, false))
+        assertEquals(true, com.keyvoice.ime.ime.shouldSendVerticalMove(android.text.InputType.TYPE_NULL, 1, 3, false))
+    }
 
     @Test fun migrationAndPanelSwitches() = runBlocking {
         val context = instrumentation.targetContext
@@ -39,12 +94,15 @@ class EditorIntegrationTest {
             assertEquals(100, repo.settingsFlow.first().keyboardHeightPercent)
             assertEquals(20, repo.settingsFlow.first().flickDistanceDp)
             repo.update { it.copy(separateScreens = true) }
-            repo.update { it.copy(keyboardHeightPercent = 120, flickDistanceDp = 26) }
+            repo.update { it.copy(keyboardHeightPercent = 120, flickDistanceDp = 26, repeatDelayMs = 650, guideDelayMs = 250, clipMinutes = 5) }
             screen.value = "inner"
             assertEquals(100, repo.settingsFlow.first().keyboardHeightPercent)
             repo.update { it.copy(dialDiameter = 136, defaultLayout = KeyboardLayoutMode.QWERTY_EN) }
             screen.value = "cover"
             val restored = SettingsRepository(context, store, screen)
+            assertEquals(650, restored.settingsFlow.first().repeatDelayMs)
+            assertEquals(250, restored.settingsFlow.first().guideDelayMs)
+            assertEquals(5, restored.settingsFlow.first().clipMinutes)
             assertEquals(120, restored.settingsFlow.first().keyboardHeightPercent)
             assertEquals(26, restored.settingsFlow.first().flickDistanceDp)
             assertEquals(114, restored.settingsFlow.first().dialDiameter)
@@ -61,10 +119,93 @@ class EditorIntegrationTest {
         Unit
     }
 
+    @Test fun oneReadPerCheckAndNoSelectionCache() {
+        instrumentation.runOnMainSync {
+            val edit = EditText(instrumentation.targetContext)
+            var reads = 0
+            var fail = false
+            val ic = EditorConnection(object : InputConnectionWrapper(edit.onCreateInputConnection(EditorInfo()), false) {
+                override fun getSurroundingText(beforeLength: Int, afterLength: Int, flags: Int): SurroundingText? {
+                    reads++
+                    if (fail) return null
+                    return super.getSurroundingText(beforeLength, afterLength, flags)
+                }
+                override fun getExtractedText(request: ExtractedTextRequest, flags: Int): ExtractedText? {
+                    reads++
+                    if (fail) return null
+                    return super.getExtractedText(request, flags)
+                }
+                override fun getTextBeforeCursor(n: Int, flags: Int): CharSequence? = error("extra IPC")
+                override fun getTextAfterCursor(n: Int, flags: Int): CharSequence? = error("extra IPC")
+            })
+            edit.setText("abc")
+            edit.setSelection(3)
+            val history = EditorHistory().apply { expected = 3 }
+            history.recordDeletion(ic) { error("stale undo") }
+            assertEquals(1, reads)
+            edit.setSelection(1)
+            history.undo(ic)
+            assertEquals(2, reads)
+            fail = true
+            assertEquals(null, ic.cursor())
+            assertEquals(3, reads)
+
+            // partialStartOffset == 0 も部分取得として拒否する。
+            assertEquals(
+                null,
+                EditorConnection.fromExtracted(ExtractedText().apply {
+                    text = "ab"
+                    startOffset = 0
+                    selectionStart = 2
+                    selectionEnd = 2
+                    partialStartOffset = 0
+                    partialEndOffset = 2
+                }),
+            )
+
+            // 長文でも cursor() は周辺文字をコピーせず位置だけ取得する。
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                edit.setText("あ".repeat(500))
+                edit.setSelection(500)
+                var copied = -1
+                val bounded = EditorConnection(object : InputConnectionWrapper(edit.onCreateInputConnection(EditorInfo()), false) {
+                    override fun getSurroundingText(beforeLength: Int, afterLength: Int, flags: Int): SurroundingText? {
+                        copied = beforeLength + afterLength
+                        return super.getSurroundingText(beforeLength, afterLength, flags)
+                    }
+                    override fun getExtractedText(request: ExtractedTextRequest, flags: Int): ExtractedText? =
+                        error("full text IPC")
+                })
+                assertEquals(500, bounded.cursor())
+                assertEquals(0, copied)
+            }
+
+            // composingStart が残っていても deleted > 0 の編集を握りつぶさない。
+            edit.setText("abcd")
+            edit.setSelection(4)
+            val real = EditorConnection(edit.onCreateInputConnection(EditorInfo())!!)
+            val replacing = EditorHistory().apply { composingStart = 1 }
+            replacing.apply(real, 2, "XY")
+            assertEquals("abXY", edit.text.toString())
+            replacing.undo(real)
+            assertEquals("abcd", edit.text.toString())
+
+            // composingStart が実態とずれて確定後のカーソル位置が一致しない場合は履歴に積まない。
+            edit.setText("ab")
+            edit.setSelection(2)
+            val drifted = EditorHistory().apply { composingStart = 0 }
+            drifted.apply(real, 0, "Z")
+            assertEquals("abZ", edit.text.toString())
+            assertEquals(null, drifted.expected)
+            drifted.undo(real)
+            assertEquals("abZ", edit.text.toString())
+        }
+    }
+
     @Test fun deletedPreeditIsCheckedBeforeCommittedHistory() {
         instrumentation.runOnMainSync {
             val edit = EditText(instrumentation.targetContext)
-            val ic = edit.onCreateInputConnection(EditorInfo())!!
+            val ic = EditorConnection(edit.onCreateInputConnection(EditorInfo())!!)
             val history = EditorHistory()
             history.apply(ic, 0, "か")
             var restored = 0
@@ -94,7 +235,7 @@ class EditorIntegrationTest {
     @Test fun undoRechecksRealEditorAndRespectsGraphemes() {
         instrumentation.runOnMainSync {
             val edit = EditText(instrumentation.targetContext)
-            val ic = edit.onCreateInputConnection(EditorInfo())!!
+            val ic = EditorConnection(edit.onCreateInputConnection(EditorInfo())!!)
             val history = EditorHistory()
             history.apply(ic, 0, "朝")
             history.apply(ic, 0, "ごはん")

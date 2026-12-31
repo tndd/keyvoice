@@ -59,22 +59,54 @@ class KeyVoiceImeService :
     private lateinit var app: KeyVoiceApp
     private lateinit var controller: ImeController
     private val history = EditorHistory()
+    private var connection: EditorConnection? = null
+    private var cursorUpdatesActive = false
+    private val editor: EditorConnection?
+        get() {
+            val target = currentInputConnection ?: return null
+            return connection?.takeIf { it.target === target } ?: EditorConnection(target).also {
+                val previous = connection
+                if (previous != null) {
+                    previous.requestCursorUpdates(0)
+                    history.reset()
+                    previewCursor = null
+                    anchor = null
+                    if (cursorUpdatesActive) {
+                        it.requestCursorUpdates(CURSOR_UPDATE_FLAGS)
+                    }
+                }
+                connection = it
+            }
+        }
     private var changingConfiguration = false
     private var activeEditor: Pair<String?, Int>? = null
-    private val clips = androidx.compose.runtime.mutableStateListOf<String>()
+    private val clips = ClipHistory { android.os.SystemClock.elapsedRealtime() }
+    private var expiry: kotlinx.coroutines.Job? = null
+
+    private fun scheduleExpiry() {
+        expiry?.cancel()
+        expiry = serviceScope.launch {
+            while (true) kotlinx.coroutines.delay(clips.prune() ?: break)
+        }
+    }
     private val clipboard by lazy { getSystemService(android.content.ClipboardManager::class.java) }
     private var dropReleaseHaptic = false
     private var previewCursor: Int? = null
+    private val screenOnReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: android.content.Context?, intent: Intent?) {
+            clips.prune()
+            scheduleExpiry()
+        }
+    }
     private val clipListener = android.content.ClipboardManager.OnPrimaryClipChangedListener {
-        if (isInputViewShown && !controller.uiState.value.isPasswordField) {
+        if (isInputViewShown && voiceSettings.clipMinutes >= 0 && !controller.uiState.value.isPasswordField) {
             runCatching {
                 val clip = clipboard.primaryClip ?: return@runCatching
                 if (clip.description.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true) return@runCatching
                 val text = clip.getItemAt(0).text?.toString() ?: return@runCatching
                 if (text.isBlank() || text.length > 4096) return@runCatching
-                clips.remove(text)
-                clips.add(0, text)
-                if (clips.size > 10) clips.removeLast()
+                clips.add(text)
+                scheduleExpiry()
             }
         }
     }
@@ -90,6 +122,12 @@ class KeyVoiceImeService :
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
 
         app = application as KeyVoiceApp
+        androidx.core.content.ContextCompat.registerReceiver(
+            this,
+            screenOnReceiver,
+            android.content.IntentFilter(Intent.ACTION_SCREEN_ON),
+            androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
         controller = ImeController(
             converter = app.converter,
             scope = serviceScope,
@@ -116,7 +154,13 @@ class KeyVoiceImeService :
         edits.record = { voiceController.startListening() }
 
         serviceScope.launch {
+            var lastClipMinutes: Int? = null
             app.settingsRepository.settingsFlow.collect { settings ->
+                if (lastClipMinutes != settings.clipMinutes) {
+                    lastClipMinutes = settings.clipMinutes
+                    clips.configure(settings.clipMinutes)
+                    scheduleExpiry()
+                }
                 voiceSettings = settings
                 refreshCapabilitiesAndScreen()
                 hapticEnabled = settings.hapticFeedback
@@ -176,13 +220,13 @@ class KeyVoiceImeService :
             setContent {
                 val state by controller.uiState.collectAsState()
                 val options = com.keyvoice.ime.ime.ui.GestureOptions(
-                    state.dialDiameter, state.dialOpacity, state.dialDistance, state.flickDistanceDp, state.haptics,
+                    state.dialDiameter, state.dialOpacity, state.dialDistance, state.flickDistanceDp, state.haptics, state.guideDelayMs, state.repeatDelayMs,
                     previewDelete = { count ->
-                        previewCursor = currentInputConnection?.cursor()
+                        previewCursor = editor?.cursor()
                         if (previewCursor == null) "" else controller.previewDelete(count)
                     },
                     deleteRange = { text ->
-                        if (previewCursor != null && previewCursor == currentInputConnection?.cursor()) {
+                        if (previewCursor != null && previewCursor == editor?.cursor()) {
                             edits.clear()
                             controller.deleteRange(text)
                         }
@@ -192,10 +236,14 @@ class KeyVoiceImeService :
                 )
                 androidx.compose.runtime.CompositionLocalProvider(com.keyvoice.ime.ime.ui.LocalGestures provides options) {
                     KeyVoiceImeRoot(
-                        clips = clips,
+                        clips = clips.items,
                         clearClips = { clips.clear() },
+                        pruneClips = {
+                            clips.prune()
+                            scheduleExpiry()
+                        },
                         paste = { text ->
-                            if (!controller.uiState.value.isPasswordField) controller.onDirectText(text)
+                            if (!controller.uiState.value.isPasswordField && clips.contains(text)) controller.onDirectText(text)
                         },
                         undo = controller::undo,
                         state = state,
@@ -369,8 +417,16 @@ class KeyVoiceImeService :
         }
     }
 
+    private var anchor: android.view.inputmethod.CursorAnchorInfo? = null
+
+    override fun onUpdateCursorAnchorInfo(info: android.view.inputmethod.CursorAnchorInfo?) {
+        anchor = info?.takeIf { !controller.uiState.value.isPasswordField }
+    }
+
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        clips.prune()
+        scheduleExpiry()
         clipboard.removePrimaryClipChangedListener(clipListener)
         clipboard.addPrimaryClipChangedListener(clipListener)
         refreshCapabilitiesAndScreen()
@@ -387,9 +443,20 @@ class KeyVoiceImeService :
         val isNumericOnly = inputClass == InputType.TYPE_CLASS_NUMBER ||
             inputClass == InputType.TYPE_CLASS_PHONE
 
-        val editor = info?.let { it.packageName to it.fieldId }
-        val sameEditor = editor != null && activeEditor == editor
-        activeEditor = editor
+        anchor = null
+        cursorUpdatesActive = !isPassword && !isNumericOnly
+        val previous = connection
+        val ic = editor
+        if (cursorUpdatesActive) {
+            if (previous == null || previous === ic) {
+                ic?.requestCursorUpdates(CURSOR_UPDATE_FLAGS)
+            }
+        } else {
+            ic?.requestCursorUpdates(0)
+        }
+        val editorKey = info?.let { it.packageName to it.fieldId }
+        val sameEditor = editorKey != null && activeEditor == editorKey
+        activeEditor = editorKey
         if ((changingConfiguration || restarting) && sameEditor && !isPassword && !isNumericOnly &&
             controller.uiState.value.hasComposing && restoreComposition()) return
 
@@ -405,12 +472,13 @@ class KeyVoiceImeService :
     }
 
     private fun restoreComposition(): Boolean {
-        val ic = currentInputConnection ?: return false
+        val ic = editor ?: return false
         val (text, offset) = controller.composingRegion()
-        val cursor = ic.cursor() ?: return false
+        val snapshot = ic.snapshot(offset, text.length - offset) ?: return false
+        val cursor = snapshot.cursor
         val start = cursor - offset
-        if (start < 0 || text.isEmpty() || ic.getTextBeforeCursor(offset, 0)?.toString() != text.take(offset) ||
-            ic.getTextAfterCursor(text.length - offset, 0)?.toString() != text.drop(offset)) return false
+        if (start < 0 || text.isEmpty() || snapshot.before(offset) != text.take(offset) ||
+            snapshot.after(text.length - offset) != text.drop(offset)) return false
         if (!ic.setComposingRegion(start, start + text.length)) return false
         history.composingStart = start
         history.expected = cursor
@@ -419,6 +487,11 @@ class KeyVoiceImeService :
 
     override fun onFinishInputView(finishingInput: Boolean) {
         super.onFinishInputView(finishingInput)
+        connection?.requestCursorUpdates(0)
+        cursorUpdatesActive = false
+        anchor = null
+        previewCursor = null
+        connection = null
         if (finishingInput && !changingConfiguration) {
             activeEditor = null
             controller.discardComposition()
@@ -441,7 +514,7 @@ class KeyVoiceImeService :
         candidatesEnd: Int,
     ) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
-        val ic = currentInputConnection ?: return
+        val ic = editor ?: return
         if (controller.uiState.value.isPasswordField) return
         if (history.expected != null && (newSelStart != newSelEnd || newSelEnd != history.expected) &&
             ic.cursor() != history.expected) {
@@ -476,6 +549,7 @@ class KeyVoiceImeService :
     }
 
     override fun onDestroy() {
+        runCatching { unregisterReceiver(screenOnReceiver) }
         clipboard.removePrimaryClipChangedListener(clipListener)
         clips.clear()
         voiceController.close()
@@ -523,13 +597,14 @@ class KeyVoiceImeService :
 
     private fun createEditorBridge(): ImeEditorBridge = object : ImeEditorBridge {
         override fun selectionMatches(expected: String) = selected() == expected
-        override fun selected() = currentInputConnection?.getSelectedText(0)?.toString().orEmpty()
-        override fun following() = currentInputConnection?.getTextAfterCursor(32, 0)?.toString().orEmpty()
+        override fun selected() = editor?.getSelectedText(0)?.toString().orEmpty()
+        override fun following() = editor?.getTextAfterCursor(32, 0)?.toString().orEmpty()
 
         override fun setComposingText(text: String) = compose(text, text.length)
 
         override fun compose(text: String, cursor: Int) {
-            val ic = currentInputConnection ?: return
+            val ic = editor ?: return
+            anchor = null
             val start = history.composingStart ?: ic.cursor()
             ic.beginBatchEdit()
             try {
@@ -542,42 +617,43 @@ class KeyVoiceImeService :
             }
         }
 
-        override fun matchesLast(text: String) = currentInputConnection?.let { history.matches(it, text) } == true
+        override fun matchesLast(text: String) = editor?.let { history.matches(it, text) } == true
         override fun forgetLast() = history.forget()
 
         override fun recordDeletion(restore: () -> Unit) {
-            val ic = currentInputConnection ?: return history.reset()
+            val ic = editor ?: return history.reset()
             history.recordDeletion(ic, restore)
         }
 
         override fun undoEditor() {
-            currentInputConnection?.let(history::undo)
+            editor?.let(history::undo)
         }
 
         override fun commitText(text: String) {
-            val ic = currentInputConnection ?: return
+            val ic = editor ?: return
             history.apply(ic, 0, text, !controller.uiState.value.isPasswordField)
         }
 
         override fun deleteBackward() {
-            val ic = currentInputConnection ?: return
-            if (controller.uiState.value.isPasswordField || !ic.getSelectedText(0).isNullOrEmpty() || ic.cursor() == null) {
+            val ic = editor ?: return
+            val data = if (controller.uiState.value.isPasswordField) null else ic.snapshot(256, 0)
+            if (data == null) {
                 history.reset()
                 ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
                 ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL))
                 return
             }
-            val before = ic.getTextBeforeCursor(256, 0)?.toString().orEmpty()
-            if (before.isNotEmpty()) history.apply(ic, before.length - before.step(before.length, -1), "")
+            val before = data.before(256)
+            if (before.isNotEmpty()) history.apply(ic, before.length - before.step(before.length, -1), "", snapshot = data)
         }
 
         override fun replacePrecedingText(deleteLength: Int, replacement: String) {
-            val ic = currentInputConnection ?: return
+            val ic = editor ?: return
             history.apply(ic, deleteLength, replacement)
         }
 
         override fun sendEnterAction() {
-            val ic = currentInputConnection ?: return
+            val ic = editor ?: return
             val editorInfo = currentInputEditorInfo
             val action = editorInfo?.imeOptions?.and(EditorInfo.IME_MASK_ACTION) ?: EditorInfo.IME_ACTION_NONE
             val handled = when (action) {
@@ -595,22 +671,42 @@ class KeyVoiceImeService :
         }
 
         override fun getPrecedingContext(maxChars: Int): String {
-            return currentInputConnection?.getTextBeforeCursor(maxChars, 0)?.toString().orEmpty()
+            return editor?.getTextBeforeCursor(maxChars, 0)?.toString().orEmpty()
         }
 
-        override fun moveLine(direction: Int) = relocate(direction, true)
+        override fun visualOffset(text: String, offset: Int, direction: Int): Int? {
+            val start = history.composingStart ?: return null
+            return anchor?.visualTarget(text, start, offset, direction)
+        }
+
+        // 確定済みなら入力先のレイアウトに上下移動を委ねる。単一行や先頭・末尾ではフォーカス外れを防ぐ。
+        override fun moveLine(direction: Int) {
+            val ic = editor ?: return
+            val inputType = currentInputEditorInfo?.inputType ?: 0
+            if (direction == 0 || isSingleLineInput(inputType)) return
+            val boundary = if (controller.uiState.value.isPasswordField) null else ic.snapshot(1, 1)
+            if (!shouldSendVerticalMove(inputType, direction, boundary?.cursor, boundary?.let { it.after(1).isEmpty() })) return
+            val key = if (direction < 0) KeyEvent.KEYCODE_DPAD_UP else KeyEvent.KEYCODE_DPAD_DOWN
+            val now = android.os.SystemClock.uptimeMillis()
+            val down = KeyEvent(now, now, KeyEvent.ACTION_DOWN, key, 0, 0,
+                android.view.KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, android.view.InputDevice.SOURCE_DPAD)
+            if (ic.sendKeyEvent(down)) {
+                val up = KeyEvent(now, now, KeyEvent.ACTION_UP, key, 0, 0,
+                    android.view.KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, android.view.InputDevice.SOURCE_DPAD)
+                ic.sendKeyEvent(up)
+            } else relocate(direction, true)
+        }
         override fun moveCursor(delta: Int) = relocate(delta, false)
 
         private fun relocate(delta: Int, vertical: Boolean) {
-            val ic = currentInputConnection ?: return
-            val data = if (controller.uiState.value.isPasswordField) null else
-                ic.getExtractedText(android.view.inputmethod.ExtractedTextRequest(), 0)
-            val text = data?.text?.toString()
-            if (data != null && text != null && data.selectionEnd in 0..text.length) {
-                var pos = data.selectionEnd
-                if (vertical) pos = lineTarget(text, pos, delta)
-                else repeat(kotlin.math.abs(delta)) { pos = text.step(pos, delta) }
-                val absolute = pos + data.startOffset
+            val ic = editor ?: return
+            val radius = if (vertical) 2048 else 256
+            val data = if (controller.uiState.value.isPasswordField) null else ic.snapshot(radius, radius)
+            if (data != null) {
+                var pos = data.position
+                if (vertical) pos = lineTarget(data.text, pos, delta)
+                else repeat(kotlin.math.abs(delta)) { pos = data.text.step(pos, delta) }
+                val absolute = pos + data.offset
                 if (ic.setSelection(absolute, absolute)) return
             }
             val key = when {
@@ -624,5 +720,11 @@ class KeyVoiceImeService :
                 ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, key))
             }
         }
+    }
+
+    companion object {
+        private const val CURSOR_UPDATE_FLAGS =
+            android.view.inputmethod.InputConnection.CURSOR_UPDATE_MONITOR or
+                android.view.inputmethod.InputConnection.CURSOR_UPDATE_IMMEDIATE
     }
 }
