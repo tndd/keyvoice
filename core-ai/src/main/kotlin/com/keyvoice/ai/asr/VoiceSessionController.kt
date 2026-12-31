@@ -44,6 +44,7 @@ sealed interface VoiceSessionState {
         val amplitude: Float,
         val isSpeechDetected: Boolean,
         val elapsedSeconds: Int,
+        val levels: List<Float> = emptyList(),
     ) : VoiceSessionState
 
     data class Processing(val rawText: String) : VoiceSessionState
@@ -202,6 +203,7 @@ class VoiceSessionController(
             check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "録音を開始できません" }
             val buffer = ShortArray(512)
             var count = 0
+            val levels = ArrayDeque<Float>(32)
             while (!signal.get() && count < rate * 60) {
                 currentCoroutineContext().ensureActive()
                 val n = recorder.read(buffer, 0, minOf(buffer.size, rate * 60 - count))
@@ -209,10 +211,15 @@ class VoiceSessionController(
                 if (n == 0) { delay(10); continue }
                 val samples = FloatArray(n) { buffer[it] / 32768f }
                 count += n
-                val amplitude = (sqrt(samples.sumOf { (it * it).toDouble() } / n) * 5).toFloat().coerceAtMost(1f)
+                val rms = sqrt(samples.sumOf { (it * it).toDouble() } / n)
+                val amplitude = (rms * 5).toFloat().coerceAtMost(1f)
+                // 約1秒分の実測値。-54〜-9 dBFS を表示域に広げ、小声の変化も残す。
+                if (levels.size == 32) levels.removeFirst()
+                levels.addLast(((20 * kotlin.math.log10(rms.coerceAtLeast(1e-6)) + 54) / 45)
+                    .toFloat().coerceIn(0f, 1f))
                 _state.update { old ->
                     if (signal.get() || signal !== stop) old else VoiceSessionState.Listening(
-                        (old as? VoiceSessionState.Listening)?.partialText.orEmpty(), amplitude, amplitude > 0.12f, count / rate,
+                        (old as? VoiceSessionState.Listening)?.partialText.orEmpty(), amplitude, amplitude > 0.12f, count / rate, levels.toList(),
                     )
                 }
                 saved?.add(samples)

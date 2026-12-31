@@ -48,8 +48,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.keyvoice.ai.asr.VoiceSessionState
 import com.keyvoice.ime.ime.LastVoiceInsert
-import kotlin.math.PI
-import kotlin.math.sin
 
 /**
  * 端末ライト／ダーク追従のフラット音声入力 UI。
@@ -142,7 +140,7 @@ fun VoicePanel(
                 is VoiceSessionState.Listening -> {
                     ListeningWaveformHero(
                         partialText = voiceState.partialText,
-                        amplitude = voiceState.amplitude,
+                        levels = voiceState.levels,
                         elapsedSeconds = voiceState.elapsedSeconds,
                     )
                 }
@@ -352,22 +350,11 @@ fun VoicePanel(
 @Composable
 private fun ListeningWaveformHero(
     partialText: String,
-    amplitude: Float,
+    levels: List<Float>,
     elapsedSeconds: Int,
 ) {
     val colors = KeyVoiceColors
-    val infinite = rememberInfiniteTransition(label = "wave")
-    val phase by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = (2f * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 900, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "wavePhase",
-    )
-
-    val barCount = 12
+    val barCount = 32
     val mins = elapsedSeconds / 60
     val secs = elapsedSeconds % 60
     val timeText = "%d:%02d".format(mins, secs)
@@ -396,17 +383,15 @@ private fun ListeningWaveformHero(
 
         Row(
             modifier = Modifier.height(44.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             for (i in 0 until barCount) {
-                val centerWeight = 1f - (kotlin.math.abs(i - (barCount - 1) / 2f) / (barCount / 2f)) * 0.45f
-                val wave = ((sin(phase + i * 0.65f) + 1f) * 0.5f)
-                val level = (0.18f + (amplitude.coerceIn(0.08f, 1f) * 0.68f + 0.14f) * wave) * centerWeight
-                val barHeight = (level * 40f).coerceIn(8f, 42f).dp
+                val level = levels.getOrNull(i + levels.size - barCount) ?: 0f
+                val barHeight = (4f + 40f * level).dp
                 Box(
                     modifier = Modifier
-                        .width(5.dp)
+                        .width(3.dp)
                         .height(barHeight)
                         .clip(CircleShape)
                         .background(
