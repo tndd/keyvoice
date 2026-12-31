@@ -148,6 +148,50 @@ class KeyboardProbeTest {
         }
     }
 
+    @Test fun undoRedoAcrossKeyboardSessions() = probe {
+        fun expectText(expected: String) {
+            var actual = ""
+            try {
+                waitFor("text") { main { actual = field.text.toString() }; actual == expected }
+            } catch (failure: Throwable) {
+                error("expected=$expected actual=$actual")
+            }
+        }
+        // 画面の切り替わり後に押すため、ボタンの位置は少し待ってから取り直す。
+        fun tap(name: String) {
+            Thread.sleep(1000)
+            if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
+            touch(key(name))
+        }
+        val imm = app.getSystemService(InputMethodManager::class.java)
+        launch("")
+        Thread.sleep(700)
+        val enter = key("改行")
+        touch(key("あ")); expect(1, true)
+        touch(key("か")); expect(2, true)
+        Thread.sleep(300)
+        touch(enter); expect(2)
+        fun cycle() {
+            tap("元に戻す"); expectText("")
+            tap("やり直す"); expectText("あか")
+        }
+        cycle()
+        main { imm.hideSoftInputFromWindow(field.windowToken, 0) }
+        Thread.sleep(800)
+        main { imm.showSoftInput(field, 0) }
+        key("カーソル左")
+        cycle()
+        main { imm.restartInput(field) }
+        Thread.sleep(800)
+        cycle()
+        // 未確定中は塊ごと取り消し、やり直しで戻る。
+        Thread.sleep(1000)
+        touch(key("か")); expect(3, true)
+        tap("元に戻す"); expectText("あか")
+        tap("やり直す"); expectText("あかか")
+        expect(3, true)
+    }
+
     @Test fun gestures() = probe {
         val seed = "あいうえお".repeat(15)
         launch(seed, 0)

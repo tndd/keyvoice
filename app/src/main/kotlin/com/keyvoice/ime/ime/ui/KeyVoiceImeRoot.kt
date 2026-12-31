@@ -86,6 +86,7 @@ fun KeyVoiceImeRoot(
     pruneClips: () -> Unit = {},
     paste: (String) -> Unit,
     undo: () -> Unit,
+    redo: () -> Unit,
     state: ImeUiState,
     edits: com.keyvoice.ime.ime.CorrectionSession,
     darkTheme: Boolean,
@@ -159,7 +160,7 @@ fun KeyVoiceImeRoot(
 
                 // キーボード表示時は上部ストリップを常に固定高（42dp）で確保し、打鍵による高さジャンプを防止
                 if (edits.action == null && edits.state != null) {
-                    CorrectionBar(edits)
+                    CorrectionBar(edits, undo, redo)
                 } else if (edits.action != null) {
                     Text(if (edits.action == com.keyvoice.ime.ime.VoiceAction.COMMAND) "編集指示を話してください" else "選んだ部分を話し直してください",
                         color = colors.textPrimary, modifier = Modifier.padding(8.dp))
@@ -224,7 +225,7 @@ fun KeyVoiceImeRoot(
                             )
                         }
                         else -> {
-                            IdleTopStrip(state, clips, clearClips, pruneClips, paste, undo, onOpenSettings)
+                            IdleTopStrip(state, clips, clearClips, pruneClips, paste, undo, redo, onOpenSettings)
                         }
                     }
                     HorizontalDivider(color = colors.divider, thickness = 1.dp)
@@ -783,7 +784,7 @@ private fun OnDemandCandidateStrip(
         if (state.candidates.isNotEmpty()) {
             if (state.hasComposing) {
                 Box(Modifier.size(42.dp).clickable(onClick = undo), contentAlignment = Alignment.Center) {
-                    Text("↶", fontSize = 22.sp, color = KeyVoiceColors.textPrimary)
+                    Icon(Icons.AutoMirrored.Rounded.Undo, "元に戻す", Modifier.size(22.dp), tint = KeyVoiceColors.textPrimary)
                 }
             }
             Box(Modifier.size(42.dp).clickable(onClick = onToggle), contentAlignment = Alignment.Center) {

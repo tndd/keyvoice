@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Settings
@@ -54,7 +55,7 @@ internal fun ToolbarAction(
 @Composable
 internal fun IdleTopStrip(
     state: ImeUiState, clips: List<String>, clearClips: () -> Unit, pruneClips: () -> Unit,
-    paste: (String) -> Unit, undo: () -> Unit, settings: () -> Unit,
+    paste: (String) -> Unit, undo: () -> Unit, redo: () -> Unit, settings: () -> Unit,
 ) {
     val colors = KeyVoiceColors
     var open by remember(state.isPasswordField, state.clipHistoryEnabled) { mutableStateOf(false) }
@@ -83,6 +84,7 @@ internal fun IdleTopStrip(
                 ToolbarAction(Icons.Rounded.ContentPaste, "クリップボード履歴オフ", enabled = false) {}
             }
             ToolbarAction(Icons.AutoMirrored.Rounded.Undo, "元に戻す", onClick = undo)
+            ToolbarAction(Icons.AutoMirrored.Rounded.Redo, "やり直す", onClick = redo)
         }
         ToolbarAction(Icons.Rounded.Settings, "設定", onClick = settings)
     }

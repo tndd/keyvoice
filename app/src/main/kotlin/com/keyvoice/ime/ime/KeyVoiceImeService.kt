@@ -68,7 +68,7 @@ class KeyVoiceImeService :
                 val previous = connection
                 if (previous != null) {
                     previous.requestCursorUpdates(0)
-                    history.reset()
+                    history.detach()
                     previewCursor = null
                     anchor = null
                     if (cursorUpdatesActive) {
@@ -80,6 +80,8 @@ class KeyVoiceImeService :
         }
     private var changingConfiguration = false
     private var activeEditor: Pair<String?, Int>? = null
+    private var historyEditor: Pair<String?, Int>? = null
+    private var inputFinished = false
     private val clips = ClipHistory { android.os.SystemClock.elapsedRealtime() }
     private var expiry: kotlinx.coroutines.Job? = null
 
@@ -238,6 +240,7 @@ class KeyVoiceImeService :
                             if (!controller.uiState.value.isPasswordField && clips.contains(text)) controller.onDirectText(text)
                         },
                         undo = controller::undo,
+                        redo = controller::redo,
                         state = state,
                         edits = edits,
                         darkTheme = isDarkTheme,
@@ -454,7 +457,11 @@ class KeyVoiceImeService :
 
         edits.clear()
         voiceController.cancelSession()
-        history.reset()
+        // キーボードの開閉や入力欄の再開では履歴を残し、別の入力欄へ移ったら捨てる。
+        if (isPassword || editorKey == null || editorKey != historyEditor || inputFinished && !restarting) history.reset()
+        else history.detach()
+        historyEditor = editorKey
+        inputFinished = false
         controller.onStartInput(
             allowLearning = (info?.imeOptions ?: 0) and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING == 0,
             isPassword = isPassword,
@@ -477,6 +484,11 @@ class KeyVoiceImeService :
         return true
     }
 
+    override fun onFinishInput() {
+        super.onFinishInput()
+        inputFinished = true
+    }
+
     override fun onFinishInputView(finishingInput: Boolean) {
         super.onFinishInputView(finishingInput)
         connection?.requestCursorUpdates(0)
@@ -489,7 +501,7 @@ class KeyVoiceImeService :
             controller.discardComposition()
         }
         clipboard.removePrimaryClipChangedListener(clipListener)
-        history.reset()
+        history.detach()
         controller.invalidateRecent()
         edits.clear()
         controller.dismissLastVoiceInsert()
@@ -522,7 +534,7 @@ class KeyVoiceImeService :
             controller.invalidateRecent()
             history.expected = null
             if (!changingConfiguration && controller.uiState.value.hasComposing && candidatesStart < 0) {
-                history.reset()
+                history.detach()
                 controller.discardComposition()
             }
         }
@@ -644,9 +656,10 @@ class KeyVoiceImeService :
             val ic = editor ?: return
             anchor = null
             val start = history.composingStart ?: ic.cursor()
+            if (history.composingStart == null && text.isNotEmpty()) history.startComposing()
             ic.beginBatchEdit()
             try {
-                if (!ic.setComposingText(text, 1)) return history.reset()
+                if (!ic.setComposingText(text, 1)) return history.detach()
                 history.composingStart = start?.takeIf { text.isNotEmpty() }
                 history.expected = start?.plus(cursor)
                 if (start != null && cursor != text.length) ic.setSelection(start + cursor, start + cursor)
@@ -659,12 +672,24 @@ class KeyVoiceImeService :
         override fun forgetLast() = history.forget()
 
         override fun recordDeletion(restore: () -> Unit) {
-            val ic = editor ?: return history.reset()
+            val ic = editor ?: return
             history.recordDeletion(ic, restore)
         }
 
         override fun undoEditor() {
-            editor?.let(history::undo)
+            notifyMismatch(editor?.let(history::undo), "文面が変わっているため元に戻せません")
+        }
+
+        override fun redoEditor() {
+            notifyMismatch(editor?.let(history::redo), "文面が変わっているためやり直せません")
+        }
+
+        override fun recordUndoneComposition(restore: () -> Unit) = history.recordUndoneComposition(restore)
+
+        private fun notifyMismatch(result: EditorHistory.Result?, message: String) {
+            if (result == EditorHistory.Result.MISMATCH) {
+                android.widget.Toast.makeText(this@KeyVoiceImeService, message, android.widget.Toast.LENGTH_SHORT).show()
+            }
         }
 
         override fun commitText(text: String) {
@@ -676,7 +701,7 @@ class KeyVoiceImeService :
             val ic = editor ?: return
             val data = if (controller.uiState.value.isPasswordField) null else ic.snapshot(256, 0)
             if (data == null) {
-                history.reset()
+                history.detach()
                 ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
                 ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL))
                 return

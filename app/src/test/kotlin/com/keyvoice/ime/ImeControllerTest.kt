@@ -25,7 +25,10 @@ class ImeControllerTest {
         var composing: String = ""
         private val deletions = ArrayDeque<() -> Unit>()
         override fun recordDeletion(restore: () -> Unit) { deletions.addLast(restore) }
+        private val redos = ArrayDeque<() -> Unit>()
         override fun undoEditor() { deletions.removeLastOrNull()?.invoke() }
+        override fun recordUndoneComposition(restore: () -> Unit) { redos.addLast(restore) }
+        override fun redoEditor() { redos.removeLastOrNull()?.invoke() }
         val committed = StringBuilder()
 
         override fun setComposingText(text: String) {
@@ -501,18 +504,18 @@ class ImeControllerTest {
     }
 
     @Test
-    fun compositionUndoRetainsOtherSegmentsAndSelection() = runTest {
+    fun undoRemovesWholeCompositionAndRedoRestoresIt() = runTest {
         val (c,b) = setup(false)
         "かな".forEach(c::onFlickChar)
         c.onDirectText("、")
         c.onMoveCursor(-1)
         c.onFlickChar('た')
-        c.onFlickChar('い')
-        c.undoComposition()
+        c.undo()
+        assertEquals("", b.composing)
+        assertTrue(!c.uiState.value.hasComposing)
+        c.redo()
         assertEquals("かなた、", b.composing)
-        c.undoComposition()
-        assertEquals("かな、", b.composing)
-        assertEquals(2, c.composingRegion().second)
+        assertEquals(3, c.composingRegion().second)
         assertTrue(b.committed.isEmpty())
     }
 
@@ -531,10 +534,8 @@ class ImeControllerTest {
             c.undo()
             assertEquals("か", b.committed.toString())
             assertEquals(if (range) "なた" else "な", b.composing)
-            if (range) {
-                c.undo()
-                assertEquals("な", b.composing)
-            }
+            c.undo()
+            assertEquals("", b.composing)
         }
     }
 
