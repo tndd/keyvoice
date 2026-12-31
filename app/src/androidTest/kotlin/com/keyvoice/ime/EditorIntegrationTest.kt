@@ -149,6 +149,10 @@ class EditorIntegrationTest {
             fail = true
             assertEquals(null, ic.cursor())
             assertEquals(3, reads)
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                assertEquals(EditorConnection.SelectionUpdate(null, null), ic.selectionUpdate(true))
+                assertEquals(4, reads)
+            }
 
             // partialStartOffset == 0 も部分取得として拒否する。
             assertEquals(

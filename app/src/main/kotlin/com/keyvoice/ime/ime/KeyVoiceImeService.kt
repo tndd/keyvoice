@@ -510,9 +510,15 @@ class KeyVoiceImeService :
         if (controller.uiState.value.isPasswordField) return
         val expected = history.expected
         val range = newSelStart >= 0 && newSelEnd >= 0 && newSelStart != newSelEnd
-        val update = if (range) ic.selectionUpdate(checkCursor = expected != null) else null
         val checkCursor = expected != null && (newSelStart != newSelEnd || newSelEnd != expected)
-        if (checkCursor && (if (update != null) update.cursor else ic.cursor()) != expected) {
+        val update = if (range) ic.selectionUpdate(checkCursor) else null
+        // 範囲選択時の null は有効な判定結果。再取得すると通知と異なる時点を読み得る。
+        val cursor = when {
+            !checkCursor -> expected
+            update != null -> update.cursor
+            else -> ic.cursor()
+        }
+        if (cursor != expected) {
             controller.invalidateRecent()
             history.expected = null
             if (!changingConfiguration && controller.uiState.value.hasComposing && candidatesStart < 0) {
