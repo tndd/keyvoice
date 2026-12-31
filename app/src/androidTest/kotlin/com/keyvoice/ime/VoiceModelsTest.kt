@@ -90,9 +90,10 @@ class VoiceModelsTest {
     fun speechVariants() = runBlocking {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as KeyVoiceApp
         assumeTrue(app.modelManager.isInstalled(ModelId.LFM_JP))
-        val variants = app.llmEngine.speechVariants("はしをわたる", ModelId.LFM_JP, com.keyvoice.ai.llm.SpeechContext())
+        val variants = app.speechVariants("はしをわたる", com.keyvoice.ai.llm.SpeechContext(), ModelId.LFM_JP)
         Log.i("VoiceTest", "音声の別候補 $variants")
-        assertTrue(variants.isNotEmpty() && variants.none { it == "はしをわたる" })
+        assertTrue(variants.size >= 2 && "橋を渡る" in variants)
+        assertTrue(variants.all { it.startsWith("橋を") || it.startsWith("箸を") })
     }
 
     @Test

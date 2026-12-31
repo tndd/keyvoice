@@ -11,6 +11,8 @@ import com.keyvoice.ai.llm.PolishResult
 import com.keyvoice.ai.llm.SpeechTextPostProcessor
 import com.keyvoice.ai.model.ModelId
 import com.keyvoice.ai.model.ModelManager
+import com.keyvoice.converter.CandidateSource
+import com.keyvoice.converter.ConversionRequest
 import com.keyvoice.converter.EnglishSwipeDecoder
 import com.keyvoice.converter.Japanese12KeySwipeDecoder
 import com.keyvoice.converter.KanaKanjiConverter
@@ -84,6 +86,38 @@ class KeyVoiceApp : Application() {
         persistWords()
     }
 
+    // 自由生成による無関係な文の混入を避け、AIの出力を候補番号に限定する。
+    internal suspend fun speechVariants(raw: String, context: SpeechContext, model: ModelId?): List<String> {
+        val words = CorrectionText(converter.dictionary)
+        val reading = words.split(raw).joinToString("") { words.speechReading(it) }
+        val conversions = if (reading.length <= 80 && reading.all { it in 'ぁ'..'ゖ' || it == 'ー' }) {
+            converter.convert(ConversionRequest(reading, enableFuzzy = false))
+                .filter { it.reading == reading && it.source != CandidateSource.LITERAL }
+                .filter(words::naturalSegments)
+        } else emptyList()
+        val top = conversions.firstOrNull()
+        val base = top?.text ?: raw
+        val options = LocalLlmEngine.distinctSpeechVariants(
+            raw, listOf(context.alternate, words.learned(raw), base) + words.homophones(base, top?.segments.orEmpty()) +
+                conversions.map { it.text } + if (base == raw) emptyList() else words.homophones(raw),
+        )
+        if (model == null || options.isEmpty()) return options.take(3)
+        // 長い文も差分付近で比較し、原文に戻す際は常に全文を使う。
+        val choices = (options + raw).take(6)
+        val left = choices.map { raw.commonPrefixWith(it).length }.min()
+        val right = choices.map { raw.drop(left).commonSuffixWith(it.drop(left)).length }.min()
+        val spans = choices.map { it.drop(left).dropLast(right) }
+        val preferred = try {
+            llmEngine.chooseCandidate(spans, context.before + raw.take(left), raw.takeLast(right) + context.after, model)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+        val best = preferred?.let { options.getOrNull(spans.indexOf(it)) }
+        return (listOfNotNull(best) + options).distinct().take(3)
+    }
+
     fun voiceController(
         allowReplay: Boolean = false,
         autoPolishByDefault: Boolean = false,
@@ -102,10 +136,7 @@ class KeyVoiceApp : Application() {
                     val model = resolveOnDemandPolishModel(
                         if (settings.polish == PolishMode.RULES) PolishMode.RAW else settings.polish
                     )
-                    val hints = context(raw, alt)
-                    val generated = model?.let { llmEngine.speechVariants(raw, it, hints) }.orEmpty()
-                    val local = if (generated.size < 3) CorrectionText(converter.dictionary).homophones(raw) else emptyList()
-                    LocalLlmEngine.distinctSpeechVariants(raw, generated + alt + local)
+                    speechVariants(raw, context(raw, alt), model)
                 },
                 autoPolish = settings.polish != PolishMode.RAW,
             ) { raw, alt ->
