@@ -62,8 +62,12 @@ class KeyGesturesTest {
         assertFalse(hold.drag(5))
         assertFalse(hold.tap())
         val kana = KanaGesture(0)
-        assertFalse(kana.visit(1))
-        assertFalse(kana.visit(0))
-        assertTrue(kana.visit(2))
+        assertFalse(kana.visit(1, 0f, -1f, 40))
+        assertFalse(kana.visit(2, 0.2f, -2f, 90))
+        assertFalse(kana.visit(3, 0.3f, -3f, 150))
+        assertTrue(kana.visit(4, 1f, -3f, 180))
+        val slow = KanaGesture(0)
+        assertFalse(slow.visit(1, 1f, 0f, 120))
+        assertTrue(slow.visit(2, 2f, 0f, 260))
     }
 }

@@ -513,10 +513,12 @@ private fun FlickKeyButton(
                                     glideTrail.add(posInContainer)
                                 }
                             }
-                            // 3キー以上を通過した瞬間に通常フリックから日本語グライドへ自動移行
+                            // 移動量をキーの幅・高さで正規化し、配列や端末サイズに依存させない
                             if (currentSwipeEnabled && spec.glideKeyIndex != null && !isGliding) {
                                 val hitIdx = findHitKanaKey(posInContainer, localKanaRects)
-                                if (gesture.visit(hitIdx)) {
+                                val delta = change.position - startPos
+                                if (gesture.visit(hitIdx, delta.x / size.width, delta.y / size.height,
+                                        change.uptimeMillis - down.uptimeMillis)) {
                                     isGliding = true
                                     activeDirection = null
                                     currentOnOverlay(null)
