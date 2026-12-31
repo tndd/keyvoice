@@ -330,7 +330,7 @@ class LocalLlmEngine(
     }
 
     companion object {
-        const val BEAM_WIDTH = 5
+        const val BEAM_WIDTH = 8
 
         /**
          * zenz-v3 系プロンプト形式:

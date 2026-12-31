@@ -12,6 +12,14 @@ class SentenceCandidatesTest {
         assertEquals(listOf("はれ" to ""), SentenceCandidates.split("はれ"))
     }
 
+    @Test fun splitChunksLongUnpunctuatedReading() {
+        val reading = "あ".repeat(40) + "は" + "い".repeat(60) + "。"
+        val parts = SentenceCandidates.split(reading)
+        assertEquals(reading, parts.joinToString("") { it.first + it.second })
+        assertEquals("あ".repeat(40) + "は", parts.first().first)
+        assertEquals(true, parts.all { it.first.length <= 48 })
+    }
+
     @Test fun combineReplacesOneSegmentAtATime() {
         val segments = listOf(
             Segment(listOf(Option("記者は", -1f), Option("汽車は", -3f)), "、"),

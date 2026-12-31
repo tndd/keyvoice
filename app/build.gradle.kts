@@ -79,6 +79,8 @@ android {
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
+            // Kuromoji の2つの jar が同名の説明とライセンスを持つ。表示は残して1つにする。
+            pickFirsts += "/META-INF/{LICENSE.md,CONTRIBUTORS.md,NOTICE.md}"
         }
     }
 }

@@ -7,8 +7,31 @@ internal object SentenceCandidates {
 
     private val delimiters = "、。，．！？!?\n"
 
+    /** 句読点のない長い読みは、生成上限を超えないように分ける。 */
+    private const val MAX_LENGTH = 48
+    private val particles = "はをがにでとも"
+
+    private fun chunk(body: String): List<String> {
+        val result = mutableListOf<String>()
+        var rest = body
+        while (rest.length > MAX_LENGTH) {
+            // 語の途中を避けるため、後半にある助詞の直後を優先する。
+            val cut = (MAX_LENGTH - 1 downTo MAX_LENGTH / 2).firstOrNull { rest[it] in particles }
+                ?.plus(1) ?: MAX_LENGTH
+            result += rest.take(cut)
+            rest = rest.drop(cut)
+        }
+        result += rest
+        return result
+    }
+
     /** (本文, 直後の区切り文字) の並びにする。区切り文字は変換せずに残す。 */
-    fun split(reading: String): List<Pair<String, String>> {
+    fun split(reading: String): List<Pair<String, String>> = splitAtDelimiters(reading).flatMap { (body, delimiter) ->
+        val chunks = chunk(body)
+        chunks.mapIndexed { index, part -> part to if (index == chunks.lastIndex) delimiter else "" }
+    }
+
+    private fun splitAtDelimiters(reading: String): List<Pair<String, String>> {
         val result = mutableListOf<Pair<String, String>>()
         val body = StringBuilder()
         val delimiter = StringBuilder()
