@@ -43,6 +43,7 @@ data class ImeUiState(
     val repeatDelayMs: Int = 800,
     val clipHistoryEnabled: Boolean = true,
     val inputSession: Int = 0,
+    val landscapeKeysLeft: Boolean = false,
     val dialDistance: Int = 100,
     val haptics: Boolean = true,
     val keyboardHeightScale: Float = 1.0f,

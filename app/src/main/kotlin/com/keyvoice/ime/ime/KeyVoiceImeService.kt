@@ -255,6 +255,7 @@ class KeyVoiceImeService :
                         quickClip = clips.quick,
                         dismissQuick = { clips.dismissQuick() },
                         removeClip = { clips.remove(it) },
+                        insertEmoji = { performHaptic(); controller.paste(it) },
                         toggleClips = {
                             serviceScope.launch {
                                 (application as com.keyvoice.ime.KeyVoiceApp).settingsRepository.update {
@@ -505,6 +506,9 @@ class KeyVoiceImeService :
         history.expected = cursor
         return true
     }
+
+    // 横画面でも全画面の入力欄に切り替えず、アプリの画面を見せたまま入力する。
+    override fun onEvaluateFullscreenMode() = false
 
     override fun onFinishInput() {
         super.onFinishInput()

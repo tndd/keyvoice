@@ -43,6 +43,7 @@ class SettingsRepository(
         val MEMORY_POLICY = stringPreferencesKey("memory_policy")
         val DEFAULT_LAYOUT = stringPreferencesKey("default_layout")
         val WIDE_LAYOUT = stringPreferencesKey("wide_layout")
+        val LANDSCAPE_KEYS_LEFT = booleanPreferencesKey("landscape_keys_left")
         val KEYBOARD_HEIGHT = stringPreferencesKey("keyboard_height")
         val FLICK_DISTANCE = intPreferencesKey("flick_distance_dp")
         val KEYBOARD_HEIGHT_PERCENT = intPreferencesKey("keyboard_height_percent")
@@ -89,6 +90,7 @@ class SettingsRepository(
             defaultLayout = (prefs[stringPreferencesKey(prefix + Keys.DEFAULT_LAYOUT.name)] ?: prefs[Keys.DEFAULT_LAYOUT])
                 ?.let { runCatching { KeyboardLayoutMode.valueOf(it) }.getOrNull() }
                 ?: KeyboardLayoutMode.FLICK_12KEY,
+            landscapeKeysLeft = prefs[Keys.LANDSCAPE_KEYS_LEFT] ?: false,
             wideLayout = prefs[Keys.WIDE_LAYOUT]
                 ?.let { runCatching { WideLayoutMode.valueOf(it) }.getOrNull() }
                 ?: WideLayoutMode.FLICK_WITH_VOICE_DOCK,
@@ -147,6 +149,7 @@ class SettingsRepository(
             prefs[Keys.PAUSE_PUNCTUATION] = updated.pausePunctuation.name
             prefs[Keys.MEMORY_POLICY] = updated.memoryPolicy.name
             prefs[Keys.WIDE_LAYOUT] = updated.wideLayout.name
+            prefs[Keys.LANDSCAPE_KEYS_LEFT] = updated.landscapeKeysLeft
             prefs[Keys.KEYBOARD_HEIGHT] = updated.keyboardHeight.name
             prefs[Keys.START_IN_VOICE_MODE] = updated.startInVoiceMode
             prefs[Keys.HAPTIC_FEEDBACK] = updated.hapticFeedback

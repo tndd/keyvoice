@@ -68,6 +68,7 @@ data class KeyVoiceSettings(
     val memoryPolicy: MemoryPolicy = MemoryPolicy.KEEP_WARM_FOLD,
     val defaultLayout: KeyboardLayoutMode = KeyboardLayoutMode.FLICK_12KEY,
     val wideLayout: WideLayoutMode = WideLayoutMode.FLICK_WITH_VOICE_DOCK,
+    val landscapeKeysLeft: Boolean = false,
     val keyboardHeight: KeyboardHeightLevel = KeyboardHeightLevel.STANDARD,
     val flickDistanceDp: Int = 20,
     val dialDiameter: Int = 114,

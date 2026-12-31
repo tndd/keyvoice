@@ -269,6 +269,54 @@ class KeyboardProbeTest {
         check(sent == 0) { "send=$sent" }
     }
 
+    /** 絵文字の挿入と削除、横画面で入力欄とキーが両方見えること。 */
+    @Test fun emojiAndLandscape() = probe {
+        fun expectText(expected: String) {
+            var actual = ""
+            try {
+                waitFor("text") { main { actual = field.text.toString() }; actual == expected }
+            } catch (failure: Throwable) {
+                error("expected=$expected actual=$actual")
+            }
+        }
+        fun tap(name: String) {
+            Thread.sleep(1000)
+            if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
+            touch(key(name))
+        }
+        fun shot(name: String) = automation.takeScreenshot()?.let { bitmap ->
+            app.cacheDir.resolve(name).outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 90, it) }
+        }
+        app.getSharedPreferences("keyvoice_emoji", android.content.Context.MODE_PRIVATE).edit().clear().commit()
+        launch("")
+        tap("絵文字")
+        tap("😃")
+        expectText("😃")
+        shot("emoji.png")
+        tap("1文字削除")
+        expectText("")
+        tap("キーボードに戻る")
+        // 回転で Activity が作り直されるため、先に端末を回してから開き直す。
+        check(automation.setRotation(android.app.UiAutomation.ROTATION_FREEZE_90))
+        Thread.sleep(3000)
+        launch("")
+        Thread.sleep(2000)
+        if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
+        val screen = android.util.DisplayMetrics().also {
+            @Suppress("DEPRECATION") activity.windowManager.defaultDisplay.getRealMetrics(it)
+        }
+        val top = key("絵文字")
+        val letter = key("か")
+        check(screen.widthPixels > screen.heightPixels) { "not landscape" }
+        check(top.top > screen.heightPixels * 2 / 5) { "keyboard too tall: ${top.top}/${screen.heightPixels}" }
+        check(letter.centerX() > screen.widthPixels / 2) { "keys not on right: $letter" }
+        touch(letter); expect(1, true)
+        Thread.sleep(1500)
+        shot("land.png")
+        automation.setRotation(android.app.UiAutomation.ROTATION_FREEZE_0)
+        automation.setRotation(android.app.UiAutomation.ROTATION_UNFREEZE)
+    }
+
     @Test fun gestures() = probe {
         val seed = "あいうえお".repeat(15)
         launch(seed, 0)

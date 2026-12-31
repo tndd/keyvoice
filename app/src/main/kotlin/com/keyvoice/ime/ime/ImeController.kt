@@ -177,6 +177,7 @@ class ImeController(
                     !state.isPasswordField && state.layoutMode != KeyboardLayoutMode.NUMPAD
                 ) settings.defaultLayout else state.layoutMode,
                 wideLayoutMode = settings.wideLayout,
+                landscapeKeysLeft = settings.landscapeKeysLeft,
                 flickDistanceDp = settings.flickDistanceDp,
                 dialDiameter = settings.dialDiameter,
                 dialOpacity = settings.dialOpacity,
