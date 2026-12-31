@@ -87,8 +87,9 @@ data class KeyVoiceSettings(
 
     fun recognitionPlan(installed: (ModelId) -> Boolean): RecognitionPlan? {
         val selected = asr?.takeIf { it.isAsr && installed(it) }
-            ?: listOf(ModelId.MOONSHINE_BASE_JA, ModelId.PARAKEET, ModelId.NEMOTRON).firstOrNull(installed)
+            ?: listOf(ModelId.MOONSHINE_BASE_JA, ModelId.PARAKEET, ModelId.NEMOTRON, ModelId.TINYASR).firstOrNull(installed)
             ?: return null
+        if (selected == ModelId.TINYASR) return RecognitionPlan(selected)
         return RecognitionPlan(
             selected,
             preview = preview && selected != ModelId.NEMOTRON && installed(ModelId.NEMOTRON),

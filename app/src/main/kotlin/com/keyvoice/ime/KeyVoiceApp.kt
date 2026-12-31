@@ -190,7 +190,7 @@ class KeyVoiceApp : Application() {
         super.onCreate()
         panelMonitor = PanelMonitor(this)
         settingsRepository = SettingsRepository(this, currentPanel = panelMonitor.currentPanel)
-        modelManager = ModelManager(this)
+        modelManager = ModelManager(this, supportsTiny = BuildConfig.TINY_TRIAL)
         asrEngine = SherpaOnnxAsrEngine(modelManager = modelManager, numThreads = 4)
         llmEngine = LocalLlmEngine(modelManager = modelManager, nThreads = 4)
         speechPostProcessor = SpeechTextPostProcessor(llmEngine = llmEngine)

@@ -58,3 +58,9 @@ uv run --project "$tools" python "$tools/score.py" batch.jsonl tiny.jsonl live.j
 - 16 kHz モノラルの同じ PCM16 を512サンプルずつ渡す。TinyASR は日本語、ビーム幅4、同梱VADを使用。batch は全サンプルを渡してから file_next を呼び、tiny は512サンプルごとに file_next を呼ぶ。live は逐次認識の確定部分。既存モデルは KeyVoice の RecognitionPlan の既定値を使用する。外部VAD、句点追加とLLM整形はオフ。
 - CER は Unicode NFKC、小文字化、空白と句読点類の除去後の編集距離合計を参照文字数合計で割る。数字と漢数字や同音異表記は区別する。生編集距離は正規化前の合計で、ユーザーが実際に行った修正の回数とは異なる。区間推定は発話単位のペア・ブートストラップ1万回。
 - ms は全音声が揃った状態での認識処理時間。first は最初の途中結果までの計算時間。実際の録音停止後の待ち時間や画面表示の遅延は測っていない。peak はアプリプロセス全体の VmHWM。異なる端末や並行負荷のある環境での速度・メモリの順位付けには使わない。
+
+## キーボードで試す
+
+上記のソースとビルド環境を用意し、リポジトリ直下で `scripts/asr-eval/trial.sh "$work/upstream"` を実行する。ビルドに必要な上流ファイルは Cargo.toml、src、include、LICENSE のみ。試用版 APK に認識ライブラリを追加し、モデルは含めない。通常版のビルドには影響しない。
+
+`app/build/outputs/apk/debug/app-debug.apk` をインストールし、「AIモデル」の「音声認識」から TinyASR JA を取得する。既存の認識モデルを使っている場合は「使用する音声認識モデル」で切り替える。専用の Silero VAD は同じダウンロード操作で取得する。録音が終了してから一括で文字に変換する。

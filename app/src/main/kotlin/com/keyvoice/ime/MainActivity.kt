@@ -374,7 +374,7 @@ private fun KeyVoiceMainScreen(app: KeyVoiceApp, focusTick: Int) {
                     onDelete = { id ->
                         scope.launch {
                             when (id) {
-                                ModelId.PARAKEET, ModelId.NEMOTRON, ModelId.MOONSHINE_BASE_JA, ModelId.SILERO_VAD -> app.asrEngine.release()
+                                ModelId.PARAKEET, ModelId.NEMOTRON, ModelId.MOONSHINE_BASE_JA, ModelId.TINYASR, ModelId.SILERO_VAD -> app.asrEngine.release()
                                 ModelId.ZENZ_V31_XSMALL -> app.llmEngine.unloadZenz()
                                 ModelId.LFM_JP, ModelId.QWEN25_05B_INSTRUCT -> app.llmEngine.unloadPolishLlm()
                             }

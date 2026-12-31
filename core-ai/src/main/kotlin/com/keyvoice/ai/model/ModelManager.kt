@@ -24,6 +24,7 @@ import kotlinx.coroutines.sync.withLock
  */
 class ModelManager(
     context: Context,
+    private val supportsTiny: Boolean = false,
 ) {
     private val modelsRoot = File(context.applicationContext.filesDir, "models").apply { mkdirs() }
 
@@ -53,7 +54,7 @@ class ModelManager(
     }
 
     private fun buildInitialStates(): Map<ModelId, ModelDownloadState> {
-        return ModelId.entries.associateWith { id ->
+        return ModelId.entries.filter { it != ModelId.TINYASR || supportsTiny }.associateWith { id ->
             val size = installedSizeBytes(id)
             if (size > 0L) ModelDownloadState.Installed(size) else ModelDownloadState.NotInstalled
         }
@@ -91,6 +92,10 @@ class ModelManager(
     fun installedSizeBytes(id: ModelId): Long {
         val dir = modelDir(id)
         if (!dir.exists()) return 0L
+        if (id == ModelId.TINYASR) {
+            if (!supportsTiny || id.files.any { File(dir, it.fileName).length() != it.unpackedBytes }) return 0L
+            return id.files.sumOf { File(dir, it.fileName).length() }
+        }
         if (id.isArchiveTarBz2) {
             if (id.archiveFiles.any { (name, size) -> File(dir, name).length() != size }) return 0L
             return id.archiveFiles.values.sum()
@@ -139,7 +144,8 @@ class ModelManager(
             val totalFiles = specs.size
             specs.forEachIndexed { index, spec ->
                 val tmpFile = File(targetDir, "${spec.fileName}.part")
-                val digest = id.sha256?.let { MessageDigest.getInstance("SHA-256") }
+                val checksum = spec.gzipSha256 ?: id.sha256
+                val digest = checksum?.let { MessageDigest.getInstance("SHA-256") }
                 val baseProgress = index.toFloat() / totalFiles.toFloat()
                 val fileSpan = (if (id.isArchiveTarBz2) 0.6f else 0.96f) / totalFiles
                 val labelPrefix = if (totalFiles > 1) "(${index + 1}/$totalFiles) ${spec.fileName}: " else ""
@@ -156,7 +162,7 @@ class ModelManager(
                             output.write(buffer, 0, read)
                             digest?.update(buffer, 0, read)
                             downloadedBytes += read
-                            if (id.sha256 != null) {
+                            if (checksum != null) {
                                 check(downloadedBytes <= (id.approxSizeMb + 1) * 1000000L) { "ファイルサイズが異なります" }
                             }
                             val now = System.currentTimeMillis()
@@ -193,11 +199,18 @@ class ModelManager(
                 }
 
                 if (digest != null) {
-                    check(digest.digest().joinToString("") { "%02x".format(it) } == id.sha256) {
+                    check(digest.digest().joinToString("") { "%02x".format(it) } == checksum) {
                         "ファイルの検証に失敗しました。再取得してください"
                     }
                 }
-                if (id.isArchiveTarBz2) {
+                if (spec.gzipSha256 != null) {
+                    val output = File(targetDir, spec.fileName)
+                    java.util.zip.GZIPInputStream(tmpFile.inputStream().buffered()).use { source ->
+                        output.outputStream().use { source.copyTo(it) }
+                    }
+                    check(output.length() == spec.unpackedBytes) { "展開サイズが異なります" }
+                    check(tmpFile.delete())
+                } else if (id.isArchiveTarBz2) {
                     updateState(id, ModelDownloadState.Downloading(0.60f, "モデルを展開中..."))
                     extractTarBz2(tmpFile, targetDir, id)
                     tmpFile.delete()

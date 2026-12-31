@@ -1,9 +1,13 @@
-// 精度評価専用。各テストは1スレッドで実行し、モデルを録音間で共有する。
+// 試用版と計装テスト用。呼び出し側で直列化し、モデルを録音間で共有する。
 #include <jni.h>
 #include <string.h>
 #include "tinyasr.h"
 
+#ifdef TINY_TRIAL
+#define API(name) Java_com_keyvoice_ai_asr_TinyTrial_##name
+#else
 #define API(name) Java_com_keyvoice_ime_AsrComparisonTest_##name
+#endif
 static tinyasr_models *model;
 
 JNIEXPORT void JNICALL API(loadTiny)(JNIEnv *env, jobject self, jstring path, jstring vad) {

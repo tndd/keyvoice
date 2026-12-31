@@ -138,7 +138,7 @@ fun ModelsTab(
                     }
                 }
 
-                if (plan != null && plan.model != ModelId.NEMOTRON && installed(ModelId.NEMOTRON)) {
+                if (plan != null && plan.model != ModelId.NEMOTRON && plan.model != ModelId.TINYASR && installed(ModelId.NEMOTRON)) {
                     SwitchRow(
                         title = "Nemotron でリアルタイム途中表示",
                         subtitle = "録音中は Nemotron で逐次表示し、停止時に ${plan.model.displayName} で確定（2モデル分のメモリを使用）",
@@ -146,7 +146,7 @@ fun ModelsTab(
                         onCheckedChange = { value -> onUpdate { it.copy(preview = value) } },
                     )
                 }
-                if (plan != null && plan.model != ModelId.NEMOTRON && installed(ModelId.SILERO_VAD)) {
+                if (plan != null && plan.model != ModelId.NEMOTRON && plan.model != ModelId.TINYASR && installed(ModelId.SILERO_VAD)) {
                     SwitchRow(
                         title = "Silero VAD で発話区間を検出",
                         subtitle = "環境音による誤認識を抑制。短い語が抜ける場合はオフにして比較できます",
@@ -157,25 +157,29 @@ fun ModelsTab(
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                // 2. 間の自動句点「。」
-                SubsectionLabel("間（ポーズ）を自動で「。」に変換")
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    PausePunctuationMode.entries.forEach { mode ->
-                        ChoiceChipPill(
-                            label = mode.label,
-                            selected = settings.pausePunctuation == mode,
-                            onClick = { onUpdate { it.copy(pausePunctuation = mode) } },
-                        )
+                if (plan?.model == ModelId.TINYASR) {
+                    Text("TinyASR は発話区間と句読点を自動で判定します。", fontSize = 13.sp)
+                } else {
+                    // 2. 間の自動句点「。」
+                    SubsectionLabel("間（ポーズ）を自動で「。」に変換")
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        PausePunctuationMode.entries.forEach { mode ->
+                            ChoiceChipPill(
+                                label = mode.label,
+                                selected = settings.pausePunctuation == mode,
+                                onClick = { onUpdate { it.copy(pausePunctuation = mode) } },
+                            )
+                        }
                     }
+                    Text(
+                        text = settings.pausePunctuation.description + "（リアルタイム認識・無音分割の両方に対応）",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
-                Text(
-                    text = settings.pausePunctuation.description + "（リアルタイム認識・無音分割の両方に対応）",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
@@ -272,7 +276,7 @@ fun ModelsTab(
 
         // カテゴリ別に整理されたモデル一覧
         ModelCategory.entries.forEach { category ->
-            val modelsInCategory = ModelId.entries.filter { it.category == category }
+            val modelsInCategory = ModelId.entries.filter { it.category == category && it in modelStates }
             val installedCount = modelsInCategory.count { installed(it) }
             val categoryIcon = when (category) {
                 ModelCategory.ASR -> KeyVoiceIcons.VoiceWave
