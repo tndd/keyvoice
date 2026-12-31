@@ -357,6 +357,92 @@ class KeyboardProbeTest {
         runBlocking { app.settingsRepository.update { it.copy(clipMinutes = 60, toolbar = ToolbarItem.entries) } }
     }
 
+    /** 事前に files/speech.pcm（16kHz モノラル16bit）を置き、-e dictation true で実行する。モデルを取得する。 */
+    @Test fun continuousDictation() = probe {
+        org.junit.Assume.assumeTrue(
+            androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("dictation") == "true")
+        if (!app.modelManager.isInstalled(com.keyvoice.ai.model.ModelId.TINYASR)) {
+            runBlocking { app.modelManager.downloadModel(com.keyvoice.ai.model.ModelId.TINYASR).getOrThrow() }
+        }
+        automation.grantRuntimePermission(app.packageName, android.Manifest.permission.RECORD_AUDIO)
+        val bytes = app.filesDir.resolve("speech.pcm").readBytes()
+        val pcm = java.nio.ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+        val samples = FloatArray(pcm.remaining()) { pcm.get(it) / 32768f }
+        val release = java.util.concurrent.atomic.AtomicBoolean(false)
+        // 端末が重いと実時間より遅く流れるので、秒数ではなく流し終わりを待つ。
+        val played = java.util.concurrent.atomic.AtomicBoolean(false)
+        fun awaitPlayback() {
+            val limit = SystemClock.uptimeMillis() + 90_000
+            while (!played.get()) {
+                check(SystemClock.uptimeMillis() < limit) { "音声を流し終えられない" }
+                Thread.sleep(100)
+            }
+            Thread.sleep(3000)
+        }
+        com.keyvoice.ai.asr.MicrophoneTestSource.source = { stop, send ->
+            // 打鍵中の保持を確かめるため、合図があるまで無音を流す。
+            while (!stop.get() && !release.get()) { send(FloatArray(512)); kotlinx.coroutines.delay(32) }
+            var at = 0
+            while (!stop.get()) {
+                val chunk = FloatArray(512)
+                if (at < samples.size) samples.copyInto(chunk, 0, at, minOf(at + 512, samples.size))
+                at += 512
+                send(chunk)
+                if (at >= samples.size) played.set(true)
+                kotlinx.coroutines.delay(32)
+            }
+        }
+        fun text(): String { var value = ""; main { value = field.text.toString() }; return value }
+        fun tap(name: String) {
+            Thread.sleep(1000)
+            if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
+            touch(key(name))
+        }
+        fun shot(name: String) = automation.takeScreenshot()?.let { bitmap ->
+            app.cacheDir.resolve(name).outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 90, it) }
+        }
+        try {
+            runBlocking { app.settingsRepository.update { it.copy(clipMinutes = -1, enableZenzLlm = false) } }
+            launch("")
+            tap("音声入力")
+            Thread.sleep(3000)
+            shot("dictating.png")
+            val kana = key("か")
+            touch(kana)
+            expect(1, true)
+            release.set(true)
+            awaitPlayback()
+            check(text() == "か") { "入力中に割り込んだ: ${text()}" }
+            tap("確定")
+            waitFor("dictated") { text().length > 1 && "資料" in text() }
+            val dictated = text()
+            android.util.Log.i("VoiceTest", "連続入力 $dictated")
+            check(dictated.startsWith("か") && "会議" in dictated && "天気" in dictated) { dictated }
+            tap("音声入力を終了")
+            Thread.sleep(1000)
+            if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
+            check(find("音声入力") != null && find("音声入力を終了") == null)
+            tap("元に戻す")
+            waitFor("undo") { text().length < dictated.length && "資料" !in text() && "会議" in text() }
+            // 長押しで開く従来の音声パネルも、同じ録音処理で送信まで通す。
+            launch("")
+            Thread.sleep(1000)
+            if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
+            played.set(false)
+            touch(key("音声入力"), holdMs = 800)
+            awaitPlayback()
+            shot("panel.png")
+            tap("決定")
+            Thread.sleep(3000)
+            tap("送信")
+            waitFor("panel send") { "資料" in text() }
+            android.util.Log.i("VoiceTest", "音声パネル " + text())
+        } finally {
+            com.keyvoice.ai.asr.MicrophoneTestSource.source = null
+            runBlocking { app.settingsRepository.update { it.copy(clipMinutes = 60, enableZenzLlm = true) } }
+        }
+    }
+
     @Test fun gestures() = probe {
         val seed = "あいうえお".repeat(15)
         launch(seed, 0)

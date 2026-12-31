@@ -8,6 +8,12 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 
+/** 端末テストでマイクの代わりに録音済みの音声を流す。通常は null。 */
+object MicrophoneTestSource {
+    @Volatile
+    var source: (suspend (AtomicBoolean, suspend (FloatArray) -> Unit) -> Unit)? = null
+}
+
 /** 16kHz モノラルで、[stop] が立つか [maxSamples] に達するまで録音する。権限は呼び出し側で確認する。 */
 @Suppress("MissingPermission")
 internal suspend fun readMicrophone(
@@ -15,6 +21,7 @@ internal suspend fun readMicrophone(
     maxSamples: Long,
     onChunk: suspend (FloatArray) -> Unit,
 ) {
+    MicrophoneTestSource.source?.let { return it(stop, onChunk) }
     val rate = 16000
     val format = AudioFormat.ENCODING_PCM_16BIT
     val mono = AudioFormat.CHANNEL_IN_MONO
