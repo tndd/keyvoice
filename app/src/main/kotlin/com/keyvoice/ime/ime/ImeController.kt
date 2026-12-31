@@ -178,6 +178,7 @@ class ImeController(
                 ) settings.defaultLayout else state.layoutMode,
                 wideLayoutMode = settings.wideLayout,
                 landscapeKeysLeft = settings.landscapeKeysLeft,
+                toolbar = settings.toolbar,
                 flickDistanceDp = settings.flickDistanceDp,
                 dialDiameter = settings.dialDiameter,
                 dialOpacity = settings.dialOpacity,
@@ -210,6 +211,10 @@ class ImeController(
 
     fun updateScreenWidth(isWide: Boolean) {
         _uiState.update { it.copy(isWideScreen = isWide) }
+    }
+
+    fun setDictating(active: Boolean) {
+        _uiState.update { it.copy(isDictating = active) }
     }
 
     fun updateVoiceState(voiceState: VoiceSessionState) {

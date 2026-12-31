@@ -1,5 +1,10 @@
 package com.keyvoice.ime.ui
 
+import com.keyvoice.ime.data.ToolbarItem
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Checkbox
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -287,6 +292,9 @@ fun SettingsTab(
                         onUpdate { it.copy(landscapeKeysLeft = left) }
                     }
                 }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                SubsectionLabel("ツールバーの項目と順序")
+                ToolbarEditor(settings.toolbar) { items -> onUpdate { it.copy(toolbar = items) } }
             }
         }
 
@@ -690,6 +698,25 @@ private fun KeyboardPreviewKeysGrid(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/** 表示中の項目を左から順に並べ、非表示の項目は後ろに置く。 */
+@Composable
+private fun ToolbarEditor(shown: List<ToolbarItem>, save: (List<ToolbarItem>) -> Unit) {
+    fun move(index: Int, to: Int) = save(shown.toMutableList().apply { add(to, removeAt(index)) })
+    (shown + (ToolbarItem.entries - shown.toSet())).forEach { item ->
+        val index = shown.indexOf(item)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(index >= 0, onCheckedChange = { save(if (it) shown + item else shown - item) })
+            Text(item.label, Modifier.weight(1f))
+            IconButton(onClick = { move(index, index - 1) }, enabled = index > 0) {
+                Icon(Icons.Rounded.KeyboardArrowUp, "${item.label}を左へ")
+            }
+            IconButton(onClick = { move(index, index + 1) }, enabled = index >= 0 && index < shown.lastIndex) {
+                Icon(Icons.Rounded.KeyboardArrowDown, "${item.label}を右へ")
             }
         }
     }

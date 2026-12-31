@@ -271,6 +271,62 @@ class SherpaOnnxAsrEngine(
         }
     }
 
+    /**
+     * 発話の区切りごとに一括認識して [onText] へ渡す。[audio] が閉じるまで続ける。
+     * 無音が [silenceLimitSeconds] 続いたら [onSilenceLimit] を一度呼ぶ。
+     */
+    suspend fun recognizeUtterances(
+        model: ModelId,
+        audio: ReceiveChannel<FloatArray>,
+        silenceLimitSeconds: Int,
+        onSilenceLimit: () -> Unit,
+        onLoaded: () -> Unit,
+        onText: suspend (String) -> Unit,
+    ) = withContext(Dispatchers.Default) {
+        require(model != ModelId.NEMOTRON)
+        mutex.withLock {
+            load(RecognitionPlan(model))
+            val file = modelManager.resolveSingleModelFile(ModelId.SILERO_VAD)?.takeIf { it.isFile }
+                ?: modelManager.modelDir(ModelId.TINYASR).resolve("silero_vad.onnx")
+            check(file.isFile) { "発話の区切りに使う Silero VAD をモデル管理から導入してください" }
+            val detector = Vad(null, VadModelConfig(
+                sileroVadModelConfig = SileroVadModelConfig(
+                    model = file.path, threshold = 0.45f, minSilenceDuration = 0.6f,
+                    minSpeechDuration = 0.2f, windowSize = 512, maxSpeechDuration = 20f,
+                ),
+                sampleRate = 16000, numThreads = 1,
+            ))
+            try {
+                onLoaded()
+                var silent = 0
+                var limited = false
+                suspend fun drain() {
+                    while (!detector.empty()) {
+                        currentCoroutineContext().ensureActive()
+                        val samples = detector.front().samples
+                        detector.pop()
+                        val text = if (model == ModelId.TINYASR) TinyAsr.recognize(samples) else decode(samples)
+                        currentCoroutineContext().ensureActive()
+                        if (text.any { it.isLetterOrDigit() }) onText(text)
+                    }
+                }
+                for (chunk in audio) {
+                    detector.acceptWaveform(chunk)
+                    silent = if (detector.isSpeechDetected()) 0 else silent + chunk.size
+                    if (!limited && silent >= silenceLimitSeconds * 16000) {
+                        limited = true
+                        onSilenceLimit()
+                    }
+                    drain()
+                }
+                detector.flush()
+                drain()
+            } finally {
+                detector.release()
+            }
+        }
+    }
+
     suspend fun release() = withContext(Dispatchers.IO) { mutex.withLock { releaseInternal() } }
 
     private fun releaseInternal() {

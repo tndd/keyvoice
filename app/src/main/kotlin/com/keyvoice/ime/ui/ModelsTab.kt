@@ -281,6 +281,7 @@ fun ModelsTab(
         // カテゴリ別に整理されたモデル一覧
         ModelCategory.entries.forEach { category ->
             val modelsInCategory = ModelId.entries.filter { it.category == category && it in modelStates }
+                .sortedByDescending { it == ModelId.TINYASR }
             val installedCount = modelsInCategory.count { installed(it) }
             val categoryIcon = when (category) {
                 ModelCategory.ASR -> KeyVoiceIcons.VoiceWave

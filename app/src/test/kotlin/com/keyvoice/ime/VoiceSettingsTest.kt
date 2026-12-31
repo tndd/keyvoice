@@ -10,6 +10,7 @@ import com.keyvoice.ime.ui.calculateTotalKeyboardHeightDp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import com.keyvoice.ime.data.ToolbarItem
 import org.junit.Test
 
 class VoiceSettingsTest {
@@ -18,6 +19,13 @@ class VoiceSettingsTest {
         assertEquals(RecognitionPlan(ModelId.TINYASR), settings.recognitionPlan { true })
         assertEquals(ModelId.PARAKEET, settings.recognitionPlan { it == ModelId.PARAKEET }?.model)
         assertEquals(ModelId.TINYASR, KeyVoiceSettings().recognitionPlan { it == ModelId.TINYASR }?.model)
+    }
+
+    @Test
+    fun toolbarKeepsSavedOrderAndIgnoresUnknownItems() {
+        assertEquals(ToolbarItem.entries, ToolbarItem.parse(null))
+        assertEquals(emptyList<ToolbarItem>(), ToolbarItem.parse(""))
+        assertEquals(listOf(ToolbarItem.VOICE, ToolbarItem.UNDO), ToolbarItem.parse("VOICE,UNKNOWN,UNDO,VOICE"))
     }
 
     @Test

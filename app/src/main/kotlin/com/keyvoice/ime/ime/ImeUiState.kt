@@ -44,6 +44,8 @@ data class ImeUiState(
     val clipHistoryEnabled: Boolean = true,
     val inputSession: Int = 0,
     val landscapeKeysLeft: Boolean = false,
+    val toolbar: List<com.keyvoice.ime.data.ToolbarItem> = com.keyvoice.ime.data.ToolbarItem.entries,
+    val isDictating: Boolean = false,
     val dialDistance: Int = 100,
     val haptics: Boolean = true,
     val keyboardHeightScale: Float = 1.0f,

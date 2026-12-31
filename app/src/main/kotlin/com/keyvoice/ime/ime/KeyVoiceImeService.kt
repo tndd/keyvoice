@@ -36,6 +36,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 /**
  * KeyVoice の Android InputMethodService 実装。
@@ -124,6 +126,37 @@ class KeyVoiceImeService :
     private var voiceSettings = KeyVoiceSettings()
     private lateinit var edits: CorrectionSession
     private lateinit var voiceController: VoiceSessionController
+    private lateinit var dictation: com.keyvoice.ai.asr.ContinuousDictation
+    /** 打鍵中の未確定文があるため、まだ入力していない認識結果。 */
+    private val pendingDictation = ArrayDeque<String>()
+    private var dictationStarting: kotlinx.coroutines.Job? = null
+
+    private fun flushDictation() {
+        while (pendingDictation.isNotEmpty() && !controller.uiState.value.hasComposing) {
+            controller.paste(pendingDictation.removeFirst())
+        }
+    }
+
+    private fun toggleDictation() {
+        if (dictation.isActive) return dictation.stop()
+        if (controller.uiState.value.isPasswordField || dictationStarting?.isActive == true) return
+        voiceController.cancelSession()
+        edits.clear()
+        dictationStarting = serviceScope.launch {
+            val model = app.dictationModel()
+            if (model == null) toast("モデル管理から TinyASR などの音声認識モデルを導入してください")
+            else dictation.start(model)
+        }
+    }
+
+    private fun cancelDictation() {
+        dictationStarting?.cancel()
+        dictation.cancel()
+        pendingDictation.clear()
+    }
+
+    private fun toast(message: String) =
+        android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_SHORT).show()
     private var hapticEnabled: Boolean = true
     private var isDarkTheme by mutableStateOf(false)
 
@@ -163,7 +196,29 @@ class KeyVoiceImeService :
             app::reconvertSelectionWithLlm, app::editByVoice, app::persistWords, app::chooseCandidate)
         clipboard.addPrimaryClipChangedListener(clipListener)
         voiceController = app.voiceController(autoPolishByDefault = false, context = edits::context)
-        edits.record = { voiceController.startListening() }
+        edits.record = {
+            cancelDictation()
+            voiceController.startListening()
+        }
+        dictation = app.dictation(
+            onActive = controller::setDictating,
+            onText = { text ->
+                if (!controller.uiState.value.isPasswordField) {
+                    pendingDictation.addLast(text)
+                    flushDictation()
+                }
+            },
+            onMessage = ::toast,
+            // 認識器は通常の音声入力と同じ保持時間で解放する。
+            onFinished = { voiceController.resetToIdle() },
+        )
+        serviceScope.launch {
+            val main = android.os.Handler(mainLooper)
+            controller.uiState.map { it.hasComposing }.distinctUntilChanged().collect { composing ->
+                // 確定した本文が入力欄へ届いてから、後ろに続けて入れる。
+                if (!composing) main.post(::flushDictation)
+            }
+        }
 
         serviceScope.launch {
             var lastClipMinutes: Int? = null
@@ -360,8 +415,13 @@ class KeyVoiceImeService :
                             performHaptic()
                             controller.cycleLayoutMode()
                         },
+                        onToggleDictation = {
+                            performHaptic()
+                            toggleDictation()
+                        },
                         onToggleVoiceMode = {
                             if (state.isPasswordField) return@KeyVoiceImeRoot
+                            cancelDictation()
                             performHaptic()
                             val next = if (state.inputMode == InputMode.VOICE) InputMode.KEYBOARD else InputMode.VOICE
                             controller.setInputMode(next)
@@ -442,6 +502,11 @@ class KeyVoiceImeService :
         anchor = info?.takeIf { !controller.uiState.value.isPasswordField }
     }
 
+    override fun onWindowHidden() {
+        cancelDictation()
+        super.onWindowHidden()
+    }
+
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         captureClip()
@@ -475,6 +540,7 @@ class KeyVoiceImeService :
         val editorKey = info?.let { it.packageName to it.fieldId }
         val sameEditor = editorKey != null && activeEditor == editorKey
         activeEditor = editorKey
+        if (!sameEditor || isPassword) cancelDictation()
         if ((changingConfiguration || restarting) && sameEditor && !isPassword && !isNumericOnly &&
             controller.uiState.value.hasComposing && restoreComposition()) return
 
@@ -587,6 +653,7 @@ class KeyVoiceImeService :
         clipboard.removePrimaryClipChangedListener(clipListener)
         clips.clear()
         voiceController.close()
+        dictation.close()
         serviceScope.cancel()
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
