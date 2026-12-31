@@ -87,6 +87,15 @@ class VoiceModelsTest {
     }
 
     @Test
+    fun speechVariants() = runBlocking {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as KeyVoiceApp
+        assumeTrue(app.modelManager.isInstalled(ModelId.LFM_JP))
+        val variants = app.llmEngine.speechVariants("はしをわたる", ModelId.LFM_JP, com.keyvoice.ai.llm.SpeechContext())
+        Log.i("VoiceTest", "音声の別候補 $variants")
+        assertTrue(variants.isNotEmpty() && variants.none { it == "はしをわたる" })
+    }
+
+    @Test
     fun voiceCommandAndContext() = runBlocking {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as KeyVoiceApp
         assumeTrue(app.modelManager.isInstalled(ModelId.LFM_JP))

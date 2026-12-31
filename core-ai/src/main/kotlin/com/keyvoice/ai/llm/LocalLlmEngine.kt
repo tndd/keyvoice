@@ -181,6 +181,33 @@ class LocalLlmEngine(
             }
         }
 
+    suspend fun speechVariants(text: String, model: ModelId, context: SpeechContext): List<String> =
+        withContext(Dispatchers.Default) {
+            if (!isPolishLlmAvailable(model) || text.isBlank()) return@withContext emptyList()
+            polishMutex.withLock {
+                val handle = ensurePolishModelLoadedLocked(model) ?: return@withLock emptyList()
+                // 長文では文末だけを変換し、コンテキスト窓を超えた部分を失わない。
+                val target = text.takeLast(160)
+                val prefix = text.dropLast(target.length)
+                val prompt = buildString {
+                    append("<|im_start|>system\n日本語音声入力の変換候補を3行出してください。")
+                    append("発音を保ち、同音異義語、文節の区切り、漢字の解釈が異なる自然な文を各行に1つ。")
+                    append("原文の反復、説明、番号は禁止。数値と否定を保つ。<|im_end|>\n")
+                    append("<|im_start|>user\nきしゃがきた<|im_end|>\n")
+                    append("<|im_start|>assistant\n記者が来た\n汽車が来た\n貴社が来た<|im_end|>\n")
+                    append("<|im_start|>user\n")
+                    append(context.copy(before = context.before + prefix).hints())
+                    append("音声：${target.replace("<|", "")}<|im_end|>\n<|im_start|>assistant\n")
+                }
+                val output = LlamaNative.nativeComplete(
+                    handle = handle, prompt = prompt, maxTokens = (target.length * 5 + 32).coerceIn(48, 640),
+                    temperature = 0.25f, repeatPenalty = 1.05f, stopSeq = "<|im_end|>",
+                )
+                distinctSpeechVariants(target, parseReconvertCandidates(output, target, 8))
+                    .map { prefix + it }
+            }
+        }
+
     suspend fun polishSpeechWithLlm(
         rawTranscript: String,
         model: ModelId,
@@ -344,6 +371,14 @@ class LocalLlmEngine(
             append("<|im_start|>assistant\n今日の会議の資料\n今日の会議資料\n京の会議の資料<|im_end|>\n")
             append("<|im_start|>user\n前: $left\n対象: $selectedText\n後: $right\n候補:<|im_end|>\n")
             append("<|im_start|>assistant\n")
+        }
+
+        fun distinctSpeechVariants(original: String, proposals: List<String>): List<String> {
+            fun key(value: String) = value.filterNot { it.isWhitespace() || it in "、。,.!?！？" }
+            val seen = mutableSetOf(key(original))
+            return proposals.mapNotNull { SpeechTextPostProcessor.acceptSmartEdit(original, it) }
+                .filter { seen.add(key(it)) }
+                .take(3)
         }
 
         fun parseReconvertCandidates(

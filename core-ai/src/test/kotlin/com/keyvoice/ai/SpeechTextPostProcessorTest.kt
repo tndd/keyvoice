@@ -9,6 +9,13 @@ import org.junit.Test
 
 class SpeechTextPostProcessorTest {
 
+    @Test fun variantsRemoveEchoesAndChangedNumbers() {
+        assertEquals(listOf("記者が来た", "汽車が来た"), LocalLlmEngine.distinctSpeechVariants(
+            "きしゃがきた", listOf("きしゃがきた。", "記者が来た", "記者が来た！", "汽車が来た")))
+        assertEquals(emptyList<String>(), LocalLlmEngine.distinctSpeechVariants(
+            "15時に会う", listOf("16時に会う")))
+    }
+
     @Test
     fun cleansAsrSpecialTags() {
         val cleaned = SherpaOnnxAsrEngine.cleanAsrOutput(
