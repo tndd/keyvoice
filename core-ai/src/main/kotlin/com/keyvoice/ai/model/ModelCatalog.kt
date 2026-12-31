@@ -1,5 +1,7 @@
 package com.keyvoice.ai.model
 
+private const val TINY_BASE = "https://raw.githubusercontent.com/dkaraush/tinyasr/c2e03f26442ab2e4b9e14c3919a85eede2f86d84/models/"
+
 /**
  * モデル管理画面・設定画面で統一して使用する機能カテゴリ区分。
  */
@@ -31,6 +33,8 @@ enum class ModelCategory(
 data class ModelFileSpec(
     val fileName: String,
     val downloadUrl: String,
+    val gzipSha256: String? = null,
+    val unpackedBytes: Long? = null,
 )
 
 /**
@@ -110,6 +114,23 @@ enum class ModelId(
                 fileName = "tokens.txt",
                 downloadUrl = "https://huggingface.co/csukuangfj2/sherpa-onnx-moonshine-base-ja-quantized-2026-02-27/resolve/main/tokens.txt",
             ),
+        ),
+    ),
+    TINYASR(
+        id = "tinyasr-ja-c2e03f2",
+        category = ModelCategory.ASR,
+        displayName = "TinyASR JA",
+        roleLabel = "軽量・一括",
+        description = "日本語の軽量モデル。録音停止後に認識します。専用の発話検出モデルも一緒に取得します。",
+        downloadUrl = TINY_BASE + "ja.tzf.gz",
+        approxSizeMb = 41,
+        isArchiveTarBz2 = false,
+        fileName = "ja.tzf",
+        files = listOf(
+            ModelFileSpec("ja.tzf", TINY_BASE + "ja.tzf.gz",
+                "a45ae9ceefd835f445129186d305162ee40a2c7603b2c8bd762e4a51cbb303d7", 43302166L),
+            ModelFileSpec("silero_vad.onnx", TINY_BASE + "silero_vad.onnx.gz",
+                "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13", 2204103L),
         ),
     ),
     SILERO_VAD(

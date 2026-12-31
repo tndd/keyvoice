@@ -235,7 +235,7 @@ class KeyboardProbeTest {
     }
 
     @Test fun latency() = probe {
-        check(app.llmEngine.isZenzAvailable())
+        check(app.llmEngine.isZenzAvailable()) { "試用版のモデル管理で zenz v3.1 xsmall を導入し、--install latency を再実行してください" }
         // 初回JIT・描画・入力経路のウォームアップを先頭条件の計測から分離する。
         runBlocking { app.settingsRepository.update { it.copy(enableZenzLlm = false) } }
         launch("かな")

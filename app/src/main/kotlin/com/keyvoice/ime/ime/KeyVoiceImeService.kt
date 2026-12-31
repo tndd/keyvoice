@@ -508,8 +508,17 @@ class KeyVoiceImeService :
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
         val ic = editor ?: return
         if (controller.uiState.value.isPasswordField) return
-        if (history.expected != null && (newSelStart != newSelEnd || newSelEnd != history.expected) &&
-            ic.cursor() != history.expected) {
+        val expected = history.expected
+        val range = newSelStart >= 0 && newSelEnd >= 0 && newSelStart != newSelEnd
+        val checkCursor = expected != null && (newSelStart != newSelEnd || newSelEnd != expected)
+        val update = if (range) ic.selectionUpdate(checkCursor) else null
+        // 範囲選択時の null は有効な判定結果。再取得すると通知と異なる時点を読み得る。
+        val cursor = when {
+            !checkCursor -> expected
+            update != null -> update.cursor
+            else -> ic.cursor()
+        }
+        if (cursor != expected) {
             controller.invalidateRecent()
             history.expected = null
             if (!changingConfiguration && controller.uiState.value.hasComposing && candidatesStart < 0) {
@@ -517,14 +526,12 @@ class KeyVoiceImeService :
                 controller.discardComposition()
             }
         }
-        if (newSelStart >= 0 && newSelEnd >= 0 && newSelStart != newSelEnd) {
-            val selection = ic.selectionSnapshot(32, 32)
-            if (selection != null && selection.selected.isNotBlank()) {
-                controller.onEditorSelectionChanged(selection.selected, selection.before, selection.after)
-                return
-            }
+        val selection = update?.selection
+        if (selection != null && selection.selected.isNotBlank()) {
+            controller.onEditorSelectionChanged(selection.selected, selection.before, selection.after)
+        } else {
+            controller.onEditorSelectionChanged("", "", "")
         }
-        controller.onEditorSelectionChanged("", "", "")
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {

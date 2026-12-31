@@ -31,29 +31,37 @@ internal class EditorConnection(val target: InputConnection) : InputConnection b
         }
     }
 
-    fun selectionSnapshot(beforeChars: Int = 32, afterChars: Int = 32): SelectionSnapshot? {
-        val before = beforeChars.coerceAtLeast(0)
-        val after = afterChars.coerceAtLeast(0)
-        return try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val surrounding = target.getSurroundingText(before, after, 0) ?: return null
-                fromSurroundingSelection(
-                    surrounding.text,
-                    surrounding.selectionStart,
-                    surrounding.selectionEnd,
-                    before,
-                    after,
-                )
+    data class SelectionUpdate(val cursor: Int?, val selection: SelectionSnapshot?)
+
+    // 遅れて届いた範囲選択通知では、既にカーソルだけに戻っている場合がある。
+    fun selectionUpdate(checkCursor: Boolean): SelectionUpdate {
+        val context = 32
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val value = try {
+                target.getSurroundingText(context, context, 0)
+            } catch (_: RuntimeException) {
+                null
+            } ?: return SelectionUpdate(null, null)
+            val start = value.selectionStart
+            val end = value.selectionEnd
+            return if (start == end) {
+                SelectionUpdate(fromSurrounding(value.text, value.offset, start, end)?.cursor, null)
             } else {
-                val selected = target.getSelectedText(0)?.toString().orEmpty()
-                if (selected.isEmpty()) return null
-                val left = target.getTextBeforeCursor(before, 0)?.toString().orEmpty()
-                val right = target.getTextAfterCursor(after, 0)?.toString().orEmpty()
-                SelectionSnapshot(selected, left, right)
+                SelectionUpdate(null, fromSurroundingSelection(value.text, start, end, context, context))
             }
+        }
+        val position = if (checkCursor) cursor() else null
+        val selection = try {
+            val selected = target.getSelectedText(0)?.toString().orEmpty()
+            if (selected.isEmpty()) null else SelectionSnapshot(
+                selected,
+                target.getTextBeforeCursor(context, 0)?.toString().orEmpty(),
+                target.getTextAfterCursor(context, 0)?.toString().orEmpty(),
+            )
         } catch (_: RuntimeException) {
             null
         }
+        return SelectionUpdate(position, selection)
     }
 
     fun cursor() = snapshot(0, 0)?.cursor

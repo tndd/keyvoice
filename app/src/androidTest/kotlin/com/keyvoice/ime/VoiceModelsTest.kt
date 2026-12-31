@@ -13,6 +13,26 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 class VoiceModelsTest {
+    // 明示的に実行する。通常のテストではモデルを取得しない。
+    @Test fun tinyAsrSmoke() = runBlocking {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("tinySmoke") == "true")
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as KeyVoiceApp
+        val id = ModelId.TINYASR
+        val manager = app.modelManager
+        manager.downloadModel(id).getOrThrow()
+        val plan = checkNotNull(com.keyvoice.ime.data.KeyVoiceSettings(asr = id).recognitionPlan(manager::isInstalled))
+        check(plan.model == id && !plan.preview && !plan.useVad)
+        val pcm = ByteBuffer.wrap(app.filesDir.resolve("trial.pcm").readBytes()).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+        val audio = Channel<FloatArray>(Channel.UNLIMITED)
+        while (pcm.hasRemaining()) audio.send(FloatArray(minOf(512, pcm.remaining())) { pcm.get() / 32768f })
+        audio.close()
+        try {
+            assertTrue(app.asrEngine.recognize(plan, audio).isNotBlank())
+        } finally {
+            app.asrEngine.release()
+        }
+    }
+
     // 実モデルと 16 kHz モノラル PCM を端末に用意した場合だけ実行する。
     @Test
     fun compareOnSameAudio() = runBlocking {

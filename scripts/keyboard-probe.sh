@@ -2,6 +2,7 @@
 set -euo pipefail
 # 試用版アプリのデータ（zenz モデル等）を保持したままエミュレーター上で計装テストを実行する。
 # 使い方: scripts/keyboard-probe.sh [--install] [gestures|latency|integration|all]
+# all は integration と gestures。latency は試用版のモデル管理から zenz を一度導入後、--install latency で個別に計測する。
 
 usage() {
     echo "使い方: $0 [--install] [gestures|latency|integration|all]" >&2
