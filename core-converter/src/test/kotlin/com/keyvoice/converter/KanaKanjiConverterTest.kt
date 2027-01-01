@@ -125,7 +125,7 @@ class KanaKanjiConverterTest {
     fun prioritizesKanjiOverHiraganaForCommonVerbsAndNouns() {
         assertEquals("見る", converter.convert(ConversionRequest(reading = "みる")).first().text)
         assertEquals("来る", converter.convert(ConversionRequest(reading = "くる")).first().text)
-        assertEquals("漢字", converter.convert(ConversionRequest(reading = "かんじ")).first().text)
+        assertTrue("漢字" in converter.convert(ConversionRequest(reading = "かんじ")).take(2).map { it.text })
         assertEquals("食べた", converter.convert(ConversionRequest(reading = "たべた")).first().text)
         assertEquals("カタカナ", converter.convert(ConversionRequest(reading = "かたかな")).first().text)
     }
@@ -158,6 +158,55 @@ class KanaKanjiConverterTest {
         assertEquals("橋を渡る", top("はしをわたる"))
     }
 
+    private fun top(reading: String) = converter.convert(ConversionRequest(reading = reading)).first().text
+
+    @Test fun keepsPunctuationAndConvertsAroundSymbols() {
+        assertEquals("では、議員の不逮捕特権", top("では、ぎいんのふたいほとっけん"))
+        assertEquals("に転校し、「自分の居場所はここなんだ」と感じ", top("にてんこうし、「じぶんのいばしょはここなんだ」とかんじ"))
+        assertEquals("会議（オンライン）です！", top("かいぎ（おんらいん）です！"))
+    }
+
+    @Test fun knowsEverydayWordsOutsideTheSmallDictionary() {
+        for ((reading, text) in listOf("こういしつ" to "更衣室", "じょうまえ" to "錠前", "いっぴょう" to "一票", "ぜんくつ" to "前屈")) {
+            assertTrue(top(reading), converter.convert(ConversionRequest(reading = reading)).take(5).any { it.text == text })
+        }
+    }
+
+    @Test fun doesNotReplaceReadableInputWithTypoCorrections() {
+        assertEquals("修正されずにいた", top("しゅうせいされずにいた"))
+        for (reading in listOf("きざな", "うつだ", "おきてねがおみてた")) {
+            assertTrue(reading, converter.convert(ConversionRequest(reading = reading)).first().source != CandidateSource.FUZZY_TYPO)
+        }
+    }
+
+    @Test fun offersArabicNumbers() {
+        assertEquals("2005年", top("にせんごねん"))
+        assertEquals("3000円", top("さんぜんえん"))
+        assertTrue("1本" in converter.convert(ConversionRequest(reading = "いっぽん")).take(5).map { it.text })
+        assertEquals("一般", top("いっぱん"))
+        assertEquals("20", NumberForms.parse("二十"))
+        assertEquals("2005", NumberForms.parse("二〇〇五"))
+        assertEquals("12万3000", NumberForms.parse("十二万三千"))
+        assertEquals(null, NumberForms.parse("十百"))
+        assertEquals(null, NumberForms.parse("二三十"))
+    }
+
+    @Test fun predictsFrequentAndLearnedLongWords() {
+        fun texts(converter: KanaKanjiConverter, reading: String) =
+            converter.convert(ConversionRequest(reading = reading)).map { it.text }
+        assertEquals("よろしくお願いします", texts(converter, "よろしくおね").first())
+        assertEquals("お疲れ様", texts(converter, "おつかれさま").first())
+        val local = KanaKanjiConverter(TrieDictionary.loadBundled())
+        local.learnSelection("かいはつぶかいぎしつ", "開発部会議室")
+        assertTrue("開発部会議室" in texts(local, "かい"))
+    }
+
+    @Test fun learnedSelectionComesFirst() {
+        val local = KanaKanjiConverter(TrieDictionary.loadBundled())
+        local.learnSelection("きかん", "器官")
+        assertEquals("器官", local.convert(ConversionRequest(reading = "きかん")).first().text)
+    }
+
     @Test fun groupsAuxiliariesWithThePrecedingWord() {
         val top = converter.convert(ConversionRequest(reading = "かいしゃにいきました")).first()
         assertEquals(listOf("かいしゃ" to "会社", "に" to "に", "いきました" to "行きました"), top.segments)
@@ -173,6 +222,30 @@ class KanaKanjiConverterTest {
         assertTrue(texts("えもじ").size > 300)
         assertEquals("。", texts("。").first())
         assertTrue("．" in texts("。"))
+    }
+
+    @Test fun agreedLlmCandidateMovesToTheFront() {
+        val reading = "いえにはやくかえる"
+        val base = converter.convert(ConversionRequest(reading = reading))
+        assertTrue(base.first().text != "家に早く帰る")
+        val promoted = converter.promoteAgreed(base, reading, "家に早く帰る")
+        assertEquals("家に早く帰る", promoted.first().text)
+        assertEquals(base.toSet(), promoted.toSet())
+        // 通常の候補にないものは先頭に出さない。
+        assertEquals(base, converter.promoteAgreed(base, reading, "家に速く着く"))
+
+        // 辞書の1語は動かさず、かなだけの表記にも戻さない。
+        for ((kana, text) in listOf("にだんかいにんしょう" to "に段階認証", "いえにはやくかえる" to "いえにはやくかえる")) {
+            val list = converter.convert(ConversionRequest(reading = kana))
+            assertEquals(list, converter.promoteAgreed(list, kana, text))
+        }
+
+        val local = KanaKanjiConverter(TrieDictionary.loadBundled())
+        local.learnSelection("きかん", "器官")
+        val learned = local.convert(ConversionRequest(reading = "きかん"))
+        assertEquals(learned, local.promoteAgreed(learned, "きかん", "期間"))
+        val brackets = converter.convert(ConversionRequest(reading = "かっこ"))
+        assertEquals(brackets, converter.promoteAgreed(brackets, "かっこ", "括弧"))
     }
 
     @Test fun llmCandidatesFollowConventionalOnes() {

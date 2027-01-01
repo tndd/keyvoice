@@ -33,9 +33,14 @@ object RomajiConverter {
         "lya" to "ゃ", "lyu" to "ゅ", "lyo" to "ょ",
         "xwa" to "ゎ", "lwa" to "ゎ",
         "wha" to "うぁ", "whi" to "うぃ", "whu" to "う", "whe" to "うぇ", "who" to "うぉ",
+        "tsa" to "つぁ", "tsi" to "つぃ", "tse" to "つぇ", "tso" to "つぉ",
+        "twu" to "とぅ", "dwu" to "どぅ",
+        "xka" to "ヵ", "lka" to "ヵ", "xke" to "ヶ", "lke" to "ヶ",
         "fya" to "ふゃ", "fyu" to "ふゅ", "fyo" to "ふょ",
         // 2文字
         "ka" to "か", "ki" to "き", "ku" to "く", "ke" to "け", "ko" to "こ",
+        "ca" to "か", "ci" to "し", "cu" to "く", "ce" to "せ", "co" to "こ",
+        "qa" to "くぁ", "qi" to "くぃ", "qu" to "く", "qe" to "くぇ", "qo" to "くぉ",
         "ga" to "が", "gi" to "ぎ", "gu" to "ぐ", "ge" to "げ", "go" to "ご",
         "sa" to "さ", "si" to "し", "su" to "す", "se" to "せ", "so" to "そ",
         "za" to "ざ", "zi" to "じ", "zu" to "ず", "ze" to "ぜ", "zo" to "ぞ",
@@ -102,6 +107,14 @@ object RomajiConverter {
                 continue
             }
 
+            // "tch" は「っち」（例: matcha）。
+            if (lower.startsWith("tch", i)) {
+                out.append('っ')
+                i++
+                continue
+            }
+            if (lower.substring(i) == "tc") return Result(out.toString(), "tc")
+
             // 最長一致（4 -> 1文字）
             var matched = false
             for (len in 4 downTo 1) {
@@ -146,6 +159,15 @@ object RomajiConverter {
         }
         return Result(out.toString(), "")
     }
+
+    /** 読みから末尾を消したあとに残るローマ字。対応が取れないときは空。 */
+    fun prefixFor(rawRomaji: String, kana: String): String =
+        (rawRomaji.length downTo 1).map(rawRomaji::take)
+            .firstOrNull { convert(it) == Result(kana, "") }.orEmpty()
+
+    /** [rawRomaji] をかなにすると [kana] + [pending] になるか。 */
+    fun matches(rawRomaji: String, kana: String, pending: String): Boolean =
+        convert(rawRomaji) == Result(kana, pending)
 
     /**
      * ローマ字入力時の Typo（隣接文字転置・重複打鍵・1文字隣接ミス）から

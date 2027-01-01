@@ -14,30 +14,53 @@ internal data class LatticeWord(
 
 /**
  * 文節変換用の辞書と単語間の接続コスト表（Mozc OSS）。形式は scripts/build_lattice_dict.py を参照。
- * 22万語をオブジェクトにすると起動とメモリが重いので、読み順に並んだバイト列を二分探索して引く。
+ * 120万語をオブジェクトにすると起動とメモリが重いので、読み順に並んだバイト列を二分探索して引く。
  */
 internal class LatticeDictionary private constructor(
     private val connections: ShortArray,
     private val leftSize: Int,
     val nounRightId: Int,
     val nounLeftId: Int,
+    private val numberLeftIds: IntRange,
     private val data: ByteBuffer,
     private val size: Int,
 ) {
-    private val bodyStart = 4 + (size + 1) * 4
+    private val pairCount = data.getInt(4)
+    private val symbolCount = data.getInt(8)
+    private val pairStart = HEADER_BYTES
+    private val offsetStart = pairStart + (pairCount + symbolCount) * 4
+    private val bodyStart = offsetStart + (size + 1) * 4
+
+    /** 句読点・括弧・数字など、打ったまま通す文字。 */
+    private val symbols: Map<Char, LatticeWord> = (0 until symbolCount).associate {
+        val position = pairStart + (pairCount + it) * 4
+        val char = data.getChar(position)
+        char to word(char.toString(), data.getChar(position + 2).code, 0)
+    }
 
     /** 右ID [rightId] の語の後ろに、左ID [leftId] の語を置くコスト。 */
     fun connection(rightId: Int, leftId: Int): Int =
         if (size == 0) EMPTY_CONNECTION else connections[rightId * leftSize + leftId].toInt()
 
+    /** 数詞（二千・五）か、数詞で始まる語（五年）。 */
+    fun isNumber(word: LatticeWord): Boolean = word.leftId in numberLeftIds
+
+    /** 数詞の品詞を持つ語を作る。末尾が千・百などでも、助数詞へのつながりは一般の漢数字で近似する。 */
+    fun number(surface: String, cost: Int): LatticeWord? = numberWord?.copy(surface = surface, cost = cost)
+
+    private val numberWord by lazy { words("に").firstOrNull { it.surface == "二" && isNumber(it) } }
+
     /** [start] から始まる語を、短い順に終了位置つきで返す。 */
     fun prefixSearch(text: String, start: Int): List<Pair<Int, List<LatticeWord>>> {
+        symbols[text.getOrNull(start)]?.let { return listOf(start + 1 to listOf(it)) }
         val result = ArrayList<Pair<Int, List<LatticeWord>>>()
         var low = 0
         var high = size
         var depth = 0
         while (start + depth < text.length) {
-            val char = text[start + depth].code
+            val code = text[start + depth].code
+            if (code !in 0x3000..0x30ff) break
+            val char = code and 0xff
             low = lowerBound(low, high, depth, char)
             high = lowerBound(low, high, depth, char + 1)
             if (low == high) break
@@ -51,7 +74,7 @@ internal class LatticeDictionary private constructor(
     fun words(reading: String): List<LatticeWord> =
         prefixSearch(reading, 0).lastOrNull()?.takeIf { it.first == reading.length }?.second.orEmpty()
 
-    private fun offset(index: Int) = bodyStart + data.getInt(4 + index * 4)
+    private fun offset(index: Int) = bodyStart + data.getInt(offsetStart + index * 4)
 
     private fun readingLength(index: Int) = data.get(offset(index)).toInt() and 0xff
 
@@ -61,40 +84,52 @@ internal class LatticeDictionary private constructor(
         var high = to
         while (low < high) {
             val mid = (low + high) ushr 1
-            val current = if (readingLength(mid) <= depth) -1 else data.getChar(offset(mid) + 1 + depth * 2).code
+            val current = if (readingLength(mid) <= depth) -1 else data.get(offset(mid) + 1 + depth).toInt() and 0xff
             if (current < char) low = mid + 1 else high = mid
         }
         return low
     }
 
     private fun wordsAt(index: Int): List<LatticeWord> {
-        var position = offset(index) + 1 + readingLength(index) * 2
+        val start = offset(index) + 1
+        val length = readingLength(index)
+        val reading = String(CharArray(length) { (0x3000 or (data.get(start + it).toInt() and 0xff)).toChar() })
+        var position = start + length
         val count = data.get(position++).toInt() and 0xff
         return List(count) {
-            val length = data.get(position++).toInt() and 0xff
-            val surface = String(data.array(), position, length, Charsets.UTF_8)
-            position += length
-            val cost = data.getChar(position + 4).code
-            val word = LatticeWord(
-                surface,
-                leftId = data.getChar(position).code,
-                rightId = data.getChar(position + 2).code,
-                cost = cost and 0x7fff,
-                attached = cost and 0x8000 != 0,
-            )
-            position += 6
-            word
+            val size = data.get(position++).toInt() and 0xff
+            val surface = when (size) {
+                SAME_AS_READING -> reading
+                KATAKANA -> KanaUtils.hiraganaToKatakana(reading)
+                else -> String(CharArray(size) { data.getChar(position + it * 2) }).also { position += size * 2 }
+            }
+            word(surface, data.getChar(position).code, data.getChar(position + 2).code).also { position += 4 }
         }
     }
 
+    private fun word(surface: String, pair: Int, cost: Int): LatticeWord {
+        val position = pairStart + pair * 4
+        return LatticeWord(
+            surface,
+            leftId = data.getChar(position).code,
+            rightId = data.getChar(position + 2).code,
+            cost = cost and 0x7fff,
+            attached = cost and 0x8000 != 0,
+        )
+    }
+
     companion object {
+        private const val HEADER_BYTES = 12
+        private const val SAME_AS_READING = 0
+        private const val KATAKANA = 255
+
         /** 文頭・文末の ID。 */
         const val BOUNDARY_ID = 0
 
         /** 接続表がない辞書では、区切りごとに同じコストを足して語数の少ない分け方を選ぶ。 */
         private const val EMPTY_CONNECTION = 720
 
-        val EMPTY = LatticeDictionary(ShortArray(0), 0, 0, 0, ByteBuffer.wrap(ByteArray(8)), 0)
+        val EMPTY = LatticeDictionary(ShortArray(0), 0, 0, 0, IntRange.EMPTY, ByteBuffer.wrap(ByteArray(HEADER_BYTES + 4)), 0)
 
         val bundled: LatticeDictionary by lazy {
             val matrix = ByteBuffer.wrap(resource("dict/connection.dat"))
@@ -102,10 +137,11 @@ internal class LatticeDictionary private constructor(
             val leftSize = matrix.int
             val nounRightId = matrix.int
             val nounLeftId = matrix.int
+            val numberLeftIds = matrix.int..matrix.int
             val connections = ShortArray(rightSize * leftSize)
             matrix.asShortBuffer().get(connections)
             val data = ByteBuffer.wrap(resource("dict/lattice.dat"))
-            LatticeDictionary(connections, leftSize, nounRightId, nounLeftId, data, data.getInt(0))
+            LatticeDictionary(connections, leftSize, nounRightId, nounLeftId, numberLeftIds, data, data.getInt(0))
         }
 
         private fun resource(name: String): ByteArray =

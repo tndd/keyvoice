@@ -1,49 +1,26 @@
 package com.keyvoice.ime.ime.ui
 
-import androidx.compose.foundation.layout.RowScope
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.zIndex
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Undo
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Height
-import androidx.compose.material.icons.rounded.Language
-import androidx.compose.material.icons.rounded.ContentPaste
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -54,30 +31,28 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.keyvoice.ai.asr.VoiceSessionState
 import com.keyvoice.converter.Candidate
-import com.keyvoice.converter.CandidateSource
 import com.keyvoice.converter.EmojiCatalog
-import com.keyvoice.converter.SymbolCandidates
 import com.keyvoice.converter.SwipePoint
+import com.keyvoice.converter.SymbolCandidates
 import com.keyvoice.ime.data.KeyboardHeightLevel
 import com.keyvoice.ime.data.KeyboardLayoutMode
 import com.keyvoice.ime.data.WideLayoutMode
 import com.keyvoice.ime.ime.ImeUiState
 import com.keyvoice.ime.ime.InputMode
-import com.keyvoice.ime.ime.LastVoiceInsert
-import com.keyvoice.ime.ime.SelectionReconvertState
 import kotlin.math.roundToInt
+
+private const val COMPACT_HEIGHT_DP = 480
+private const val COMPACT_SCALE = 0.72f
+private const val COMPACT_KEYS_WIDTH_DP = 400
 
 /**
  * KeyVoice IME のルートコンポーザブル。
@@ -85,10 +60,6 @@ import kotlin.math.roundToInt
  * - 端末のライト／ダーク設定と縦幅スケール設定に連動
  * - 「あ/A」長押しで 3配列（かな / ABC / 123）・IME切替・設定のクイックメニューを展開
  */
-private const val COMPACT_HEIGHT_DP = 480
-private const val COMPACT_SCALE = 0.72f
-private const val COMPACT_KEYS_WIDTH_DP = 400
-
 @Composable
 fun KeyVoiceImeRoot(
     clips: List<String>,
@@ -580,491 +551,6 @@ fun KeyVoiceImeRoot(
                     )
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun ImeHeightAdjustStrip(
-    currentPercent: Int,
-    onDragDeltaPercent: (Float) -> Unit,
-    onDragFinished: () -> Unit,
-    onResetStandard: () -> Unit,
-    onDone: () -> Unit,
-) {
-    val colors = KeyVoiceColors
-    val density = LocalDensity.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(42.dp)
-            .background(colors.primaryContainer)
-            .pointerInput(Unit) {
-                detectVerticalDragGestures(
-                    onDragEnd = { onDragFinished() },
-                    onDragCancel = { onDragFinished() },
-                    onVerticalDrag = { change, dragAmountPx ->
-                        change.consume()
-                        val dragDp = with(density) { dragAmountPx.toDp().value }
-                        onDragDeltaPercent((-dragDp / 295.2f) * 100f)
-                    },
-                )
-            }
-            .padding(horizontal = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Box(
-            modifier = Modifier
-                .width(26.dp)
-                .height(4.dp)
-                .clip(CircleShape)
-                .background(colors.primaryAccent.copy(alpha = 0.7f)),
-        )
-        Text(
-            text = "↕ 高さ $currentPercent%",
-            color = colors.primaryAccent,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            modifier = Modifier.weight(1f),
-        )
-        Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(7.dp))
-                .background(colors.popupSurface)
-                .clickable(onClick = onResetStandard)
-                .padding(horizontal = 8.dp, vertical = 4.dp),
-        ) {
-            Text(
-                text = "標準",
-                color = colors.textSecondary,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Medium,
-            )
-        }
-        Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(7.dp))
-                .background(colors.primaryAccent)
-                .clickable(onClick = onDone)
-                .padding(horizontal = 10.dp, vertical = 4.dp),
-        ) {
-            Text(
-                text = "完了",
-                color = colors.onPrimaryAccent,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-            )
-        }
-    }
-}
-
-@Composable
-private fun SelectionReconvertStrip(
-    reconvert: SelectionReconvertState,
-    onSelectCandidate: (Candidate) -> Unit,
-    onTriggerLlm: () -> Unit,
-    onUndo: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val colors = KeyVoiceColors
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(42.dp)
-            .background(colors.surfaceBar)
-            .padding(horizontal = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        if (reconvert.undoOriginal != null) {
-            Row(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(colors.actionKey)
-                    .clickable(onClick = onUndo)
-                    .padding(horizontal = 10.dp, vertical = 5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.Undo,
-                    contentDescription = "戻す",
-                    tint = colors.textPrimary,
-                    modifier = Modifier.size(13.dp),
-                )
-                Text("戻す", color = colors.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-            }
-            Spacer(Modifier.weight(1f))
-            Box(
-                modifier = Modifier
-                    .size(26.dp)
-                    .clip(CircleShape)
-                    .clickable(onClick = onDismiss),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = "閉じる",
-                    tint = colors.textSecondary,
-                    modifier = Modifier.size(14.dp),
-                )
-            }
-            return
-        }
-
-        // 明示タップ時のみ LLM（zenz / LFM）再変換を実行
-        Row(
-            modifier = Modifier
-                .clip(RoundedCornerShape(7.dp))
-                .background(if (reconvert.hasTriggeredLlm) colors.actionKey else colors.aiContainer)
-                .clickable(enabled = !reconvert.isThinking, onClick = onTriggerLlm)
-                .padding(horizontal = 8.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.AutoAwesome,
-                contentDescription = null,
-                tint = colors.secondaryAccent,
-                modifier = Modifier.size(12.dp),
-            )
-            Text(
-                text = if (reconvert.isThinking) "生成中…" else "AI再変換",
-                color = colors.secondaryAccent,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold,
-            )
-        }
-
-        LazyRow(
-            modifier = Modifier.weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            contentPadding = PaddingValues(horizontal = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            items(
-                items = reconvert.candidates.mapIndexed { idx, c -> idx to c },
-                key = { (idx, c) -> "sel_${idx}_${c.text}_${c.source}" },
-            ) { (idx, cand) ->
-                CandidateChip(
-                    candidate = cand,
-                    selected = idx == 0,
-                    onClick = { onSelectCandidate(cand) },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun PostVoicePolishStrip(
-    lastVoiceInsert: LastVoiceInsert,
-    onTogglePolish: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val colors = KeyVoiceColors
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(42.dp)
-            .background(colors.surfaceBar)
-            .padding(horizontal = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text(
-            text = when {
-                lastVoiceInsert.isPolishing -> "音声を校正中…"
-                lastVoiceInsert.statusMessage.isNotBlank() -> lastVoiceInsert.statusMessage
-                lastVoiceInsert.isPolishedApplied -> "音声を校正しました"
-                else -> "音声を入力しました"
-            },
-            color = colors.textSecondary,
-            fontSize = 11.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        if (!lastVoiceInsert.isPolishing) {
-            Row(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(if (lastVoiceInsert.isPolishedApplied) colors.actionKey else colors.aiContainer)
-                    .clickable(onClick = onTogglePolish)
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Icon(
-                    imageVector = if (lastVoiceInsert.isPolishedApplied) Icons.AutoMirrored.Rounded.Undo else Icons.Rounded.AutoAwesome,
-                    contentDescription = null,
-                    tint = if (lastVoiceInsert.isPolishedApplied) colors.textPrimary else colors.secondaryAccent,
-                    modifier = Modifier.size(13.dp),
-                )
-                Text(
-                    text = if (lastVoiceInsert.isPolishedApplied) "戻す" else "AI校正",
-                    color = if (lastVoiceInsert.isPolishedApplied) colors.textPrimary else colors.secondaryAccent,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
-        }
-        Box(
-            modifier = Modifier
-                .size(26.dp)
-                .clip(CircleShape)
-                .clickable(onClick = onDismiss),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Close,
-                contentDescription = "閉じる",
-                tint = colors.textSecondary,
-                modifier = Modifier.size(14.dp),
-            )
-        }
-    }
-}
-
-@Composable
-private fun OnDemandCandidateStrip(
-    undo: () -> Unit,
-    expanded: Boolean,
-    onToggle: () -> Unit,
-    state: ImeUiState,
-    onSelectCandidate: (Candidate) -> Unit,
-    onRevertLiveToHiragana: () -> Unit,
-) {
-    val colors = KeyVoiceColors
-    val listState = rememberLazyListState()
-    val hasRevertPill = (state.isLiveConversionEnabled || state.isCandidateCycling) &&
-        state.composingKana.length >= 2 &&
-        state.liveConvertedText.isNotEmpty() &&
-        state.liveConvertedText != state.composingKana
-
-    // 読み変化時や Space サイクル時に、先頭・選択中候補が画面外へ見切れないよう自動追従
-    LaunchedEffect(state.composingKana, state.selectedCandidateIndex, state.isCandidateCycling, state.candidates.firstOrNull()?.text) {
-        val targetIdx = if (state.isCandidateCycling || state.isLiveConversionEnabled) {
-            state.selectedCandidateIndex + (if (hasRevertPill) 1 else 0)
-        } else {
-            0
-        }
-        if (targetIdx >= 0) {
-            listState.scrollToItem(targetIdx)
-        }
-    }
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(42.dp)
-            .background(colors.surfaceBar)
-            .padding(horizontal = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        LazyRow(
-            state = listState,
-            modifier = Modifier.weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            contentPadding = PaddingValues(horizontal = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (hasRevertPill) {
-                item(key = "live_pill") {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(colors.actionKey)
-                            .clickable { onRevertLiveToHiragana() }
-                            .padding(horizontal = 9.dp, vertical = 5.dp),
-                    ) {
-                        Text(
-                            text = state.composingKana,
-                            color = colors.textSecondary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                        )
-                    }
-                }
-            }
-            items(
-                // AI候補は展開した一覧だけに出す。選択中のものは閉じていても見せる。
-                items = state.candidates.mapIndexed { idx, c -> idx to c }.filter { (idx, c) ->
-                    c.source != CandidateSource.LOCAL_LLM ||
-                        (state.isCandidateCycling && idx == state.selectedCandidateIndex)
-                },
-                key = { (index, c) -> "cand_${index}_${c.text}" },
-            ) { (index, candidate) ->
-                CandidateChip(
-                    candidate = candidate,
-                    selected = index == state.selectedCandidateIndex &&
-                        (state.isCandidateCycling || state.isLiveConversionEnabled || !state.hasComposing),
-                    onClick = { onSelectCandidate(candidate) },
-                )
-            }
-        }
-        if (state.candidates.isNotEmpty()) {
-            if (state.hasComposing) {
-                Box(Modifier.size(42.dp).clickable(onClick = undo), contentAlignment = Alignment.Center) {
-                    Icon(Icons.AutoMirrored.Rounded.Undo, "元に戻す", Modifier.size(22.dp), tint = KeyVoiceColors.textPrimary)
-                }
-            }
-            Box(Modifier.size(42.dp).clickable(onClick = onToggle), contentAlignment = Alignment.Center) {
-                Icon(
-                    if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                    contentDescription = if (expanded) "候補を閉じる" else "候補を展開",
-                    tint = colors.textPrimary,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun CandidateChip(
-    candidate: Candidate,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    val colors = KeyVoiceColors
-    val shape = RoundedCornerShape(8.dp)
-    Row(
-        modifier = Modifier
-            .clip(shape)
-            .background(if (selected) colors.primaryContainer else Color.Transparent)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 5.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        val badge = candidate.badge
-        if (badge != null) {
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(colors.badgeFuzzyBg)
-                    .padding(horizontal = 4.dp, vertical = 1.dp),
-            ) {
-                Text(
-                    text = badge,
-                    color = Color.White,
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
-            Spacer(Modifier.width(5.dp))
-        }
-        Text(
-            text = candidate.text,
-            color = if (selected) colors.primaryAccent else colors.textPrimary,
-            fontSize = 15.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-        )
-    }
-}
-
-@Composable
-private fun QuickLayoutMenuPopover(
-    currentLayout: KeyboardLayoutMode,
-    onSelectLayout: (KeyboardLayoutMode) -> Unit,
-    onStartHeightAdjust: () -> Unit,
-    onSwitchToNextIme: () -> Unit,
-    onOpenSettings: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colors = KeyVoiceColors
-    val shape = RoundedCornerShape(14.dp)
-    Column(
-        modifier = modifier
-            .width(172.dp)
-            .shadow(10.dp, shape, clip = false)
-            .clip(shape)
-            .background(colors.popupSurface)
-            .border(1.dp, colors.popupBorder, shape)
-            .padding(5.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        listOf(
-            Triple(KeyboardLayoutMode.FLICK_12KEY, "かな", "12キー"),
-            Triple(KeyboardLayoutMode.QWERTY_EN, "ABC", "英語 QWERTY"),
-            Triple(KeyboardLayoutMode.NUMPAD, "123", "テンキー"),
-        ).forEach { (layout, title, sub) ->
-            val active = currentLayout == layout
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(if (active) colors.primaryContainer else Color.Transparent)
-                    .clickable { onSelectLayout(layout) }
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = title,
-                    color = if (active) colors.primaryAccent else colors.textPrimary,
-                    fontSize = 13.sp,
-                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                )
-                Text(
-                    text = sub,
-                    color = colors.textSecondary,
-                    fontSize = 10.sp,
-                )
-            }
-        }
-        HorizontalDivider(color = colors.divider, modifier = Modifier.padding(vertical = 2.dp))
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(onClick = onStartHeightAdjust)
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Height,
-                contentDescription = "高さ調整",
-                tint = colors.primaryAccent,
-                modifier = Modifier.size(15.dp),
-            )
-            Spacer(Modifier.width(8.dp))
-            Text("高さを調整", color = colors.primaryAccent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-        }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(onClick = onSwitchToNextIme)
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Language,
-                contentDescription = "IME切替",
-                tint = colors.textSecondary,
-                modifier = Modifier.size(15.dp),
-            )
-            Spacer(Modifier.width(8.dp))
-            Text("他のキーボード", color = colors.textSecondary, fontSize = 12.sp)
-        }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(onClick = onOpenSettings)
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Settings,
-                contentDescription = "設定",
-                tint = colors.textSecondary,
-                modifier = Modifier.size(15.dp),
-            )
-            Spacer(Modifier.width(8.dp))
-            Text("設定", color = colors.textSecondary, fontSize = 12.sp)
         }
     }
 }

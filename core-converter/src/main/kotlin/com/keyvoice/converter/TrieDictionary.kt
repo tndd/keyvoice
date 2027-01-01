@@ -4,6 +4,8 @@ import java.io.BufferedReader
 import java.io.InputStream
 import java.io.InputStreamReader
 import java.nio.charset.StandardCharsets
+import java.util.PriorityQueue
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * 簡易品詞クラス（Viterbi の接続コスト計算に使用）。
@@ -54,6 +56,9 @@ class TrieDictionary {
     internal class TrieNode {
         val children = HashMap<Char, TrieNode>(4)
         var entries: MutableList<DictEntry>? = null
+
+        /** この先にある語の最小コスト。予測の探索順に使う。 */
+        var bestCost = Int.MAX_VALUE / 2
     }
 
     internal val root = TrieNode()
@@ -64,10 +69,11 @@ class TrieDictionary {
     /** 基底かな（濁点・半濁点・小書き除去） -> 元の読み集合 */
     private val baseKanaIndex = HashMap<String, MutableSet<String>>(16384)
 
-    /** ユーザー学習データ: (reading, surface) -> 学習回数 */
     private val added = mutableSetOf<Pair<String, String>>()
     private val reverse = HashMap<String, MutableList<String>>()
-    private val userHistory = HashMap<Pair<String, String>, Int>()
+
+    /** ユーザー学習データ: (reading, surface) -> 学習回数。音声の候補作りなど別スレッドからも読む。 */
+    private val userHistory = ConcurrentHashMap<Pair<String, String>, Int>()
 
     var entryCount: Int = 0
         private set
@@ -76,8 +82,10 @@ class TrieDictionary {
         if (reading.isEmpty() || surface.isEmpty()) return
         var node = root
         for (ch in reading) {
+            node.bestCost = minOf(node.bestCost, cost)
             node = node.children.getOrPut(ch) { TrieNode() }
         }
+        node.bestCost = minOf(node.bestCost, cost)
         val list = node.entries ?: ArrayList<DictEntry>(2).also { node.entries = it }
         // 同一表記があれば低コストで更新
         val existingIdx = list.indexOfFirst { it.surface == surface }
@@ -166,31 +174,29 @@ class TrieDictionary {
             node = node.children[ch] ?: return emptyList()
         }
 
+        // よく使う語がある枝から先にたどる。短い順に見ると、長いがよく使う語が見つかる前に打ち切られる。
+        fun estimate(node: TrieNode, missing: Int) = node.bestCost + missing * PREDICT_LENGTH_COST
+        val queue = PriorityQueue<Triple<Int, TrieNode, Int>>(compareBy { it.first })
+        queue.add(Triple(estimate(node, 0), node, 0))
         val collected = ArrayList<DictEntry>()
-        val queue = ArrayDeque<TrieNode>()
-        queue.add(node)
         var visited = 0
-        val maxVisit = 250
-
-        while (queue.isNotEmpty() && visited < maxVisit) {
-            val cur = queue.removeFirst()
-            visited++
-            cur.entries?.let { entries ->
-                // 各ノードからは上位2件だけ拾って多様性を確保
-                val takeCount = if (cur === node) entries.size else minOf(2, entries.size)
-                for (k in 0 until takeCount) {
-                    collected.add(entries[k])
-                }
-            }
-            for (child in cur.children.values) {
-                queue.addLast(child)
-            }
+        while (queue.isNotEmpty() && visited++ < PREDICT_VISITS) {
+            val (_, current, missing) = queue.poll()
+            // 各ノードからは上位2件だけ拾って多様性を確保
+            current.entries?.let { collected += if (current === node) it else it.take(2) }
+            for (child in current.children.values) queue.add(Triple(estimate(child, missing + 1), child, missing + 1))
+        }
+        // 学習した語は、枝のコストに関わらず必ず比べる。
+        for ((key, _) in userHistory) {
+            if (key.first.startsWith(prefix)) exactMatch(key.first).firstOrNull { it.surface == key.second }?.let(collected::add)
         }
 
         return collected
             .sortedBy { entry ->
-                val lengthPenalty = (entry.reading.length - prefix.length) * 350
-                entry.cost + lengthPenalty - userBoost(entry.reading, entry.surface)
+                val boost = userBoost(entry.reading, entry.surface)
+                // 選んだことのある語は、長さで不利にしない。
+                val lengthPenalty = if (boost > 0) 0 else (entry.reading.length - prefix.length) * PREDICT_LENGTH_COST
+                entry.cost + lengthPenalty - boost
             }
             .distinctBy { it.surface }
             .take(limit)
@@ -259,6 +265,9 @@ class TrieDictionary {
     }
 
     companion object {
+        private const val PREDICT_VISITS = 250
+        private const val PREDICT_LENGTH_COST = 350
+
         fun loadBundled(): TrieDictionary {
             val dict = TrieDictionary()
             val stream = TrieDictionary::class.java.classLoader

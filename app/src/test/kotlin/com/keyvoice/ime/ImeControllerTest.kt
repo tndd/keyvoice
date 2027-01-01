@@ -106,6 +106,29 @@ class ImeControllerTest {
     }
 
     @Test
+    fun romajiCandidateFollowsDeletedKana() = runTest {
+        val controller = ImeController(converter = KanaKanjiConverter(TrieDictionary.loadBundled()), scope = this)
+        controller.editorBridge = FakeBridge()
+        controller.applySettings(KeyVoiceSettings())
+        controller.setLayoutMode(KeyboardLayoutMode.QWERTY_JP)
+        fun texts() = controller.uiState.value.candidates.map { it.text }
+
+        "kaki".forEach(controller::onQwertyChar)
+        controller.onBackspace()
+        "ku".forEach(controller::onQwertyChar)
+        assertEquals("かく", controller.uiState.value.composingKana)
+        assertTrue("kaku" in texts())
+
+        // 小書きだけを消すとローマ字とは対応しなくなるので、ローマ字の候補を出さない。
+        controller.discardComposition()
+        "sha".forEach(controller::onQwertyChar)
+        controller.onBackspace()
+        "ka".forEach(controller::onQwertyChar)
+        assertEquals("しか", controller.uiState.value.composingKana)
+        assertTrue(texts().toString(), texts().none { it.any { ch -> ch in 'a'..'z' } })
+    }
+
+    @Test
     fun committedBracketPairPutsCursorInside() = runTest {
         val bridge = FakeBridge()
         val controller = ImeController(converter = KanaKanjiConverter(TrieDictionary.loadBundled()), scope = this)
@@ -224,6 +247,29 @@ class ImeControllerTest {
     }
 
     @Test
+    fun agreedAiCandidateBecomesFirstUnlessUserIsChoosing() = runTest {
+        fun controller() = ImeController(
+            converter = KanaKanjiConverter(TrieDictionary.loadBundled()), scope = this,
+            zenzConvert = { reading, _ -> if (reading == "いえにはやくかえる") "家に早く帰る" else null },
+        ).also {
+            it.editorBridge = FakeBridge()
+            it.applySettings(KeyVoiceSettings())
+            it.updateCapabilities(asrReady = true, zenzReady = true)
+            "いえにはやくかえる".forEach(it::onFlickChar)
+        }
+        val waiting = controller()
+        advanceTimeBy(300)
+        assertEquals("家に早く帰る", waiting.uiState.value.candidates.first().text)
+
+        // 結果が届く前に候補を選び始めたら、並びを変えない。
+        val choosing = controller()
+        choosing.onSpace()
+        val before = choosing.uiState.value.candidates
+        advanceTimeBy(300)
+        assertEquals(before, choosing.uiState.value.candidates.take(before.size))
+    }
+
+    @Test
     fun longSentenceStaysEditableUntilManualCommit() = runTest {
         val converter = KanaKanjiConverter(TrieDictionary.loadBundled())
         val bridge = FakeBridge()
@@ -260,15 +306,18 @@ class ImeControllerTest {
         assertEquals("かんじ", bridge.composing)
         assertEquals(false, controller.uiState.value.isCandidateCycling)
 
-        // 1回目の Space で1位候補「漢字」をプレビュー（即確定しない）
+        val (first, second) = controller.uiState.value.candidates.map { it.text }
+        assertEquals(setOf("漢字", "感じ"), setOf(first, second))
+
+        // 1回目の Space で1位候補をプレビュー（即確定しない）
         controller.onSpace()
         assertEquals("", bridge.committed.toString())
-        assertEquals("漢字", bridge.composing)
+        assertEquals(first, bridge.composing)
         assertEquals(true, controller.uiState.value.isCandidateCycling)
 
-        // 2回目の Space で次候補「感じ」へサイクル
+        // 2回目の Space で次候補へサイクル
         controller.onSpace()
-        assertEquals("感じ", bridge.composing)
+        assertEquals(second, bridge.composing)
 
         // Backspace で変換サイクルを解除してひらがな読みへ戻す
         controller.onBackspace()
@@ -278,7 +327,7 @@ class ImeControllerTest {
         // もう一度 Space -> Enter で明示確定
         controller.onSpace()
         controller.onEnter()
-        assertEquals("漢字", bridge.committed.toString())
+        assertEquals(first, bridge.committed.toString())
     }
 
     @Test
