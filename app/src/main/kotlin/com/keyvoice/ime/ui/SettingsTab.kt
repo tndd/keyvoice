@@ -1,5 +1,7 @@
 package com.keyvoice.ime.ui
 
+import com.keyvoice.ime.KeyVoiceApp
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -182,6 +184,8 @@ fun SettingsTab(
                     checked = settings.autoComma,
                     onCheckedChange = { v -> onUpdate { it.copy(autoComma = v) } },
                 )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                GeminiNanoRow(settings.geminiNano) { v -> onUpdate { it.copy(geminiNano = v) } }
             }
         }
 
@@ -722,3 +726,24 @@ private fun DialAdjuster(label: String, value: Int, range: IntRange, unit: Strin
         onValueChangeFinished = { save(snapped()) },
     )
 }
+@Composable
+private fun GeminiNanoRow(checked: Boolean, onChange: (Boolean) -> Unit) {
+    val app = LocalContext.current.applicationContext as? KeyVoiceApp ?: return
+    var availability by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(checked) { availability = if (checked) app.nano.prepare() else null }
+    SwitchRow(
+        title = "Gemini Nano で全文の整形案を作る（試験的）",
+        subtitle = "対応端末のみ。使えない場合は端末内のモデルを使います。オンにすると、入力した文は送られませんが、" +
+            "端末情報と利用状況が Google に送られます",
+        checked = checked,
+        onCheckedChange = onChange,
+    )
+    if (checked) {
+        Text(
+            text = "${availability ?: "確認中…"}\nキーボードでの直近の結果: ${app.nano.lastResult.label}",
+            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
