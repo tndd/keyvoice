@@ -167,4 +167,12 @@ class SpeechTextPostProcessorTest {
         assertFalse(SpeechTextPostProcessor.preservesFacts("3時じゃなくて4時", "3時"))
         assertFalse(SpeechTextPostProcessor.preservesFacts("明日は行かない", "明日は行く"))
     }
+
+    @Test
+    fun rejectsAddedMorningOrAfternoon() {
+        // LFM が元の文にない「午後」を足したことがある。
+        assertEquals(null, SpeechTextPostProcessor.acceptSmartEdit("明日の会議は4時からです", "明日の会議は午後4時からです。"))
+        assertFalse(SpeechTextPostProcessor.preservesFacts("午前9時に集合", "9時に集合"))
+        assertTrue(SpeechTextPostProcessor.preservesFacts("ごご3時に集合", "午後3時に集合"))
+    }
 }

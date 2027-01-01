@@ -127,6 +127,8 @@ class SpeechTextPostProcessor(
                 .replace(Regex("(?<=[0-9])にち"), "日")
                 .replace(Regex("(?<=[0-9])えん"), "円")
                 .replace(Regex("(?<=[0-9])[ふぷ]ん"), "分")
+                .replace(Regex("ごぜん(?=[0-9])"), "午前")
+                .replace(Regex("ごご(?=[0-9])"), "午後")
             val text = normalize(source)
             val from = protectedPattern.findAll(text).toList()
             val to = protectedPattern.findAll(normalize(candidate)).map { it.value }.toList()
@@ -162,7 +164,7 @@ class SpeechTextPostProcessor(
         )
 
         private val protectedPattern = Regex(
-            """https?://[a-zA-Z0-9./?=%_&+#:~@-]+|`[^`]+`|[a-zA-Z_][a-zA-Z0-9_.:/@+-]*|[0-9]+(?:[.,:/-][0-9]+)*(?:時間|万円|[年月日時分秒円個人件倍回歳割%％])?|[〇零一二三四五六七八九十百千万億]+(?=[年月日時分秒円個人])|ない|ません|なかった|禁止|不要|不可"""
+            """https?://[a-zA-Z0-9./?=%_&+#:~@-]+|`[^`]+`|[a-zA-Z_][a-zA-Z0-9_.:/@+-]*|[0-9]+(?:[.,:/-][0-9]+)*(?:時間|万円|[年月日時分秒円個人件倍回歳割%％])?|[〇零一二三四五六七八九十百千万億]+(?=[年月日時分秒円個人])|午前|午後|ない|ません|なかった|禁止|不要|不可"""
         )
 
         fun acceptSmartEdit(source: String, candidate: String): String? {
