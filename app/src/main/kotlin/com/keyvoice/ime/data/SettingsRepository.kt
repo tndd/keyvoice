@@ -53,6 +53,7 @@ class SettingsRepository(
         val KEYBOARD_HEIGHT_PERCENT = intPreferencesKey("keyboard_height_percent")
         val START_IN_VOICE_MODE = booleanPreferencesKey("start_in_voice_mode")
         val HAPTIC_FEEDBACK = booleanPreferencesKey("haptic_feedback")
+        val AUTO_COMMA = booleanPreferencesKey("auto_comma")
         val GUIDE_DELAY_MS = intPreferencesKey("guideDelayMs")
         val REPEAT_DELAY_MS = intPreferencesKey("repeatDelayMs")
         val CLIP_MINUTES = intPreferencesKey("clipMinutes")
@@ -113,6 +114,7 @@ class SettingsRepository(
             keyboardHeightPercent = heightPercent,
             startInVoiceMode = prefs[Keys.START_IN_VOICE_MODE] ?: false,
             hapticFeedback = prefs[Keys.HAPTIC_FEEDBACK] ?: true,
+            autoComma = prefs[Keys.AUTO_COMMA] ?: true,
         )
     }
 
@@ -160,6 +162,7 @@ class SettingsRepository(
             prefs[Keys.KEYBOARD_HEIGHT] = updated.keyboardHeight.name
             prefs[Keys.START_IN_VOICE_MODE] = updated.startInVoiceMode
             prefs[Keys.HAPTIC_FEEDBACK] = updated.hapticFeedback
+            prefs[Keys.AUTO_COMMA] = updated.autoComma
         }
     }
 

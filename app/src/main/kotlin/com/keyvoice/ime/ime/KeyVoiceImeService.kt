@@ -125,8 +125,12 @@ class KeyVoiceImeService :
     private lateinit var edits: CorrectionSession
     private lateinit var voiceController: VoiceSessionController
     private lateinit var dictation: com.keyvoice.ai.asr.ContinuousDictation
-    /** 打鍵中の未確定文があるため、まだ入力していない認識結果。 */
-    private val pendingDictation = ArrayDeque<String>()
+    /** 打鍵中の未確定文があるため、まだ入力していない認識結果。入力する文と認識した文の組。 */
+    private val pendingDictation = ArrayDeque<Pair<String, String>>()
+    /** 読点を足している区切り。認識した順に入力する。 */
+    private var punctuation: kotlinx.coroutines.Job? = null
+    private var punctuating = 0
+    private var dictationGeneration = 0
     private var dictationStarting: kotlinx.coroutines.Job? = null
     /** 取り消した音声入力は、全文の整形案を作らない。 */
     private var dictationCancelled = false
@@ -137,11 +141,29 @@ class KeyVoiceImeService :
         while (pendingDictation.isNotEmpty() && !controller.uiState.value.hasComposing &&
             controller.uiState.value.dictationChunk?.isPanelOpen != true
         ) {
-            controller.onDictationText(pendingDictation.removeFirst())
+            val (text, raw) = pendingDictation.removeFirst()
+            controller.onDictationText(text, raw)
         }
-        if (dictationEnded && pendingDictation.isEmpty() && !controller.uiState.value.hasComposing) {
+        if (dictationEnded && punctuating == 0 && pendingDictation.isEmpty() && !controller.uiState.value.hasComposing) {
             dictationEnded = false
             controller.finishDictationSession()
+        }
+    }
+
+    private fun receiveDictation(raw: String) {
+        if (controller.uiState.value.isPasswordField) return
+        val generation = dictationGeneration
+        val previous = punctuation
+        punctuating++
+        punctuation = serviceScope.launch {
+            previous?.join()
+            val waiting = pendingDictation.joinToString("") { it.first }
+            val text = app.autoCommas(raw, edits.context("", "").before + waiting)
+            // 待つ間に取り消された分は入力しない。
+            if (generation != dictationGeneration) return@launch
+            punctuating--
+            pendingDictation.addLast(text to raw)
+            flushDictation()
         }
     }
 
@@ -167,6 +189,8 @@ class KeyVoiceImeService :
         dictationEnded = false
         dictationStarting?.cancel()
         dictation.cancel()
+        dictationGeneration++
+        punctuating = 0
         pendingDictation.clear()
     }
 
@@ -227,12 +251,7 @@ class KeyVoiceImeService :
         }
         dictation = app.dictation(
             onActive = controller::setDictating,
-            onText = { text ->
-                if (!controller.uiState.value.isPasswordField) {
-                    pendingDictation.addLast(text)
-                    flushDictation()
-                }
-            },
+            onText = ::receiveDictation,
             onMessage = ::toast,
             // 認識器は通常の音声入力と同じ保持時間で解放する。
             onFinished = {
@@ -285,14 +304,18 @@ class KeyVoiceImeService :
                         voiceController.resetToIdle()
                         return@collect
                     }
+                    val spoken = if (voiceState.wasPolished) voiceState.rawText
+                    else app.autoCommas(voiceState.rawText, edits.context("", "").before)
+                    // 読点を足す間に入力欄が変わった場合は、取り消された認識として扱う。
+                    if (voiceController.state.value !== voiceState) return@collect
                     controller.onVoiceInstantCommitted(
-                        rawText = voiceState.rawText,
-                        polishedText = voiceState.polishedText,
+                        rawText = spoken,
+                        polishedText = voiceState.polishedText.takeUnless { it == voiceState.rawText },
                         alreadyPolished = voiceState.wasPolished,
                         statusMessage = voiceState.status,
                     )
                     edits.openVoice(
-                        if (voiceState.wasPolished) voiceState.polishedText else voiceState.rawText,
+                        if (voiceState.wasPolished) voiceState.polishedText else spoken,
                         voiceState.alternative,
                     )
                     voiceController.resetToIdle()

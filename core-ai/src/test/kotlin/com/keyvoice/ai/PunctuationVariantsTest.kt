@@ -35,4 +35,16 @@ class PunctuationVariantsTest {
             PunctuationVariants.combine(text, gains, 5).map { it.text },
         )
     }
+
+    @Test
+    fun insertsOnlyConfidentCommasWithSpacing() {
+        val text = "今日は雨なので傘を持って行きます"
+        fun at(position: Int, gain: Float) = PunctuationVariants.Edit(position, 0, "、") to gain
+        assertEquals(
+            "今日は雨なので、傘を持って行きます",
+            PunctuationVariants.insertConfident(text, listOf(at(7, 3f), at(9, 2f), at(3, 0.5f), at(1, 5f))),
+        )
+        // 削除の案や、今ある読点の近くは対象にしない。
+        assertEquals("はい、そうです", PunctuationVariants.insertConfident("はい、そうです", listOf(at(5, 4f))))
+    }
 }

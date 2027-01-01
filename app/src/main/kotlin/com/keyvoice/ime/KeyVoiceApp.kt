@@ -25,6 +25,8 @@ import com.keyvoice.ime.data.SettingsRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -40,6 +42,10 @@ import com.keyvoice.converter.JapaneseReader
  * アプリ全体（MainActivity と KeyVoiceImeService）で変換エンジン・AIエンジン・設定を共有する。
  */
 class KeyVoiceApp : Application() {
+
+    private companion object {
+        const val AUTO_COMMA_TIMEOUT_MS = 2000L
+    }
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -127,14 +133,30 @@ class KeyVoiceApp : Application() {
     /** 読点の位置だけを変えた候補。変えた箇所を含む文だけを比べ、長い文でも待たせない。 */
     private suspend fun punctuationVariants(raw: String, before: String): List<ScoredText> {
         val edits = PunctuationVariants.edits(raw, japaneseReader.commaPositions(raw))
-        val gains = edits.groupBy { PunctuationVariants.window(raw, it) }.flatMap { (range, group) ->
+        return PunctuationVariants.combine(raw, editGains(raw, before, edits), max = 5)
+    }
+
+    /** 変更ごとの自然さの増減。 */
+    private suspend fun editGains(raw: String, before: String, edits: List<PunctuationVariants.Edit>) =
+        edits.groupBy { PunctuationVariants.window(raw, it) }.flatMap { (range, group) ->
             val sentence = raw.substring(range)
             val changed = group.map { it.copy(at = it.at - range.first).applyTo(sentence) }
             val scores = llmEngine.scoreTexts(before + raw.take(range.first), listOf(sentence) + changed)
             val base = scores.first() ?: return@flatMap emptyList()
             group.zip(scores.drop(1)).mapNotNull { (edit, score) -> score?.let { edit to it - base } }
         }
-        return PunctuationVariants.combine(raw, gains, max = 5)
+
+    /** 認識した文に、自信がある読点だけを足す。待たせすぎる場合や失敗した場合は、そのまま返す。 */
+    internal suspend fun autoCommas(raw: String, before: String): String {
+        if (!settingsRepository.settingsFlow.first().autoComma || !llmEngine.isZenzAvailable()) return raw
+        val result = appScope.async {
+            runCatching {
+                val inserts = PunctuationVariants.edits(raw, japaneseReader.commaPositions(raw)).filter { it.remove == 0 }
+                PunctuationVariants.insertConfident(raw, editGains(raw, before, inserts))
+            }.getOrDefault(raw)
+        }
+        // 打ち切っても、推論は裏で最後まで進む。
+        return withTimeoutOrNull(AUTO_COMMA_TIMEOUT_MS) { result.await() } ?: raw
     }
 
     // 変換モデルがない場合は辞書の同音語を示す。AIの出力は候補番号に限定する。

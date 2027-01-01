@@ -105,6 +105,8 @@ data class KeyVoiceSettings(
     val keyboardHeightPercent: Int = KeyboardHeightLevel.DEFAULT_PERCENT,
     val startInVoiceMode: Boolean = false,
     val hapticFeedback: Boolean = true,
+    /** 音声認識の結果に、自信がある読点を足してから入力する。 */
+    val autoComma: Boolean = true,
 ) {
     val keyboardHeightScale: Float
         get() = KeyboardHeightLevel.clampPercent(keyboardHeightPercent) / 100f
