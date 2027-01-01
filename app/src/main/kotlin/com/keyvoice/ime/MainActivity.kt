@@ -1,5 +1,6 @@
 package com.keyvoice.ime
 
+import androidx.compose.runtime.saveable.rememberSaveable
 import android.Manifest
 import android.content.Context
 import android.content.Intent
@@ -117,6 +118,24 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val windowFocusTick = MutableStateFlow(0)
+    /** キーボードから指定されたタブ。表示したら null に戻す。 */
+    private val requestedTab = MutableStateFlow<Int?>(null)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        requestTab(intent)
+    }
+
+    private fun requestTab(intent: Intent) {
+        requestedTab.value = intent.getIntExtra(EXTRA_TAB, -1).takeIf { it in TAB_HOME..TAB_SETTINGS } ?: return
+    }
+
+    companion object {
+        const val EXTRA_TAB = "com.keyvoice.ime.TAB"
+        const val TAB_HOME = 0
+        const val TAB_MODELS = 1
+        const val TAB_SETTINGS = 2
+    }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
@@ -128,6 +147,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val app = application as KeyVoiceApp
+        // 画面回転などの作り直しでは、利用者が選んだタブを優先する。
+        if (savedInstanceState == null) requestTab(intent)
         setContent {
             val darkTheme = isSystemInDarkTheme()
             val colorScheme = if (darkTheme) KeyVoiceBrandDarkScheme else KeyVoiceBrandLightScheme
@@ -146,9 +167,10 @@ class MainActivity : ComponentActivity() {
                 }
             }
             val focusTick by windowFocusTick.collectAsState()
+            val tab by requestedTab.collectAsState()
             CompositionLocalProvider(LocalAppExtraColors provides extraColors) {
                 MaterialTheme(colorScheme = colorScheme) {
-                    KeyVoiceMainScreen(app = app, focusTick = focusTick)
+                    KeyVoiceMainScreen(app, focusTick, tab) { requestedTab.value = null }
                 }
             }
         }
@@ -157,12 +179,23 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun KeyVoiceMainScreen(app: KeyVoiceApp, focusTick: Int) {
+private fun KeyVoiceMainScreen(
+    app: KeyVoiceApp,
+    focusTick: Int,
+    requestedTab: Int?,
+    onTabShown: () -> Unit,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    var selectedTab by remember { mutableIntStateOf(0) }
+    var selectedTab by rememberSaveable { mutableIntStateOf(MainActivity.TAB_HOME) }
+    LaunchedEffect(requestedTab) {
+        if (requestedTab != null) {
+            selectedTab = requestedTab
+            onTabShown()
+        }
+    }
     var showFullSizeHeightAdjuster by remember { mutableStateOf(false) }
     val settings by app.settingsRepository.settingsFlow.collectAsState(initial = KeyVoiceSettings())
     val modelStates by app.modelManager.states.collectAsState()

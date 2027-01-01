@@ -19,6 +19,9 @@ enum class KeyboardLayoutMode(val label: String) {
     QWERTY_EN("ABC"),
     NUMPAD("123"),
     SYMBOLS("記号"),
+    ;
+
+    val isKana get() = this == FLICK_12KEY || this == QWERTY_JP
 }
 
 enum class KeyboardHeightLevel(val percent: Int, val label: String) {

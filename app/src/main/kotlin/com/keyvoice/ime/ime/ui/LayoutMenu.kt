@@ -59,6 +59,7 @@ internal fun QuickLayoutMenuPopover(
     ) {
         listOf(
             Triple(KeyboardLayoutMode.FLICK_12KEY, "かな", "12キー"),
+            Triple(KeyboardLayoutMode.QWERTY_JP, "ローマ字", "日本語 QWERTY"),
             Triple(KeyboardLayoutMode.QWERTY_EN, "ABC", "英語 QWERTY"),
             Triple(KeyboardLayoutMode.NUMPAD, "123", "テンキー"),
         ).forEach { (layout, title, sub) ->

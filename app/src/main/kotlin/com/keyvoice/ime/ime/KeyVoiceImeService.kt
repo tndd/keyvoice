@@ -547,12 +547,9 @@ class KeyVoiceImeService :
                             performHaptic()
                             switchToNextImeSafe()
                         },
-                        onOpenSettings = {
-                            val intent = Intent(this@KeyVoiceImeService, MainActivity::class.java).apply {
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            }
-                            startActivity(intent)
-                        },
+                        onOpenSettings = { openApp(MainActivity.TAB_SETTINGS) },
+                        onOpenModels = { openApp(MainActivity.TAB_MODELS) },
+                        panelBack = panelBack,
                         onUpdateKeyboardHeightPercent = { percent ->
                             val clamped = com.keyvoice.ime.data.KeyboardHeightLevel.clampPercent(percent)
                             val nearestPreset = com.keyvoice.ime.data.KeyboardHeightLevel.entries
@@ -573,6 +570,37 @@ class KeyVoiceImeService :
         }
     }
 
+    private val panelBack = com.keyvoice.ime.ime.ui.PanelBack()
+    private var backClosedPanel = false
+
+    /** 開いているパネルがあれば、戻る操作ではそれだけを閉じる。 */
+    override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent?): Boolean {
+        if (keyCode == android.view.KeyEvent.KEYCODE_BACK) {
+            val close = panelBack.close?.takeIf { isInputViewShown }
+            backClosedPanel = close != null
+            if (close != null) {
+                close()
+                return true
+            }
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: android.view.KeyEvent?): Boolean {
+        if (keyCode == android.view.KeyEvent.KEYCODE_BACK && backClosedPanel) {
+            backClosedPanel = false
+            return true
+        }
+        return super.onKeyUp(keyCode, event)
+    }
+
+    /** アプリが既に開いていても、指定したタブを表示する。 */
+    private fun openApp(tab: Int) {
+        startActivity(Intent(this, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            .putExtra(MainActivity.EXTRA_TAB, tab))
+    }
+
     private var anchor: android.view.inputmethod.CursorAnchorInfo? = null
 
     override fun onUpdateCursorAnchorInfo(info: android.view.inputmethod.CursorAnchorInfo?) {
@@ -590,6 +618,7 @@ class KeyVoiceImeService :
         clips.prune()
         scheduleExpiry()
         refreshCapabilitiesAndScreen()
+        controller.setEnterKey(enterKey(info?.imeOptions ?: 0))
 
         val inputType = info?.inputType ?: 0
         val variation = inputType and InputType.TYPE_MASK_VARIATION
