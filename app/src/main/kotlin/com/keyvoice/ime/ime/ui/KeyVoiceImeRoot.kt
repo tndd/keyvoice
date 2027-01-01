@@ -173,6 +173,7 @@ fun KeyVoiceImeRoot(
                 HorizontalDivider(color = colors.divider, thickness = 1.dp)
 
                 val toolbarActions = ToolbarActions(
+                    menu = { showClips = false; showEmoji = false; showMenu = true },
                     undo = undo,
                     redo = redo,
                     clipboard = { pruneClips(); showEmoji = false; showMenu = false; showClips = true },
@@ -263,7 +264,6 @@ fun KeyVoiceImeRoot(
                             IdleTopStrip(
                                 state, clips,
                                 quickClip = quickClip, paste = paste, dismissQuick = dismissQuick,
-                                openMenu = { showClips = false; showEmoji = false; showMenu = true },
                                 actions = toolbarActions,
                             )
                         }

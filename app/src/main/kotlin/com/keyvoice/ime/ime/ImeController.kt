@@ -187,7 +187,6 @@ class ImeController(
                 wideLayoutMode = settings.wideLayout,
                 landscapeKeysLeft = settings.landscapeKeysLeft,
                 toolbar = settings.toolbar,
-                showMenuButton = settings.showMenuButton,
                 flickDistanceDp = settings.flickDistanceDp,
                 dialDiameter = settings.dialDiameter,
                 dialOpacity = settings.dialOpacity,

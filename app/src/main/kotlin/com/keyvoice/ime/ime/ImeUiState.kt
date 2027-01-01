@@ -45,7 +45,6 @@ data class ImeUiState(
     val inputSession: Int = 0,
     val landscapeKeysLeft: Boolean = false,
     val toolbar: List<com.keyvoice.ime.data.ToolbarItem> = com.keyvoice.ime.data.ToolbarItem.entries,
-    val showMenuButton: Boolean = true,
     val dictationChunk: DictationChunk? = null,
     val isDictating: Boolean = false,
     val dialDistance: Int = 100,
