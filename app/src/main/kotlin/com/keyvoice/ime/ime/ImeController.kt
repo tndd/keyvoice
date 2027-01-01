@@ -35,7 +35,8 @@ interface ImeEditorBridge {
     fun matchesLast(text: String) = getPrecedingContext(text.length) == text
     fun forgetLast() {}
     fun recordDeletion(restore: () -> Unit) {}
-    fun undoEditor() {}
+    /** 直前の変更を取り消せたら true。 */
+    fun undoEditor(): Boolean = false
     fun redoEditor() {}
     fun recordUndoneComposition(restore: () -> Unit) {}
     fun commitText(text: String)
@@ -97,10 +98,20 @@ class ImeController(
     /** 未確定中は塊ごと、確定後は直近の変更を取り消す。 */
     fun undo() {
         if (_uiState.value.isPasswordField) return
+        val commit = lastCommit?.takeIf {
+            !_uiState.value.hasComposing && restore?.swipe == false && editorBridge?.matchesLast(it.text) == true
+        }
+        val wasLearned = learned
         invalidateRecent()
         beforeDeletion = null
         if (!_uiState.value.hasComposing) {
-            editorBridge?.undoEditor()
+            if (editorBridge?.undoEditor() != true || commit == null) return
+            // 変換を確定した直後は、確定する前の未確定文へ戻す。
+            if (wasLearned != null) {
+                converter.dictionary.undoLearning(wasLearned.reading, wasLearned.text)
+                scope.launch { onPersistHistory() }
+            }
+            restoreComposition(commit.before)
             return
         }
         val saved = savedComposition()
@@ -137,6 +148,9 @@ class ImeController(
         render(_uiState.value.displayComposing)
     }
     private var restore: Segment? = null
+    /** 直前に変換を確定した本文 [text] と、確定する前の未確定文。 */
+    private class LastCommit(val text: String, val before: Pair<CompositionSession, ImeUiState>)
+    private var lastCommit: LastCommit? = null
     private var learned: Segment? = null
     private var englishWord = ""
     private fun render(active: String) {
@@ -161,6 +175,7 @@ class ImeController(
     fun invalidateRecent() {
         dismissDictationChunk()
         restore = null
+        lastCommit = null
         learned = null
         englishWord = ""
         session.immediateSwipe = false
@@ -180,12 +195,14 @@ class ImeController(
 
     fun applySettings(settings: KeyVoiceSettings) {
         val panelChanged = currentSettings.screen != settings.screen
+        val kanaLayout = settings.defaultLayout.takeIf { it.isKana && it != currentSettings.defaultLayout }
         currentSettings = settings
         _uiState.update { state ->
             state.copy(
                 layoutMode = if (panelChanged && settings.separateScreens && !state.hasComposing &&
                     !state.isPasswordField && state.layoutMode != KeyboardLayoutMode.NUMPAD
                 ) settings.defaultLayout else state.layoutMode,
+                kanaLayout = kanaLayout ?: state.kanaLayout,
                 wideLayoutMode = settings.wideLayout,
                 landscapeKeysLeft = settings.landscapeKeysLeft,
                 toolbar = settings.toolbar,
@@ -256,6 +273,7 @@ class ImeController(
             it.copy(
                 inputMode = initialMode,
                 layoutMode = initialLayout,
+                kanaLayout = currentSettings.defaultLayout.takeIf(KeyboardLayoutMode::isKana) ?: it.kanaLayout,
                 inputSession = it.inputSession + 1,
                 allowLearning = allowLearning && !isPassword,
                 isPasswordField = isPassword,
@@ -280,19 +298,15 @@ class ImeController(
         if (state.hasComposing && layout == KeyboardLayoutMode.QWERTY_EN) {
             commitCurrentComposing(explicitCommit = false)
         }
-        _uiState.update { it.copy(layoutMode = layout, inputMode = InputMode.KEYBOARD) }
+        _uiState.update {
+            it.copy(layoutMode = layout, inputMode = InputMode.KEYBOARD,
+                kanaLayout = if (layout.isKana) layout else it.kanaLayout)
+        }
     }
 
     fun cycleLayoutMode() {
-        val next = when (_uiState.value.layoutMode) {
-            KeyboardLayoutMode.FLICK_12KEY -> KeyboardLayoutMode.QWERTY_EN
-            KeyboardLayoutMode.QWERTY_EN -> KeyboardLayoutMode.FLICK_12KEY
-            KeyboardLayoutMode.QWERTY_JP -> KeyboardLayoutMode.QWERTY_EN
-            KeyboardLayoutMode.NUMPAD,
-            KeyboardLayoutMode.SYMBOLS,
-            -> KeyboardLayoutMode.FLICK_12KEY
-        }
-        setLayoutMode(next)
+        val state = _uiState.value
+        setLayoutMode(if (state.layoutMode.isKana) KeyboardLayoutMode.QWERTY_EN else state.kanaLayout)
     }
 
     fun finishCompositionForEdit() {
@@ -316,6 +330,10 @@ class ImeController(
         freeze(_uiState.value.displayComposing)
         session.move(offset)
         render("")
+    }
+
+    fun setEnterKey(key: EnterKey) {
+        _uiState.update { it.copy(enterKey = key) }
     }
 
     fun toggleShift() {
@@ -588,7 +606,8 @@ class ImeController(
 
     fun onBackspace(ordinary: Boolean = false) {
         if (ordinary) invalidateRecent()
-        val recent = restore
+        // 変換した語の確定後は1文字だけ消す。確定前へは「元に戻す」で戻れる。
+        val recent = restore?.takeIf { it.swipe }
         restore = null
         if (recent != null && editorBridge?.matchesLast(recent.text) == true) {
             if (learned == recent) {
@@ -598,10 +617,6 @@ class ImeController(
             learned = null
             editorBridge?.forgetLast()
             editorBridge?.replacePrecedingText(recent.text.length, "")
-            if (!recent.swipe) {
-                updateComposingAndConvert(recent.reading, "", "")
-                revertLiveToHiragana()
-            }
             return
         }
         val state = _uiState.value
@@ -839,6 +854,7 @@ class ImeController(
     }
 
     private fun commitSegment(active: Segment, learn: Boolean) {
+        val before = savedComposition()
         val full = session.text(active.text)
         val afterCursor = session.suffix.length
         if (full.isNotEmpty()) {
@@ -848,6 +864,7 @@ class ImeController(
             val tail = if (active.text.isEmpty()) session.previous else active
             restore = tail?.takeIf { session.suffix.isEmpty() && !_uiState.value.isPasswordField &&
                 (it.swipe || it.reading.isNotEmpty() && it.text != it.reading) }
+            lastCommit = if (restore != null) LastCommit(full, before) else null
             learned = null
             if (learn && active.reading.length >= 2 && active.text != active.reading) {
                 learned = active
