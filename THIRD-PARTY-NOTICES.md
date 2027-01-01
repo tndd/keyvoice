@@ -10,7 +10,7 @@ KeyVoice は以下のオープンソースソフトウェアおよびモデル�
 - **AndroidX / Jetpack Compose / Material 3** (Apache-2.0)
 
 ## 辞書・AIモデル（ランタイムダウンロードまたは内蔵基礎辞書）
-- **Mozc OSS Dictionary** (BSD-3-Clause / IPAdic 等): https://github.com/google/mozc
+- **Mozc OSS Dictionary / 接続コスト表** (BSD-3-Clause、辞書は IPAdic (NAIST)・ICOT・沖縄辞書の条件を含む): https://github.com/google/mozc 。基礎辞書 `base_dict.tsv`、文節変換用の `lattice.bin` と `connection.bin` に変換して APK に同梱し、表示を assets/licenses/mozc.txt に収録。
 - **Moonshine Base JA (quantized)** (Moonshine Community License / 非商用): https://huggingface.co/csukuangfj2/sherpa-onnx-moonshine-base-ja-quantized-2026-02-27
 - **Silero VAD** (MIT): https://github.com/snakers4/silero-vad
 - **zenz-v3.1-xsmall-gguf** (CC-BY-SA-4.0 / Miwa-Keita): https://huggingface.co/Miwa-Keita/zenz-v3.1-xsmall-gguf 。無改変で APK に同梱し、表示を assets/licenses/zenz.txt に収録。
