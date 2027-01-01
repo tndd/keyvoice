@@ -147,7 +147,7 @@ internal class SelectionReconverter(
                 if (latest?.selectedText != active.selectedText || latest.leftContext != active.leftContext || latest.rightContext != active.rightContext) {
                     cur
                 } else {
-                    val merged = converter.mergeExternalCandidates(latest.candidates, llmCandidates, maxCandidates = 12)
+                    val merged = converter.mergeExternalCandidates(latest.candidates, llmCandidates)
                     cur.copy(
                         selectionReconvert = latest.copy(
                             candidates = merged,

@@ -37,15 +37,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-
-private val categories = listOf(
-    Triple("😀", "顔", "😀 😃 😄 😁 😆 😅 🤣 😂 🙂 🙃 😉 😊 😇 🥰 😍 🤩 😘 😗 😚 😙 🥲 😋 😛 😜 🤪 😝 🤑 🤗 🤭 🤫 🤔 🤐 🤨 😐 😑 😶 😏 😒 🙄 😬 🤥 😌 😔 😪 🤤 😴 😷 🤒 🤕 🤢 🤮 🤧 🥵 🥶 🥴 😵 🤯 🤠 🥳 🥸 😎 🤓 🧐 😕 😟 🙁 😮 😯 😲 😳 🥺 😦 😧 😨 😰 😥 😢 😭 😱 😖 😣 😞 😓 😩 😫 🥱 😤 😡 😠 🤬 😈 👿 💀 💩 🤡 👻 👽 🤖"),
-    Triple("👍", "手と人", "👍 👎 👌 🤌 🤏 ✌️ 🤞 🤟 🤘 🤙 👈 👉 👆 👇 ☝️ ✋ 🤚 🖐️ 🖖 👋 🤝 🙏 👏 🙌 👐 🤲 💪 ✊ 👊 🤛 🤜 ✍️ 💅 🤳 👀 👁️ 👅 👄 🧠 🙇 🙋 🙆 🙅 🤷 🤦 💁 🙎 🙍 🧘 🏃 🚶 👶 🧒 👦 👧 🧑 👨 👩 🧓 👴 👵"),
-    Triple("❤️", "記号", "❤️ 🧡 💛 💚 💙 💜 🖤 🤍 🤎 💔 ❣️ 💕 💞 💓 💗 💖 💘 💝 💯 💢 💥 💫 💦 💨 💬 💭 💤 ✨ ⭐ 🌟 🔥 🎉 🎊 ✅ ☑️ ✔️ ❌ ⭕ ❗ ❓ ‼️ ⁉️ ⚠️ 🚫 🔴 🟠 🟡 🟢 🔵 🟣 ⚫ ⚪ ➡️ ⬅️ ⬆️ ⬇️ 🔄 🆗 🆕 🈁 🉐 ㊗️ ㊙️ 🎵 🎶"),
-    Triple("🐶", "自然", "🐶 🐱 🐭 🐹 🐰 🦊 🐻 🐼 🐨 🐯 🦁 🐮 🐷 🐸 🐵 🙈 🙉 🙊 🐔 🐧 🐦 🐤 🦆 🦅 🦉 🐺 🐗 🐴 🦄 🐝 🐛 🦋 🐌 🐞 🐢 🐍 🐙 🦑 🦀 🐠 🐟 🐬 🐳 🐋 🦈 🌸 💐 🌷 🌹 🌺 🌻 🌼 🌱 🌿 ☘️ 🍀 🍁 🍂 🍃 🌵 🌴 🌲 🌳 🌞 🌝 🌙 🌈 ☀️ ⛅ ☁️ 🌧️ ⛈️ ❄️ ⛄ 🌊"),
-    Triple("🍣", "食べ物", "🍎 🍐 🍊 🍋 🍌 🍉 🍇 🍓 🫐 🍈 🍒 🍑 🥭 🍍 🥥 🥝 🍅 🍆 🥑 🥦 🥒 🌽 🥕 🧄 🧅 🥔 🍠 🥐 🍞 🥖 🧀 🥚 🍳 🥞 🥓 🥩 🍗 🍖 🌭 🍔 🍟 🍕 🥪 🌮 🌯 🥗 🍝 🍜 🍲 🍛 🍣 🍱 🥟 🍤 🍙 🍚 🍘 🍥 🍢 🍡 🍧 🍨 🍦 🥧 🧁 🍰 🎂 🍮 🍭 🍬 🍫 🍿 🍩 🍪 ☕ 🍵 🍶 🍺 🍻 🥂 🍷 🥃 🍸 🥤"),
-    Triple("🚗", "活動と物", "⚽ 🏀 🏈 ⚾ 🎾 🏐 🏓 🏸 🥊 🎣 🎽 🎿 🏆 🥇 🥈 🥉 🎮 🎲 🎯 🎳 🎨 🎬 🎤 🎧 🎸 🎹 🚗 🚕 🚙 🚌 🚓 🚑 🚒 🚚 🚲 🛵 🏍️ 🚄 🚅 🚆 🚇 🚉 ✈️ 🚀 🚢 ⛵ 🏠 🏢 🏥 🏫 🏪 🗼 ⛩️ 🗻 📱 💻 ⌨️ 🖥️ 🖨️ 📷 📹 📺 📻 ⏰ ⌚ 📅 📌 📎 ✂️ 📝 ✏️ 📚 📖 💰 💳 💴 📧 📩 📦 🔑 🔒 💡 🔋 🔌 🎁 🎈 👓 👔 👕 👖 👗 👟 👜 🎒 ☂️"),
-)
+import com.keyvoice.converter.EmojiCatalog
 
 private const val PREFS = "keyvoice_emoji"
 private const val RECENT = "recent"
@@ -69,7 +61,7 @@ fun EmojiPanel(onPick: (String) -> Unit, onBackspace: () -> Unit, onClose: () ->
     var selected by remember { mutableStateOf(if (recent.isEmpty()) 0 else -1) }
     val items = remember(selected) {
         val paint = Paint()
-        if (selected < 0) recent else categories[selected].third.split(' ').filter(paint::hasGlyph)
+        if (selected < 0) recent else EmojiCatalog.categories[selected].third.split(' ').filter(paint::hasGlyph)
     }
     Column(modifier.background(colors.background).pointerInput(Unit) { detectTapGestures {} }) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically,
@@ -78,7 +70,7 @@ fun EmojiPanel(onPick: (String) -> Unit, onBackspace: () -> Unit, onClose: () ->
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, "キーボードに戻る", Modifier.size(20.dp), tint = colors.textPrimary)
             }
             Tab("🕘", "最近使った絵文字", selected < 0) { selected = -1 }
-            categories.forEachIndexed { index, (icon, label, _) ->
+            EmojiCatalog.categories.forEachIndexed { index, (icon, label, _) ->
                 Tab(icon, label, selected == index) { selected = index }
             }
             Box(Modifier.size(38.dp).clip(CircleShape).clickable(onClick = onBackspace), contentAlignment = Alignment.Center) {
