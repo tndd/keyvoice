@@ -177,11 +177,9 @@ class VoiceSessionController(
     }
 
     private suspend fun capture(config: RecognitionPlan, signal: AtomicBoolean, saved: MutableList<FloatArray>?, onRecorded: () -> Unit, onAlternate: (String) -> Unit) = coroutineScope {
-        val loaded = CompletableDeferred<Unit>()
         // 最大60秒（約3.84 MB）。推論が遅くても録音側をブロックせず、停止後に残りを処理する。
         val chunks = Channel<FloatArray>(Channel.UNLIMITED)
         launch(Dispatchers.IO) {
-            loaded.await()
             try {
                 record(signal, chunks, saved)
                 onRecorded()
@@ -191,7 +189,7 @@ class VoiceSessionController(
                 chunks.close()
             }
         }
-        asrEngine.recognize(config, chunks, onLoaded = { loaded.complete(Unit) }) { text ->
+        asrEngine.recognize(config, chunks) { text ->
             onAlternate(text)
             _state.update { old ->
                 if (signal === stop && old is VoiceSessionState.Listening) old.copy(partialText = text) else old

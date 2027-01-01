@@ -131,7 +131,6 @@ class KeyVoiceImeService :
     private var punctuation: kotlinx.coroutines.Job? = null
     private var punctuating = 0
     private var dictationGeneration = 0
-    private var dictationStarting: kotlinx.coroutines.Job? = null
     /** 取り消した音声入力は、全文の整形案を作らない。 */
     private var dictationCancelled = false
     /** 話し終えて、残りの区切りを入力したら全文の整形案を作る。 */
@@ -169,25 +168,18 @@ class KeyVoiceImeService :
 
     private fun toggleDictation() {
         if (dictation.isActive) return dictation.stop()
-        if (controller.uiState.value.isPasswordField || dictationStarting?.isActive == true) return
+        if (controller.uiState.value.isPasswordField) return
         voiceController.cancelSession()
         edits.clear()
-        dictationStarting = serviceScope.launch {
-            val model = app.dictationModel()
-            if (model == null) toast("モデル管理から TinyASR などの音声認識モデルを導入してください")
-            else {
-                dictationCancelled = false
-                dictationEnded = false
-                controller.startDictationSession()
-                dictation.start(model)
-            }
-        }
+        dictationCancelled = false
+        dictationEnded = false
+        controller.startDictationSession()
+        dictation.start(app::dictationModel)
     }
 
     private fun cancelDictation() {
         dictationCancelled = true
         dictationEnded = false
-        dictationStarting?.cancel()
         dictation.cancel()
         dictationGeneration++
         punctuating = 0

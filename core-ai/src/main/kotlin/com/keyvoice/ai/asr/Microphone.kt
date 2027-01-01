@@ -4,6 +4,8 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -14,14 +16,23 @@ object MicrophoneTestSource {
     var source: (suspend (AtomicBoolean, suspend (FloatArray) -> Unit) -> Unit)? = null
 }
 
+// 停止直後の再開時も、前の AudioRecord を解放してから次を開く。
+private val microphoneLock = Mutex()
+
 /** 16kHz モノラルで、[stop] が立つか [maxSamples] に達するまで録音する。権限は呼び出し側で確認する。 */
 @Suppress("MissingPermission")
 internal suspend fun readMicrophone(
     stop: AtomicBoolean,
     maxSamples: Long,
+    onStarted: () -> Unit = {},
     onChunk: suspend (FloatArray) -> Unit,
-) {
-    MicrophoneTestSource.source?.let { return it(stop, onChunk) }
+) = microphoneLock.withLock {
+    currentCoroutineContext().ensureActive()
+    if (stop.get()) return@withLock
+    MicrophoneTestSource.source?.let {
+        onStarted()
+        return@withLock it(stop, onChunk)
+    }
     val rate = 16000
     val format = AudioFormat.ENCODING_PCM_16BIT
     val mono = AudioFormat.CHANNEL_IN_MONO
@@ -32,6 +43,7 @@ internal suspend fun readMicrophone(
         check(recorder.state == AudioRecord.STATE_INITIALIZED) { "マイクの初期化に失敗しました" }
         recorder.startRecording()
         check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "録音を開始できません" }
+        onStarted()
         val buffer = ShortArray(512)
         var count = 0L
         while (!stop.get() && count < maxSamples) {

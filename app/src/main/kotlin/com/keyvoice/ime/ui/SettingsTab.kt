@@ -1,14 +1,11 @@
 package com.keyvoice.ime.ui
 
-import com.keyvoice.ime.KeyVoiceApp
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -31,7 +28,6 @@ import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.automirrored.rounded.KeyboardReturn
 import androidx.compose.material.icons.rounded.ArrowLeft
 import androidx.compose.material.icons.rounded.ArrowRight
-import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.OpenInFull
@@ -48,7 +44,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -56,7 +51,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -185,7 +179,19 @@ fun SettingsTab(
                     onCheckedChange = { v -> onUpdate { it.copy(autoComma = v) } },
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                GeminiNanoRow(settings.geminiNano) { v -> onUpdate { it.copy(geminiNano = v) } }
+                SwitchRow(
+                    title = "誤変換の可能性がある箇所を示す",
+                    subtitle = "連続入力の区切りごとに zenz で同音の別表記を調べます",
+                    checked = settings.detectSuspects,
+                    onCheckedChange = { v -> onUpdate { it.copy(detectSuspects = v) } },
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                SwitchRow(
+                    title = "連続入力の終了時に全文の整形案を作る",
+                    subtitle = "オフの場合は「整形」を押したときだけ作ります。導入済みの整形モデルを使います",
+                    checked = settings.autoRewrite,
+                    onCheckedChange = { v -> onUpdate { it.copy(autoRewrite = v) } },
+                )
             }
         }
 
@@ -342,8 +348,6 @@ private fun KeyboardHeightAdjuster(
     onCommitPercent: (Int) -> Unit,
     onOpenFullSize: () -> Unit,
 ) {
-    val density = LocalDensity.current
-    val screenWidthDp = LocalConfiguration.current.screenWidthDp.toFloat().coerceAtLeast(1f)
     val minPct = KeyboardHeightLevel.MIN_PERCENT.toFloat()
     val maxPct = KeyboardHeightLevel.MAX_PERCENT.toFloat()
 
@@ -397,88 +401,6 @@ private fun KeyboardHeightAdjuster(
                 },
             ) {
                 Text("標準に戻す", fontSize = 12.sp)
-            }
-        }
-
-        // カード内プレビュー：実際の画面幅との比率(widthRatio)を掛けて実物と100%同じ縦横比に揃える
-        val frameShape = RoundedCornerShape(14.dp)
-        BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(frameShape)
-                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, frameShape)
-                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)),
-        ) {
-            val widthRatio = (maxWidth.value / screenWidthDp).coerceIn(0.5f, 1.0f)
-            val previewRowHeight = (54f * scale * widthRatio).dp
-            val previewPad = (6f * widthRatio).dp
-            val previewStripHeight = (TOP_STRIP_HEIGHT_DP * widthRatio).dp
-
-            val maxRows = (SCALABLE_KEYS_HEIGHT_DP * maxPct / 100f * widthRatio).dp
-            Column(
-                modifier = Modifier.fillMaxWidth()
-                    .height(maxRows + previewPad * 5 + previewStripHeight.coerceAtLeast(32.dp)),
-                verticalArrangement = Arrangement.Bottom,
-            ) {
-                // ドラッグハンドル（ここを摘んで上下に動かす）
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(previewStripHeight.coerceAtLeast(32.dp))
-                        .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f))
-                        .pointerInput(widthRatio) {
-                            detectVerticalDragGestures(
-                                onDragEnd = {
-                                    onCommitPercent(draftPercent.roundToInt())
-                                },
-                                onDragCancel = {
-                                    onCommitPercent(draftPercent.roundToInt())
-                                },
-                                onVerticalDrag = { change, dragAmountPx ->
-                                    change.consume()
-                                    val dragDp = with(density) { dragAmountPx.toDp().value }
-                                    val effectiveBase = SCALABLE_KEYS_HEIGHT_DP * widthRatio
-                                    val deltaPercent = (-dragDp / effectiveBase) * 100f
-                                    draftPercent = (draftPercent + deltaPercent).coerceIn(minPct, maxPct)
-                                },
-                            )
-                        },
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .width(38.dp)
-                            .height(3.5.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)),
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.DragHandle,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(13.dp),
-                        )
-                        Text(
-                            text = "上下ドラッグで調整（実物比率プレビュー）",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        )
-                    }
-                }
-
-                // 12キーフリック風プレビュー（横幅×縦幅を実物と同一比率で描画）
-                KeyboardPreviewKeysGrid(
-                    rowHeight = previewRowHeight,
-                    pad = previewPad,
-                    fontScale = widthRatio,
-                )
             }
         }
 
@@ -726,24 +648,3 @@ private fun DialAdjuster(label: String, value: Int, range: IntRange, unit: Strin
         onValueChangeFinished = { save(snapped()) },
     )
 }
-@Composable
-private fun GeminiNanoRow(checked: Boolean, onChange: (Boolean) -> Unit) {
-    val app = LocalContext.current.applicationContext as? KeyVoiceApp ?: return
-    var availability by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(checked) { availability = if (checked) app.nano.prepare() else null }
-    SwitchRow(
-        title = "Gemini Nano で全文の整形案を作る（試験的）",
-        subtitle = "対応端末のみ。使えない場合は端末内のモデルを使います。オンにすると、入力した文は送られませんが、" +
-            "端末情報と利用状況が Google に送られます",
-        checked = checked,
-        onCheckedChange = onChange,
-    )
-    if (checked) {
-        Text(
-            text = "${availability ?: "確認中…"}\nキーボードでの直近の結果: ${app.nano.lastResult.label}",
-            fontSize = 12.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
-

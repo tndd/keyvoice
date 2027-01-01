@@ -117,11 +117,12 @@ data class DictationChunk(
 /** [DictationChunk.text] の [start] から [end] の手前までは [replacement] のほうが自然。 */
 data class Suspect(val start: Int, val end: Int, val replacement: String)
 
-/** [source] は話した全文、[text] は整えた案で、null は作成中。 */
+/** [source] は話した全文、[text] は整えた案で、null はタップ待ちまたは作成中。 */
 data class DictationRewrite(
     val source: String,
     val text: String? = null,
     val applied: Boolean = false,
+    val awaitingTap: Boolean = false,
     val open: Boolean = false,
 ) {
     /** いま入力欄にある全文。 */

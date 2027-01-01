@@ -97,7 +97,6 @@ dependencies {
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.androidx.window)
-    implementation(libs.mlkit.genai.proofreading)
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.ui)

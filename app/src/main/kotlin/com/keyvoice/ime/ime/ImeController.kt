@@ -171,7 +171,7 @@ class ImeController(
 
     private var currentSettings: KeyVoiceSettings = KeyVoiceSettings()
     private var llmJob: Job? = null
-    private val voice = VoiceInserts(_uiState, scope, polishVoice, dictationVariants, dictationSuspects,
+    private val voice = VoiceInserts(_uiState, scope, polishVoice, dictationVariants, dictationSuspects, { currentSettings },
         rewriteDictation, ::precedes, ::replacePrecedingExact, { editorBridge?.notifyUser(it) },
         dictationGuesses, learnGuess)
     private val selection = SelectionReconverter(

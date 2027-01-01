@@ -1,8 +1,6 @@
 package com.keyvoice.ime.ime.ui
 
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Redo
-import androidx.compose.material.icons.automirrored.rounded.Undo
+import com.keyvoice.ime.ui.KeyVoiceIcons
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -36,8 +34,8 @@ internal fun CorrectionBar(edits: CorrectionSession, undo: () -> Unit = {}, redo
                 }
             }
             if (s.undo != null) EditItem("戻す") { edits.apply(s.undo, undo = true) }
-            ToolbarAction(Icons.AutoMirrored.Rounded.Undo, "元に戻す") { edits.clear(); undo() }
-            ToolbarAction(Icons.AutoMirrored.Rounded.Redo, "やり直す") { edits.clear(); redo() }
+            ToolbarAction(KeyVoiceIcons.Undo, "元に戻す") { edits.clear(); undo() }
+            ToolbarAction(KeyVoiceIcons.Redo, "やり直す") { edits.clear(); redo() }
             EditItem("閉じる") { edits.clear() }
         }
         LazyRow(verticalAlignment = Alignment.CenterVertically) {

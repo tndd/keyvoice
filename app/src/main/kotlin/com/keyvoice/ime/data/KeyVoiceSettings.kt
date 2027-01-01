@@ -107,8 +107,8 @@ data class KeyVoiceSettings(
     val hapticFeedback: Boolean = true,
     /** 音声認識の結果に、自信がある読点を足してから入力する。 */
     val autoComma: Boolean = true,
-    /** 全文の整形案を Gemini Nano で作る。使えない場合は端末内のモデルを使う。 */
-    val geminiNano: Boolean = false,
+    val autoRewrite: Boolean = false,
+    val detectSuspects: Boolean = true,
 ) {
     val keyboardHeightScale: Float
         get() = KeyboardHeightLevel.clampPercent(keyboardHeightPercent) / 100f

@@ -119,7 +119,7 @@ class KeyboardProbeTest {
 
     private fun probe(run: () -> Unit) {
         assumeTrue(InstrumentationRegistry.getArguments().getString("probe") == "true")
-        val ime = app.packageName + "/com.keyvoice.ime.ime.KeyVoiceImeService"
+        val ime = android.content.ComponentName(app, com.keyvoice.ime.ime.KeyVoiceImeService::class.java).flattenToShortString()
         android.os.ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand("ime set $ime")).use { it.readBytes() }
         Thread.sleep(600)
         val repo = app.settingsRepository
@@ -503,7 +503,7 @@ class KeyboardProbeTest {
             app.cacheDir.resolve(name).outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 90, it) }
         }
         try {
-            runBlocking { app.settingsRepository.update { it.copy(clipMinutes = -1, enableZenzLlm = false) } }
+            runBlocking { app.settingsRepository.update { it.copy(clipMinutes = -1, enableZenzLlm = false, autoRewrite = false) } }
             launch("")
             tap("音声入力")
             Thread.sleep(3000)
@@ -534,8 +534,11 @@ class KeyboardProbeTest {
             touch(panelRow("タップで差し替え（確率の高い順）") { dictated.endsWith(it.removePrefix("原文　")) })
             waitFor("original restored") { text() == dictated }
             tap("音声入力を終了")
-            // 話し終えると全文の整形案を作る。モデルの読み込みがあるため長めに待つ。
+            // 初期設定では終了後に「整形」を押すまで生成しない。
             Thread.sleep(3000)
+            check(find("整形中…") == null)
+            tap("整形")
+            Thread.sleep(500)
             val rewritten = SystemClock.uptimeMillis() + 180_000
             while (true) {
                 if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
@@ -546,9 +549,8 @@ class KeyboardProbeTest {
             check(find("音声入力") != null && find("音声入力を終了") == null)
             shot("finished.png")
             var changes = 2
-            if (find("整形案") != null) {
-                val header = "全文を整えた案（タップで差し替え）"
-                tap("整形案")
+            val header = "全文を整えた案（タップで差し替え）"
+            if (find(header) != null) {
                 Thread.sleep(1000)
                 shot("rewrite.png")
                 touch(panelRow(header) { !it.startsWith("原文　") })

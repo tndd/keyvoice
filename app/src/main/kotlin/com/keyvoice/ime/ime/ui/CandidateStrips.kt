@@ -1,5 +1,6 @@
 package com.keyvoice.ime.ime.ui
 
+import com.keyvoice.ime.ui.KeyVoiceIcons
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -18,7 +19,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ExpandLess
@@ -119,7 +119,7 @@ internal fun OnDemandCandidateStrip(
         if (state.candidates.isNotEmpty()) {
             if (state.hasComposing) {
                 Box(Modifier.size(42.dp).clickable(onClick = undo), contentAlignment = Alignment.Center) {
-                    Icon(Icons.AutoMirrored.Rounded.Undo, "元に戻す", Modifier.size(22.dp), tint = KeyVoiceColors.textPrimary)
+                    Icon(KeyVoiceIcons.Undo, "元に戻す", Modifier.size(22.dp), tint = KeyVoiceColors.textPrimary)
                 }
             }
             Box(Modifier.size(42.dp).clickable(onClick = onToggle), contentAlignment = Alignment.Center) {
@@ -162,7 +162,7 @@ internal fun SelectionReconvertStrip(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.Undo,
+                    imageVector = KeyVoiceIcons.Undo,
                     contentDescription = "戻す",
                     tint = colors.textPrimary,
                     modifier = Modifier.size(13.dp),

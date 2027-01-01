@@ -12,6 +12,30 @@ import androidx.compose.ui.unit.dp
  * アプリアイコンの丸みのあるカプセル造形に合わせ、丸端ピル型の縦棒波形を採用する。
  */
 object KeyVoiceIcons {
+    val Undo by lazy { turnArrow(redo = false) }
+    val Redo by lazy { turnArrow(redo = true) }
+
+    private fun turnArrow(redo: Boolean) = ImageVector.Builder(
+        name = if (redo) "KeyVoice.Redo" else "KeyVoice.Undo",
+        defaultWidth = 24.dp, defaultHeight = 24.dp,
+        viewportWidth = 24f, viewportHeight = 24f, autoMirror = true,
+    ).apply {
+        path(fill = SolidColor(Color.Black)) {
+            fun x(value: Float) = if (redo) 24f - value else value
+            moveTo(x(1f), 6f)
+            lineTo(x(6.5f), 2f)
+            lineTo(x(6.5f), 4.8f)
+            lineTo(x(14f), 4.8f)
+            curveTo(x(25.5f), 4.8f, x(25.5f), 22f, x(14f), 22f)
+            lineTo(x(11f), 22f)
+            lineTo(x(11f), 19.6f)
+            lineTo(x(14f), 19.6f)
+            curveTo(x(22.3f), 19.6f, x(22.3f), 7.2f, x(14f), 7.2f)
+            lineTo(x(6.5f), 7.2f)
+            lineTo(x(6.5f), 10f)
+            close()
+        }
+    }.build()
 
     /**
      * AI 音声入力のメインアイコン（4本の丸端縦棒波形 ＋ 右上の AI スパークル）。
