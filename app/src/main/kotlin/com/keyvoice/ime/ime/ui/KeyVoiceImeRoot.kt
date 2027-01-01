@@ -24,6 +24,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -465,7 +466,12 @@ fun KeyVoiceImeRoot(
                             modifier = Modifier.matchParentSize().background(colors.surfaceBar),
                             contentPadding = PaddingValues(6.dp),
                         ) {
-                            items(shown.size) { position ->
+                            // 記号・絵文字向けの狭い列では、言葉の候補に複数列を使う。
+                            items(shown.size, span = { position ->
+                                val text = shown[position].second.text
+                                val wide = listing && text.length >= 3 && text !in EmojiCatalog.all
+                                GridItemSpan(if (wide) minOf(2, maxLineSpan) else 1)
+                            }) { position ->
                                 val (index, candidate) = shown[position]
                                 Box(
                                     Modifier.fillMaxWidth().clickable { select(candidate) }.padding(12.dp),
