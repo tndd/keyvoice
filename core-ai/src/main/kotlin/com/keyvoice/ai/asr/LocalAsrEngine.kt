@@ -171,6 +171,7 @@ class SherpaOnnxAsrEngine(
             try {
                 stream?.setOption("language", "ja")
                 vad?.reset()
+                val lead = if (vad != null) SpeechLead() else null
                 onLoaded()
                 val samples = FloatArray(16000 * 60)
                 var count = 0
@@ -182,8 +183,9 @@ class SherpaOnnxAsrEngine(
                     val detector = vad ?: return
                     while (!detector.empty()) {
                         currentCoroutineContext().ensureActive()
-                        val text = decode(detector.front().samples)
+                        val speech = detector.front()
                         detector.pop()
+                        val text = decode(checkNotNull(lead).extend(speech.start.toLong(), speech.samples))
                         // 環境音・咳などで VAD が反応して空文字になった区間はクラッシュさせず静かにスキップ
                         if (text.isBlank()) continue
                         committed.add(text)
@@ -221,6 +223,7 @@ class SherpaOnnxAsrEngine(
                         lastPreview = count
                         onPreview(decode(samples.copyOfRange(maxOf(0, count - 96000), count)))
                     }
+                    lead?.add(chunk)
                     vad?.acceptWaveform(chunk)
                     drainVad()
                 }
@@ -296,19 +299,22 @@ class SherpaOnnxAsrEngine(
                 sampleRate = 16000, numThreads = 1,
             ))
             try {
+                val lead = SpeechLead()
                 var silent = 0
                 var limited = false
                 suspend fun drain() {
                     while (!detector.empty()) {
                         currentCoroutineContext().ensureActive()
-                        val samples = detector.front().samples
+                        val speech = detector.front()
                         detector.pop()
+                        val samples = lead.extend(speech.start.toLong(), speech.samples)
                         val text = if (model == ModelId.TINYASR) TinyAsr.recognize(samples) else decode(samples)
                         currentCoroutineContext().ensureActive()
                         if (text.any { it.isLetterOrDigit() }) onText(text)
                     }
                 }
                 for (chunk in audio) {
+                    lead.add(chunk)
                     detector.acceptWaveform(chunk)
                     silent = if (detector.isSpeechDetected()) 0 else silent + chunk.size
                     if (!limited && silent >= silenceLimitSeconds * 16000) {
