@@ -54,7 +54,6 @@ class SettingsRepository(
         val START_IN_VOICE_MODE = booleanPreferencesKey("start_in_voice_mode")
         val HAPTIC_FEEDBACK = booleanPreferencesKey("haptic_feedback")
         val AUTO_COMMA = booleanPreferencesKey("auto_comma")
-        val GEMINI_NANO = booleanPreferencesKey("gemini_nano")
         val GUIDE_DELAY_MS = intPreferencesKey("guideDelayMs")
         val REPEAT_DELAY_MS = intPreferencesKey("repeatDelayMs")
         val CLIP_MINUTES = intPreferencesKey("clipMinutes")
@@ -116,7 +115,6 @@ class SettingsRepository(
             startInVoiceMode = prefs[Keys.START_IN_VOICE_MODE] ?: false,
             hapticFeedback = prefs[Keys.HAPTIC_FEEDBACK] ?: true,
             autoComma = prefs[Keys.AUTO_COMMA] ?: true,
-            geminiNano = prefs[Keys.GEMINI_NANO] ?: false,
         )
     }
 
@@ -165,7 +163,6 @@ class SettingsRepository(
             prefs[Keys.START_IN_VOICE_MODE] = updated.startInVoiceMode
             prefs[Keys.HAPTIC_FEEDBACK] = updated.hapticFeedback
             prefs[Keys.AUTO_COMMA] = updated.autoComma
-            prefs[Keys.GEMINI_NANO] = updated.geminiNano
         }
     }
 

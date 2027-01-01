@@ -70,8 +70,6 @@ class KeyVoiceApp : Application() {
     lateinit var speechPostProcessor: SpeechTextPostProcessor
         private set
 
-    val nano by lazy { NanoProofreader(this) }
-
     val converter: KanaKanjiConverter by lazy {
         KanaKanjiConverter(TrieDictionary.loadBundled())
     }
@@ -244,9 +242,6 @@ class KeyVoiceApp : Application() {
     /** 話し終えた全文をAIで整えた案。候補として出すだけで、自動では差し替えない。 */
     internal suspend fun rewriteDictation(text: String, context: SpeechContext): String? {
         val settings = settingsRepository.settingsFlow.first()
-        if (settings.geminiNano) {
-            nano.proofread(text)?.let { SpeechTextPostProcessor.acceptSmartEdit(text, it) }?.let { return it }
-        }
         // 候補はタップするまで入らないため、自動整形をオフにしていても導入済みのモデルで作る。
         val model = resolveOnDemandPolishModel(
             if (settings.polish == PolishMode.RULES) PolishMode.RAW else settings.polish
