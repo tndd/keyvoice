@@ -14,21 +14,10 @@ object RegisteredWords {
     private const val NEAR = 5f
     private const val FAR = 9f
 
-    private val rows = listOf(
-        "あいうえお", "かきくけこ", "さしすせそ", "たちつてと", "なにぬねの",
-        "はひふへほ", "まみむめも", "や ゆ よ", "らりるれろ", "わ   を",
-    )
-
-    private fun position(char: Char): Pair<Int, Int>? {
-        val base = KanaUtils.toBaseKana(char.toString()).single()
-        val row = rows.indexOfFirst { base in it }
-        return if (row < 0 || base == ' ') null else row to rows[row].indexOf(base)
-    }
-
     private fun substitution(a: Char, b: Char): Float {
         if (a == b) return 0f
-        val x = position(a) ?: return FAR
-        val y = position(b) ?: return FAR
+        val x = KanaUtils.gridPosition(a) ?: return FAR
+        val y = KanaUtils.gridPosition(b) ?: return FAR
         return if (x == y) SIMILAR else if (x.first == y.first || x.second == y.second) NEAR else FAR
     }
 

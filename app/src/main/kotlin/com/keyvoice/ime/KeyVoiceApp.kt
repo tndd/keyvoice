@@ -38,6 +38,7 @@ import kotlinx.coroutines.withContext
 import java.io.InputStream
 import com.keyvoice.converter.CandidateText
 import com.keyvoice.converter.JapaneseReader
+import com.keyvoice.converter.SimilarWords
 
 /**
  * アプリ全体（MainActivity と KeyVoiceImeService）で変換エンジン・AIエンジン・設定を共有する。
@@ -102,7 +103,9 @@ class KeyVoiceApp : Application() {
     }
 
     private val japaneseReader by lazy { JapaneseReader() }
-    private val guesses by lazy { SpeechGuesses(llmEngine, japaneseReader, converter.dictionary::exportUserHistory) }
+    private val guesses by lazy {
+        SpeechGuesses(llmEngine, japaneseReader, SimilarWords(converter.dictionary::allEntries), converter.dictionary::exportUserHistory)
+    }
 
     /** 認識が崩れた文から推測した、本来の文の候補。 */
     internal suspend fun speechGuesses(raw: String, before: String): List<String> =
