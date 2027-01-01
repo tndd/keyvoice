@@ -5,6 +5,7 @@ import com.keyvoice.ai.asr.SherpaOnnxAsrEngine
 import com.keyvoice.ai.asr.VoiceConfiguration
 import com.keyvoice.ai.asr.VoiceSessionController
 import com.keyvoice.ime.ime.CorrectionText
+import com.keyvoice.ime.ime.Suspect
 import com.keyvoice.ai.llm.LocalLlmEngine
 import com.keyvoice.ai.llm.PunctuationVariants
 import com.keyvoice.ai.llm.ScoredText
@@ -45,6 +46,9 @@ class KeyVoiceApp : Application() {
 
     private companion object {
         const val AUTO_COMMA_TIMEOUT_MS = 2000L
+        const val SUSPECT_GAIN = 4f
+        const val MAX_SUSPECT_TRIALS = 12
+        const val MAX_SUSPECTS = 3
     }
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -157,6 +161,35 @@ class KeyVoiceApp : Application() {
         }
         // 打ち切っても、推論は裏で最後まで進む。
         return withTimeoutOrNull(AUTO_COMMA_TIMEOUT_MS) { result.await() } ?: raw
+    }
+
+    /**
+     * 別の表記のほうが自然な箇所。読みから変換し直して食い違う語を、1か所ずつ置き換えて比べる。
+     */
+    internal suspend fun dictationSuspects(
+        text: String, before: String, minGain: Float = SUSPECT_GAIN,
+    ): List<Pair<Suspect, Float>> = withContext(Dispatchers.Default) {
+        if (!llmEngine.isZenzAvailable()) return@withContext emptyList()
+        val tokens = japaneseReader.tokens(text)
+        val changes = llmEngine.convertSentenceCandidates(japaneseReader.reading(text), before)
+            .flatMap { CandidateText.changes(tokens, japaneseReader.tokens(it.text)) }
+            // 認識の誤りは同じ読みの別の漢字になる。ほかの違いは誤検出が多いので扱わない。
+            .filter { it.homophone }.distinct().take(MAX_SUSPECT_TRIALS)
+        if (changes.isEmpty()) return@withContext emptyList()
+        val scores = llmEngine.scoreTexts(
+            before, listOf(text) + changes.map { text.replaceRange(it.range, it.replacement) },
+        )
+        val base = scores.first() ?: return@withContext emptyList()
+        val found = mutableListOf<Pair<Suspect, Float>>()
+        changes.zip(scores.drop(1))
+            .mapNotNull { (change, score) -> score?.let { change to it - base } }
+            .filter { it.second > minGain }
+            .sortedByDescending { it.second }
+            .forEach { (change, gain) ->
+                val suspect = Suspect(change.range.first, change.range.last + 1, change.replacement)
+                if (found.none { it.first.start < suspect.end && suspect.start < it.first.end }) found += suspect to gain
+            }
+        found.take(MAX_SUSPECTS).sortedBy { it.first.start }
     }
 
     // 変換モデルがない場合は辞書の同音語を示す。AIの出力は候補番号に限定する。

@@ -19,6 +19,36 @@ object CandidateText {
         return true
     }
 
+    /**
+     * [a] の文字範囲 [range] を [replacement] にすると [b] の表記になる。
+     * [homophone] は、読みが同じで漢字の使い方が違う語。
+     */
+    data class Change(val range: IntRange, val replacement: String, val homophone: Boolean)
+
+    /** [a] と [b] で語が食い違う箇所。書き方だけの違いと、記号や空白だけの違いは含めない。 */
+    fun changes(a: List<Token>, b: List<Token>): List<Change> {
+        val pairs = matches(a.map { it.surface }, b.map { it.surface })
+        val result = mutableListOf<Change>()
+        var i = 0
+        var j = 0
+        var at = 0
+        for ((x, y) in pairs + (a.size to b.size)) {
+            val from = a.subList(i, x)
+            val to = b.subList(j, y)
+            val before = from.joinToString("") { it.surface }
+            val after = to.joinToString("") { it.surface }
+            if (before.any(Char::isLetterOrDigit) && after.any(Char::isLetterOrDigit) && !sameWords(from, to)) {
+                val sameReading = from.joinToString("") { it.reading } == to.joinToString("") { it.reading }
+                result += Change(at until at + before.length, after,
+                    sameReading && before.any(::isKanji) && after.any(::isKanji))
+            }
+            at += before.length + (a.getOrNull(x)?.surface?.length ?: 0)
+            i = x + 1
+            j = y + 1
+        }
+        return result
+    }
+
     private fun sameWords(a: List<Token>, b: List<Token>): Boolean {
         val left = a.joinToString("") { it.surface }
         val right = b.joinToString("") { it.surface }

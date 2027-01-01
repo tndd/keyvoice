@@ -230,6 +230,9 @@ class KeyVoiceImeService :
             },
             dictationVariants = { raw -> app.dictationVariants(raw, edits.context(raw, "")) },
             rewriteDictation = { text -> app.rewriteDictation(text, edits.context(text, "")) },
+            dictationSuspects = { text ->
+                app.dictationSuspects(text, edits.context(text, "").before).map { it.first }
+            },
         )
         controller.editorBridge = InputConnectionBridge(
             history = history,
