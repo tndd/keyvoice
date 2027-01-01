@@ -30,7 +30,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.automirrored.rounded.KeyboardReturn
-import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Keyboard
@@ -340,7 +339,7 @@ fun VoicePanel(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Icon(
-                        imageVector = if (polishIsRevert) Icons.AutoMirrored.Rounded.Undo else Icons.Rounded.AutoAwesome,
+                        imageVector = if (polishIsRevert) KeyVoiceIcons.Undo else Icons.Rounded.AutoAwesome,
                         contentDescription = polishLabel,
                         tint = when {
                             !polishEnabled -> colors.hintText
