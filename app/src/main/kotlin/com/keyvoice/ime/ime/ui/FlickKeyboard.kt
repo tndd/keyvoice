@@ -476,6 +476,11 @@ private fun FlickKeyButton(
                             val change = event.changes.firstOrNull { it.id == down.id } ?: break
                             if (change.isConsumed) break
                             if (!change.pressed) {
+                                // 素早いフリックでは移動の通知が間引かれるので、離した位置で方向を決める。
+                                if (!isGliding) {
+                                    val moved = change.position - startPos
+                                    dir = resolveFlickDirection(spec, moved.x, moved.y, thresholdPx)
+                                }
                                 change.consume()
                                 releasedCleanly = true
                                 break

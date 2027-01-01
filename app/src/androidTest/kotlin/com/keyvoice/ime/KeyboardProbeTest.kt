@@ -53,7 +53,7 @@ class KeyboardProbeTest {
         return checkNotNull(rect)
     }
 
-    private fun touch(key: Rect, dx: Int = 0, dy: Int = 0, guide: Boolean = false, holdMs: Long = 0) {
+    private fun touch(key: Rect, dx: Int = 0, dy: Int = 0, guide: Boolean = false, holdMs: Long = 0, moves: Boolean = true) {
         val down = SystemClock.uptimeMillis()
         val step = 32 * app.resources.displayMetrics.density
         fun send(type: Int, x: Int, y: Int) {
@@ -70,7 +70,7 @@ class KeyboardProbeTest {
                 Thread.sleep(150)
                 check(find("▲") == null)
             }
-            if (dy < -1) {
+            if (!moves) Unit else if (dy < -1) {
                 for (stepY in -1 downTo dy) send(MotionEvent.ACTION_MOVE, dx, stepY)
             } else if (dx != 0 || dy != 0) send(MotionEvent.ACTION_MOVE, dx, dy)
             if (guide) waitFor("guide") { find("▲") != null && find("▼") != null }
@@ -531,6 +531,12 @@ class KeyboardProbeTest {
         touch(key("わ"), dy = -4)
         expect(1, true)
         main { check(field.text.toString() == "ん") }
+        touch(key("削除"))
+        expect(0)
+        // 移動の通知が届かないほど速いフリックも、離した位置で判定する。
+        touch(key("か"), dy = 1, moves = false)
+        expect(1, true)
+        main { check(field.text.toString() == "こ") }
         touch(key("削除"))
         expect(0)
         val kana = key("あ")
