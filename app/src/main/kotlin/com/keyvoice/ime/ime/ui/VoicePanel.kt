@@ -122,22 +122,20 @@ fun VoicePanel(
             }
 
             if (!isListening && !isBusy) {
-                Box(
-                    modifier = Modifier
-                        .size(30.dp)
-                        .clip(CircleShape)
-                        .clickable(onClick = onBackspace),
-                    contentAlignment = Alignment.Center,
+                // 長押しで続けて削除する。左へのドラッグはキーボードと同じくまとめて削除。
+                RepeatableActionKeyBox(
+                    onTrigger = onBackspace,
+                    modifier = Modifier.size(width = 76.dp, height = 48.dp),
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.Backspace,
-                        contentDescription = "1文字削除",
-                        tint = colors.textSecondary,
-                        modifier = Modifier.size(17.dp),
+                        contentDescription = "削除",
+                        tint = colors.textPrimary,
+                        modifier = Modifier.size(26.dp),
                     )
                 }
             } else {
-                Spacer(Modifier.size(30.dp))
+                Spacer(Modifier.size(width = 76.dp, height = 48.dp))
             }
         }
 
