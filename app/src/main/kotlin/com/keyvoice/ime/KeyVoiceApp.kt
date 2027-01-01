@@ -107,12 +107,13 @@ class KeyVoiceApp : Application() {
     private suspend fun sentenceVariants(raw: String, context: SpeechContext): List<String> =
         withContext(Dispatchers.Default) {
             val proposals = llmEngine.convertSentenceCandidates(japaneseReader.reading(raw), context.before)
-            val top = proposals.firstOrNull()?.text.orEmpty()
-            val (rawScore, topScore, alternateScore) =
-                llmEngine.scoreTexts(context.before, listOf(raw, top, context.alternate)).map { it ?: 0f }
+            val scores = llmEngine.scoreTexts(context.before, listOf(raw, context.alternate) + proposals.map { it.text })
             // 変換の候補も読点の候補も、認識した文と比べた自然さの増減にそろえて並べる。
-            val conversions = listOf(ScoredText(context.alternate, alternateScore - rawScore)) +
-                proposals.map { ScoredText(it.text, topScore - rawScore + it.score) }
+            fun gain(index: Int) = (scores[index] ?: 0f) - (scores[0] ?: 0f)
+            // 変換の候補は、読みから変換したときの確率の落ち込みも平均して使う。
+            val conversions = (listOf(ScoredText(context.alternate, gain(1))) +
+                proposals.mapIndexed { i, item -> ScoredText(item.text, (gain(2) + item.score + gain(i + 2)) / 2) })
+                .sortedByDescending { it.score }
             val kept = mutableListOf<Pair<ScoredText, List<JapaneseReader.Token>>>()
             for (item in conversions) {
                 if (item.text.isBlank() || item.text == raw) continue

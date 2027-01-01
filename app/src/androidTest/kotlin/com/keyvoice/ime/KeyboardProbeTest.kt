@@ -332,29 +332,113 @@ class KeyboardProbeTest {
         launch("")
         Thread.sleep(1500)
         if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
-        val order = listOf("機能一覧", "元に戻す", "やり直す", "クリップボード履歴、0件", "絵文字", "設定", "音声入力")
+        val order = listOf("メニュー", "元に戻す", "やり直す", "クリップボード履歴、0件", "絵文字", "設定", "音声入力")
             .map { key(it).left }
         check(order == order.sorted()) { "order: $order" }
         shot("toolbar.png")
-        tap("機能一覧")
+        tap("メニュー")
         Thread.sleep(800)
         shot("menu.png")
-        tap("機能一覧を閉じる")
+        tap("メニューを閉じる")
         runBlocking {
-            app.settingsRepository.update { it.copy(toolbar = listOf(ToolbarItem.VOICE, ToolbarItem.UNDO)) }
+            app.settingsRepository.update { it.copy(toolbar = listOf(ToolbarItem.VOICE, ToolbarItem.UNDO, ToolbarItem.MENU)) }
         }
         Thread.sleep(1500)
         if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
         check(key("音声入力").left < key("元に戻す").left)
+        check(key("元に戻す").left < key("メニュー").left)
         check(find("絵文字") == null)
-        // 非表示の機能は一覧から使える。
-        tap("機能一覧")
+        // 外した機能はメニューから使える。
+        tap("メニュー")
         tap("絵文字")
         waitFor("emoji panel") {
             if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
             find("😃") != null
         }
         runBlocking { app.settingsRepository.update { it.copy(clipMinutes = 60, toolbar = ToolbarItem.entries) } }
+    }
+
+    /** 候補一覧の見出しのすぐ下にある行。 */
+    private fun firstVariant(): Rect {
+        var rect: Rect? = null
+        waitFor("variant") {
+            if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
+            val header = find("タップで差し替え（確率の高い順）")
+            val rows = mutableListOf<Rect>()
+            fun visit(node: AccessibilityNodeInfo?) {
+                if (node == null) return
+                val bounds = Rect().also { node.getBoundsInScreen(it) }
+                if (header != null && node.isClickable && !node.text.isNullOrEmpty() && bounds.top >= header.bottom) rows += bounds
+                for (i in 0 until node.childCount) visit(node.getChild(i))
+            }
+            automation.windows.filter { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+                .forEach { visit(it.root) }
+            rect = rows.minByOrNull { it.top }
+            rect != null
+        }
+        return checkNotNull(rect)
+    }
+
+    /** ブラウザと同じ仕組みの入力欄で、音声入力の候補の差し替えと取り消しを通しで確かめる。 */
+    @Test fun dictationVariantInWebField() = probe {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("dictation") == "true")
+        check(app.modelManager.isInstalled(com.keyvoice.ai.model.ModelId.TINYASR))
+        automation.grantRuntimePermission(app.packageName, android.Manifest.permission.RECORD_AUDIO)
+        val pcm = java.nio.ByteBuffer.wrap(app.filesDir.resolve("speech.pcm").readBytes())
+            .order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+        val samples = FloatArray(pcm.remaining()) { pcm.get(it) / 32768f }
+        com.keyvoice.ai.asr.MicrophoneTestSource.source = { stop, send ->
+            var at = 0
+            while (!stop.get()) {
+                val chunk = FloatArray(512)
+                if (at < samples.size) samples.copyInto(chunk, 0, at, minOf(at + 512, samples.size))
+                at += 512
+                send(chunk)
+                kotlinx.coroutines.delay(32)
+            }
+        }
+        fun tap(name: String) {
+            Thread.sleep(800)
+            if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
+            touch(key(name))
+        }
+        try {
+            runBlocking { app.settingsRepository.update { it.copy(clipMinutes = -1) } }
+            val target = instrumentation.context.packageName + "/com.keyvoice.ime.WebFieldActivity"
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand("am start -W -n $target"))
+                .use { it.readBytes() }
+            fun area(): AccessibilityNodeInfo? {
+                fun visit(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+                    if (node == null || node.isEditable) return node
+                    for (i in 0 until node.childCount) visit(node.getChild(i))?.let { return it }
+                    return null
+                }
+                if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
+                return automation.windows.filter { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION }
+                    .firstNotNullOfOrNull { visit(it.root) }
+            }
+            fun text() = area()?.text?.toString().orEmpty()
+            val opened = SystemClock.uptimeMillis() + 20_000
+            while (area() == null) { check(SystemClock.uptimeMillis() < opened) { "入力欄が出ない" }; Thread.sleep(200) }
+            touch(Rect().also { area()!!.getBoundsInScreen(it) })
+            tap("音声入力")
+            val limit = SystemClock.uptimeMillis() + 60_000
+            while ("資料" !in text()) { check(SystemClock.uptimeMillis() < limit) { text() }; Thread.sleep(200) }
+            tap("音声入力を終了")
+            Thread.sleep(1500)
+            val dictated = text()
+            tap("変換")
+            touch(firstVariant())
+            waitFor("variant applied") { text() != dictated }
+            val replaced = text()
+            android.util.Log.i("VoiceTest", "ウェブ欄 $dictated -> $replaced")
+            // 差し替えは直前の区切りだけに及び、前の文は残る。
+            check(replaced.take(6) == dictated.take(6)) { replaced }
+            tap("元に戻す")
+            waitFor("undo") { text() == dictated }
+        } finally {
+            com.keyvoice.ai.asr.MicrophoneTestSource.source = null
+        }
     }
 
     /** 事前に files/speech.pcm（16kHz モノラル16bit）を置き、-e dictation true で実行する。モデルを取得する。 */
@@ -429,11 +513,20 @@ class KeyboardProbeTest {
             shot("variants.png")
             tap("変換候補を閉じる")
             check(text() == dictated) { "候補を閉じたら本文が変わった: ${text()}" }
+            // 候補を選ぶと本文が変わる。開き直すと原文が先頭に出て、選ぶと戻る。
+            tap("変換")
+            touch(firstVariant())
+            waitFor("variant applied") { text() != dictated }
+            android.util.Log.i("VoiceTest", "差し替え ${text()}")
+            tap("変換")
+            touch(firstVariant())
+            waitFor("original restored") { text() == dictated }
             tap("音声入力を終了")
             Thread.sleep(1000)
             if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
             check(find("音声入力") != null && find("音声入力を終了") == null)
-            tap("元に戻す")
+            // 差し替えと原文への復帰も1回ずつ戻る。
+            repeat(3) { tap("元に戻す") }
             waitFor("undo") { text().length < dictated.length && "資料" !in text() && "会議" in text() }
             // 長押しで開く従来の音声パネルも、同じ録音処理で送信まで通す。
             launch("")
@@ -444,7 +537,12 @@ class KeyboardProbeTest {
             awaitPlayback()
             shot("panel.png")
             tap("決定")
-            Thread.sleep(3000)
+            val recognized = SystemClock.uptimeMillis() + 60_000
+            while (find("認識結果") == null) {
+                check(SystemClock.uptimeMillis() < recognized) { "認識結果が出ない" }
+                Thread.sleep(200)
+                if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
+            }
             tap("送信")
             waitFor("panel send") { "資料" in text() && "天気" in text() }
             android.util.Log.i("VoiceTest", "音声パネル " + text())

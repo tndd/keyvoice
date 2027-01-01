@@ -82,15 +82,19 @@ internal fun DictationVariantsPanel(
             ToolbarAction(Icons.Rounded.Close, "変換候補を閉じる", onClick = onClose)
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            // 差し替えた後は、スクロールしなくても原文へ戻せるよう先頭に置く。
+            if (chunk.raw != chunk.text) item { OriginalRow(chunk, onChoose) }
             items(variants.orEmpty()) { value ->
                 VariantRow(markDifferences(value, listOf(chunk.raw)), value == chunk.text) { onChoose(value) }
             }
-            item {
-                VariantRow(AnnotatedString("原文　${chunk.raw}"), chunk.raw == chunk.text) { onChoose(chunk.raw) }
-            }
+            if (chunk.raw == chunk.text) item { OriginalRow(chunk, onChoose) }
         }
     }
 }
+
+@Composable
+private fun OriginalRow(chunk: DictationChunk, onChoose: (String) -> Unit) =
+    VariantRow(AnnotatedString("原文　${chunk.raw}"), chunk.raw == chunk.text) { onChoose(chunk.raw) }
 
 /** いま入力欄にある文には枠を付け、どれを選んでいるか分かるようにする。 */
 @Composable

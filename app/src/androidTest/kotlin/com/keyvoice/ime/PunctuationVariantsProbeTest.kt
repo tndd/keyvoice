@@ -34,4 +34,17 @@ class PunctuationVariantsProbeTest {
         Log.i("KVPROBE", "長文 ${long.length}字 ${(System.nanoTime() - start) / 1_000_000}ms ${variants.size}件")
         assertTrue(variants.any { it != long && it.replace("、", "") == long })
     }
+
+    @Test fun sharedPrefixDoesNotChangeScores() = runBlocking {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as KeyVoiceApp
+        assumeTrue(app.llmEngine.isZenzAvailable())
+        val texts = listOf("今日は雨なので傘を持つ。", "今日は雨なので、傘を持つ。", "今日は、雨なので傘を持つ。",
+            "今日は雨", "今日は雨", "明日は晴れ。", "")
+        val together = app.llmEngine.scoreTexts("お知らせ。", texts)
+        for ((text, score) in texts.zip(together)) {
+            val alone = app.llmEngine.scoreTexts("お知らせ。", listOf(text)).single()
+            assertTrue("$text $alone $score", if (alone == null) score == null else kotlin.math.abs(alone - score!!) < 0.05f)
+        }
+        assertTrue(together.dropLast(1).all { it != null && it < 0f })
+    }
 }
