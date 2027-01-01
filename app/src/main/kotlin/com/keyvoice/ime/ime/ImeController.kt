@@ -67,6 +67,7 @@ class ImeController(
     },
     private val polishVoice: suspend (rawText: String) -> PolishResult? = { null },
     private val reconvertSelectionLlm: suspend (selected: String, left: String, right: String) -> List<String> = { _, _, _ -> emptyList() },
+    private val dictationVariants: suspend (String) -> List<String> = { emptyList() },
     private val onPersistHistory: suspend () -> Unit = {},
 ) {
     private val _uiState = MutableStateFlow(ImeUiState())
@@ -153,6 +154,7 @@ class ImeController(
     }
 
     fun invalidateRecent() {
+        dismissDictationChunk()
         restore = null
         learned = null
         englishWord = ""
@@ -163,6 +165,7 @@ class ImeController(
     private var currentSettings: KeyVoiceSettings = KeyVoiceSettings()
     private var llmJob: Job? = null
     private var voicePolishJob: Job? = null
+    private var chunkJob: Job? = null
     private val selection = SelectionReconverter(
         _uiState, scope, converter, { editorBridge }, { currentSettings },
         zenzConvertCandidates, reconvertSelectionLlm, ::replacePrecedingExact, onPersistHistory,
@@ -754,6 +757,47 @@ class ImeController(
         if (pending.isNotEmpty()) updateComposingAndConvert("", pending, pending)
     }
 
+    /** 連続音声入力の区切りを入力し、後から変換できるように覚える。 */
+    fun onDictationText(text: String) {
+        paste(text)
+        if (_uiState.value.isPasswordField || text.isEmpty()) return
+        _uiState.update { it.copy(dictationChunk = DictationChunk(text)) }
+    }
+
+    /** 直前の区切りの全文候補を作って一覧を開く。 */
+    fun convertDictationChunk() {
+        val chunk = _uiState.value.dictationChunk ?: return
+        if (chunk.open) return
+        _uiState.update { it.copy(dictationChunk = chunk.copy(open = true)) }
+        chunkJob = scope.launch {
+            val variants = try {
+                dictationVariants(chunk.text)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                emptyList()
+            }
+            _uiState.update { state ->
+                if (state.dictationChunk?.text != chunk.text) state
+                else state.copy(dictationChunk = state.dictationChunk.copy(variants = variants))
+            }
+        }
+    }
+
+    fun chooseDictationVariant(text: String) {
+        val chunk = _uiState.value.dictationChunk ?: return
+        dismissDictationChunk()
+        // 区切りの後ろが変わっていたら、別の場所を書き換えないように何もしない。
+        if (replacePrecedingExact(chunk.text, text)) {
+            _uiState.update { it.copy(dictationChunk = DictationChunk(text)) }
+        }
+    }
+
+    fun dismissDictationChunk() {
+        chunkJob?.cancel()
+        _uiState.update { it.copy(dictationChunk = null) }
+    }
+
     /** 未確定文があれば確定してから、本文をそのまま貼り付ける。 */
     fun paste(text: String) {
         if (_uiState.value.isPasswordField || text.isEmpty()) return
@@ -874,6 +918,7 @@ class ImeController(
     }
 
     fun dismissLastVoiceInsert() {
+        dismissDictationChunk()
         if (_uiState.value.lastVoiceInsert != null) {
             voicePolishJob?.cancel()
             _uiState.update { it.copy(lastVoiceInsert = null) }

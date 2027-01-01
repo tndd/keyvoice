@@ -125,6 +125,9 @@ fun KeyVoiceImeRoot(
     onCycleLayout: () -> Unit,
     onToggleVoiceMode: () -> Unit,
     onToggleDictation: () -> Unit,
+    onConvertDictation: () -> Unit = {},
+    onChooseDictation: (String) -> Unit = {},
+    onDismissDictation: () -> Unit = {},
     onStartVoice: () -> Unit,
     onStopVoice: () -> Unit,
     onReviewVoice: (() -> Unit)?,
@@ -263,6 +266,17 @@ fun KeyVoiceImeRoot(
                                 onTriggerLlm = onTriggerSelectionLlmReconvert,
                                 onUndo = onUndoSelectionReconvert,
                                 onDismiss = onDismissSelectionReconvert,
+                            )
+                        }
+                        state.dictationChunk != null && !state.isPasswordField -> {
+                            DictationChunkStrip(
+                                chunk = state.dictationChunk,
+                                dictating = state.isDictating,
+                                onConvert = onConvertDictation,
+                                onToggleDictation = onToggleDictation,
+                                onVoicePanel = onToggleVoiceMode,
+                                onUndo = undo,
+                                onDismiss = onDismissDictation,
                             )
                         }
                         showPostVoiceStrip -> {
@@ -483,6 +497,14 @@ fun KeyVoiceImeRoot(
                             onPick = insertEmoji,
                             onBackspace = onBackspace,
                             onClose = { showEmoji = false },
+                            modifier = Modifier.matchParentSize().zIndex(1f),
+                        )
+                    }
+                    state.dictationChunk?.takeIf { it.open }?.let { chunk ->
+                        DictationVariantsPanel(
+                            chunk = chunk,
+                            onChoose = onChooseDictation,
+                            onClose = onDismissDictation,
                             modifier = Modifier.matchParentSize().zIndex(1f),
                         )
                     }

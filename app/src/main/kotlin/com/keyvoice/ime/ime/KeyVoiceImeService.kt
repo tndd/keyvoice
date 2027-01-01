@@ -132,8 +132,10 @@ class KeyVoiceImeService :
     private var dictationStarting: kotlinx.coroutines.Job? = null
 
     private fun flushDictation() {
-        while (pendingDictation.isNotEmpty() && !controller.uiState.value.hasComposing) {
-            controller.paste(pendingDictation.removeFirst())
+        while (pendingDictation.isNotEmpty() && !controller.uiState.value.hasComposing &&
+            controller.uiState.value.dictationChunk?.open != true
+        ) {
+            controller.onDictationText(pendingDictation.removeFirst())
         }
     }
 
@@ -189,6 +191,7 @@ class KeyVoiceImeService :
             onPersistHistory = {
                 app.persistWords()
             },
+            dictationVariants = { raw -> app.dictationVariants(raw, edits.context(raw, "")) },
         )
         controller.editorBridge = createEditorBridge()
 
@@ -214,10 +217,12 @@ class KeyVoiceImeService :
         )
         serviceScope.launch {
             val main = android.os.Handler(mainLooper)
-            controller.uiState.map { it.hasComposing }.distinctUntilChanged().collect { composing ->
-                // 確定した本文が入力欄へ届いてから、後ろに続けて入れる。
-                if (!composing) main.post(::flushDictation)
-            }
+            // 打鍵中と候補一覧を開いている間は待たせる。
+            controller.uiState.map { it.hasComposing || it.dictationChunk?.open == true }
+                .distinctUntilChanged().collect { waiting ->
+                    // 確定した本文が入力欄へ届いてから、後ろに続けて入れる。
+                    if (!waiting) main.post(::flushDictation)
+                }
         }
 
         serviceScope.launch {
@@ -415,6 +420,15 @@ class KeyVoiceImeService :
                             performHaptic()
                             controller.cycleLayoutMode()
                         },
+                        onConvertDictation = {
+                            performHaptic()
+                            controller.convertDictationChunk()
+                        },
+                        onChooseDictation = {
+                            performHaptic()
+                            controller.chooseDictationVariant(it)
+                        },
+                        onDismissDictation = controller::dismissDictationChunk,
                         onToggleDictation = {
                             performHaptic()
                             toggleDictation()

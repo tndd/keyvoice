@@ -74,6 +74,38 @@ class ImeControllerTest {
     }
 
     @Test
+    fun lastDictationChunkIsReplacedByChosenVariant() = runTest {
+        val bridge = object : ImeEditorBridge {
+            val committed = StringBuilder()
+            override fun setComposingText(text: String) {}
+            override fun commitText(text: String) { committed.append(text) }
+            override fun deleteBackward() {}
+            override fun sendEnterAction() {}
+            override fun getPrecedingContext(maxChars: Int) = committed.toString().takeLast(maxChars)
+            override fun replacePrecedingText(deleteLength: Int, replacement: String) {
+                committed.setLength(committed.length - deleteLength)
+                committed.append(replacement)
+            }
+        }
+        val controller = ImeController(
+            converter = KanaKanjiConverter(TrieDictionary.loadBundled()), scope = this,
+            dictationVariants = { listOf("意思が固い。") },
+        )
+        controller.editorBridge = bridge
+
+        controller.onDictationText("はい。")
+        controller.onDictationText("医師が固い。")
+        controller.convertDictationChunk()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("意思が固い。"), controller.uiState.value.dictationChunk?.variants)
+
+        controller.chooseDictationVariant("意思が固い。")
+        assertEquals("はい。意思が固い。", bridge.committed.toString())
+        controller.onFlickChar('あ')
+        assertEquals(null, controller.uiState.value.dictationChunk)
+    }
+
+    @Test
     fun committedBracketPairPutsCursorInside() = runTest {
         val bridge = FakeBridge()
         val controller = ImeController(converter = KanaKanjiConverter(TrieDictionary.loadBundled()), scope = this)

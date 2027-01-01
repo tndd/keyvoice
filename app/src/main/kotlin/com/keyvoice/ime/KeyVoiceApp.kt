@@ -154,6 +154,13 @@ class KeyVoiceApp : Application() {
             .firstOrNull { it.isAsr && it != ModelId.NEMOTRON && modelManager.isInstalled(it) }
     }
 
+    /** 連続音声入力の区切りを、音声パネルの「変換」と同じ方法で作り直す。 */
+    suspend fun dictationVariants(raw: String, context: SpeechContext): List<String> {
+        val polish = settingsRepository.settingsFlow.first().polish
+        val model = resolveOnDemandPolishModel(if (polish == PolishMode.RULES) PolishMode.RAW else polish)
+        return speechVariants(raw, context, model)
+    }
+
     fun dictation(
         onActive: (Boolean) -> Unit, onText: (String) -> Unit,
         onMessage: (String) -> Unit, onFinished: () -> Unit,
