@@ -122,6 +122,8 @@ object KanaUtils {
         return charToFlickGroup[base] ?: emptySet()
     }
 
+    fun isKana(ch: Char): Boolean = ch in '\u3041'..'\u3096' || ch == 'ー'
+
     fun hiraganaToKatakana(text: String): String {
         val sb = StringBuilder(text.length)
         for (ch in text) {

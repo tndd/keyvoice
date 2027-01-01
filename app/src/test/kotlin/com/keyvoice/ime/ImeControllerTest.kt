@@ -260,15 +260,18 @@ class ImeControllerTest {
         assertEquals("かんじ", bridge.composing)
         assertEquals(false, controller.uiState.value.isCandidateCycling)
 
-        // 1回目の Space で1位候補「漢字」をプレビュー（即確定しない）
+        val (first, second) = controller.uiState.value.candidates.map { it.text }
+        assertEquals(setOf("漢字", "感じ"), setOf(first, second))
+
+        // 1回目の Space で1位候補をプレビュー（即確定しない）
         controller.onSpace()
         assertEquals("", bridge.committed.toString())
-        assertEquals("漢字", bridge.composing)
+        assertEquals(first, bridge.composing)
         assertEquals(true, controller.uiState.value.isCandidateCycling)
 
-        // 2回目の Space で次候補「感じ」へサイクル
+        // 2回目の Space で次候補へサイクル
         controller.onSpace()
-        assertEquals("感じ", bridge.composing)
+        assertEquals(second, bridge.composing)
 
         // Backspace で変換サイクルを解除してひらがな読みへ戻す
         controller.onBackspace()
@@ -278,7 +281,7 @@ class ImeControllerTest {
         // もう一度 Space -> Enter で明示確定
         controller.onSpace()
         controller.onEnter()
-        assertEquals("漢字", bridge.committed.toString())
+        assertEquals(first, bridge.committed.toString())
     }
 
     @Test

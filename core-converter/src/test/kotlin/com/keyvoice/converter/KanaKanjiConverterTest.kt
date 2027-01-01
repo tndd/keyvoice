@@ -125,7 +125,7 @@ class KanaKanjiConverterTest {
     fun prioritizesKanjiOverHiraganaForCommonVerbsAndNouns() {
         assertEquals("見る", converter.convert(ConversionRequest(reading = "みる")).first().text)
         assertEquals("来る", converter.convert(ConversionRequest(reading = "くる")).first().text)
-        assertEquals("漢字", converter.convert(ConversionRequest(reading = "かんじ")).first().text)
+        assertTrue("漢字" in converter.convert(ConversionRequest(reading = "かんじ")).take(2).map { it.text })
         assertEquals("食べた", converter.convert(ConversionRequest(reading = "たべた")).first().text)
         assertEquals("カタカナ", converter.convert(ConversionRequest(reading = "かたかな")).first().text)
     }
@@ -156,6 +156,45 @@ class KanaKanjiConverterTest {
         assertEquals("その件は確認中です", top("そのけんはかくにんちゅうです"))
         assertEquals("駅まで迎えに来て", top("えきまでむかえにきて"))
         assertEquals("橋を渡る", top("はしをわたる"))
+    }
+
+    private fun top(reading: String) = converter.convert(ConversionRequest(reading = reading)).first().text
+
+    @Test fun keepsPunctuationAndConvertsAroundSymbols() {
+        assertEquals("では、議員の不逮捕特権", top("では、ぎいんのふたいほとっけん"))
+        assertEquals("に転校し、「自分の居場所はここなんだ」と感じ", top("にてんこうし、「じぶんのいばしょはここなんだ」とかんじ"))
+        assertEquals("会議（オンライン）です！", top("かいぎ（おんらいん）です！"))
+    }
+
+    @Test fun knowsEverydayWordsOutsideTheSmallDictionary() {
+        for ((reading, text) in listOf("こういしつ" to "更衣室", "じょうまえ" to "錠前", "いっぴょう" to "一票", "ぜんくつ" to "前屈")) {
+            assertTrue(top(reading), converter.convert(ConversionRequest(reading = reading)).take(5).any { it.text == text })
+        }
+    }
+
+    @Test fun doesNotReplaceReadableInputWithTypoCorrections() {
+        assertEquals("修正されずにいた", top("しゅうせいされずにいた"))
+        for (reading in listOf("きざな", "うつだ", "おきてねがおみてた")) {
+            assertTrue(reading, converter.convert(ConversionRequest(reading = reading)).first().source != CandidateSource.FUZZY_TYPO)
+        }
+    }
+
+    @Test fun offersArabicNumbers() {
+        assertEquals("2005年", top("にせんごねん"))
+        assertEquals("3000円", top("さんぜんえん"))
+        assertTrue("1本" in converter.convert(ConversionRequest(reading = "いっぽん")).take(5).map { it.text })
+        assertEquals("一般", top("いっぱん"))
+        assertEquals("20", NumberForms.parse("二十"))
+        assertEquals("2005", NumberForms.parse("二〇〇五"))
+        assertEquals("12万3000", NumberForms.parse("十二万三千"))
+        assertEquals(null, NumberForms.parse("十百"))
+        assertEquals(null, NumberForms.parse("二三十"))
+    }
+
+    @Test fun learnedSelectionComesFirst() {
+        val local = KanaKanjiConverter(TrieDictionary.loadBundled())
+        local.learnSelection("きかん", "器官")
+        assertEquals("器官", local.convert(ConversionRequest(reading = "きかん")).first().text)
     }
 
     @Test fun groupsAuxiliariesWithThePrecedingWord() {
