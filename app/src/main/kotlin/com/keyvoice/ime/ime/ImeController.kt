@@ -9,6 +9,7 @@ import com.keyvoice.converter.EnglishSwipeDecoder
 import com.keyvoice.converter.Japanese12KeySwipeDecoder
 import com.keyvoice.converter.KanaKanjiConverter
 import com.keyvoice.converter.KanaUtils
+import com.keyvoice.converter.SymbolCandidates
 import com.keyvoice.converter.RomajiConverter
 import com.keyvoice.converter.SwipePoint
 import com.keyvoice.ime.data.KeyVoiceSettings
@@ -142,6 +143,7 @@ class ImeController(
         val state = _uiState.value
         val parts = state.candidates.firstOrNull { it.text == surface }?.segments.orEmpty()
         session.freeze(state.lookupReading + state.trailing, surface, parts)
+        if (SymbolCandidates.isBracketPair(surface)) session.move(session.prefix.length - 1)
         _uiState.update {
             it.copy(hasSegments = session.hasContext, composingKana = "", pendingRomaji = "",
                 rawRomajiBuffer = "", liveConvertedText = "", candidates = emptyList(),
@@ -523,7 +525,10 @@ class ImeController(
         beforeDeletion = null
         if (current.isCandidateCycling || current.userCycledCandidate || session.swipe) freeze()
         val state = _uiState.value
-        if (state.hasComposing && !state.isPasswordField) {
+        // かな入力中の句読点は、単独でも未確定にして変換を通す。
+        val composes = SymbolCandidates.isPunctuation(text) && !state.isPasswordField &&
+            (state.layoutMode == KeyboardLayoutMode.FLICK_12KEY || state.layoutMode == KeyboardLayoutMode.QWERTY_JP)
+        if ((state.hasComposing && !state.isPasswordField) || composes) {
             val tail = if (state.pendingRomaji == "n") "ん" else state.pendingRomaji
             updateComposingAndConvert(state.composingKana + tail + text, "", "")
             return
@@ -910,8 +915,11 @@ class ImeController(
 
     private fun commitSegment(active: Segment, learn: Boolean) {
         val full = session.text(active.text)
+        val afterCursor = session.suffix.length
         if (full.isNotEmpty()) {
             editorBridge?.commitText(full)
+            // 括弧の組を確定したら、続きを内側に打てるようカーソルを戻す。
+            if (SymbolCandidates.isBracketPair(active.text)) editorBridge?.moveCursor(-(afterCursor + 1))
             val tail = if (active.text.isEmpty()) session.previous else active
             restore = tail?.takeIf { session.suffix.isEmpty() && !_uiState.value.isPasswordField &&
                 (it.swipe || it.reading.isNotEmpty() && it.text != it.reading) }
