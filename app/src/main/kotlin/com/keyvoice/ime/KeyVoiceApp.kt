@@ -5,6 +5,7 @@ import com.keyvoice.ai.asr.SherpaOnnxAsrEngine
 import com.keyvoice.ai.asr.VoiceConfiguration
 import com.keyvoice.ai.asr.VoiceSessionController
 import com.keyvoice.ime.ime.CorrectionText
+import com.keyvoice.ime.ime.Suspect
 import com.keyvoice.ai.llm.LocalLlmEngine
 import com.keyvoice.ai.llm.PunctuationVariants
 import com.keyvoice.ai.llm.ScoredText
@@ -25,6 +26,8 @@ import com.keyvoice.ime.data.SettingsRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -40,6 +43,13 @@ import com.keyvoice.converter.JapaneseReader
  * アプリ全体（MainActivity と KeyVoiceImeService）で変換エンジン・AIエンジン・設定を共有する。
  */
 class KeyVoiceApp : Application() {
+
+    private companion object {
+        const val AUTO_COMMA_TIMEOUT_MS = 2000L
+        const val SUSPECT_GAIN = 4f
+        const val MAX_SUSPECT_TRIALS = 12
+        const val MAX_SUSPECTS = 3
+    }
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -59,6 +69,8 @@ class KeyVoiceApp : Application() {
 
     lateinit var speechPostProcessor: SpeechTextPostProcessor
         private set
+
+    val nano by lazy { NanoProofreader(this) }
 
     val converter: KanaKanjiConverter by lazy {
         KanaKanjiConverter(TrieDictionary.loadBundled())
@@ -127,14 +139,59 @@ class KeyVoiceApp : Application() {
     /** 読点の位置だけを変えた候補。変えた箇所を含む文だけを比べ、長い文でも待たせない。 */
     private suspend fun punctuationVariants(raw: String, before: String): List<ScoredText> {
         val edits = PunctuationVariants.edits(raw, japaneseReader.commaPositions(raw))
-        val gains = edits.groupBy { PunctuationVariants.window(raw, it) }.flatMap { (range, group) ->
+        return PunctuationVariants.combine(raw, editGains(raw, before, edits), max = 5)
+    }
+
+    /** 変更ごとの自然さの増減。 */
+    private suspend fun editGains(raw: String, before: String, edits: List<PunctuationVariants.Edit>) =
+        edits.groupBy { PunctuationVariants.window(raw, it) }.flatMap { (range, group) ->
             val sentence = raw.substring(range)
             val changed = group.map { it.copy(at = it.at - range.first).applyTo(sentence) }
             val scores = llmEngine.scoreTexts(before + raw.take(range.first), listOf(sentence) + changed)
             val base = scores.first() ?: return@flatMap emptyList()
             group.zip(scores.drop(1)).mapNotNull { (edit, score) -> score?.let { edit to it - base } }
         }
-        return PunctuationVariants.combine(raw, gains, max = 5)
+
+    /** 認識した文に、自信がある読点だけを足す。待たせすぎる場合や失敗した場合は、そのまま返す。 */
+    internal suspend fun autoCommas(raw: String, before: String): String {
+        if (!settingsRepository.settingsFlow.first().autoComma || !llmEngine.isZenzAvailable()) return raw
+        val result = appScope.async {
+            runCatching {
+                val inserts = PunctuationVariants.edits(raw, japaneseReader.commaPositions(raw)).filter { it.remove == 0 }
+                PunctuationVariants.insertConfident(raw, editGains(raw, before, inserts))
+            }.getOrDefault(raw)
+        }
+        // 打ち切っても、推論は裏で最後まで進む。
+        return withTimeoutOrNull(AUTO_COMMA_TIMEOUT_MS) { result.await() } ?: raw
+    }
+
+    /**
+     * 別の表記のほうが自然な箇所。読みから変換し直して食い違う語を、1か所ずつ置き換えて比べる。
+     */
+    internal suspend fun dictationSuspects(
+        text: String, before: String, minGain: Float = SUSPECT_GAIN,
+    ): List<Pair<Suspect, Float>> = withContext(Dispatchers.Default) {
+        if (!llmEngine.isZenzAvailable()) return@withContext emptyList()
+        val tokens = japaneseReader.tokens(text)
+        val changes = llmEngine.convertSentenceCandidates(japaneseReader.reading(text), before)
+            .flatMap { CandidateText.changes(tokens, japaneseReader.tokens(it.text)) }
+            // 認識の誤りは同じ読みの別の漢字になる。ほかの違いは誤検出が多いので扱わない。
+            .filter { it.homophone }.distinct().take(MAX_SUSPECT_TRIALS)
+        if (changes.isEmpty()) return@withContext emptyList()
+        val scores = llmEngine.scoreTexts(
+            before, listOf(text) + changes.map { text.replaceRange(it.range, it.replacement) },
+        )
+        val base = scores.first() ?: return@withContext emptyList()
+        val found = mutableListOf<Pair<Suspect, Float>>()
+        changes.zip(scores.drop(1))
+            .mapNotNull { (change, score) -> score?.let { change to it - base } }
+            .filter { it.second > minGain }
+            .sortedByDescending { it.second }
+            .forEach { (change, gain) ->
+                val suspect = Suspect(change.range.first, change.range.last + 1, change.replacement)
+                if (found.none { it.first.start < suspect.end && suspect.start < it.first.end }) found += suspect to gain
+            }
+        found.take(MAX_SUSPECTS).sortedBy { it.first.start }
     }
 
     // 変換モデルがない場合は辞書の同音語を示す。AIの出力は候補番号に限定する。
@@ -182,6 +239,19 @@ class KeyVoiceApp : Application() {
         val polish = settingsRepository.settingsFlow.first().polish
         val model = resolveOnDemandPolishModel(if (polish == PolishMode.RULES) PolishMode.RAW else polish)
         return speechVariants(raw, context, model)
+    }
+
+    /** 話し終えた全文をAIで整えた案。候補として出すだけで、自動では差し替えない。 */
+    internal suspend fun rewriteDictation(text: String, context: SpeechContext): String? {
+        val settings = settingsRepository.settingsFlow.first()
+        if (settings.geminiNano) {
+            nano.proofread(text)?.let { SpeechTextPostProcessor.acceptSmartEdit(text, it) }?.let { return it }
+        }
+        // 候補はタップするまで入らないため、自動整形をオフにしていても導入済みのモデルで作る。
+        val model = resolveOnDemandPolishModel(
+            if (settings.polish == PolishMode.RULES) PolishMode.RAW else settings.polish
+        )
+        return speechPostProcessor.process(text, model, settings.polishStyle, context).text
     }
 
     fun dictation(

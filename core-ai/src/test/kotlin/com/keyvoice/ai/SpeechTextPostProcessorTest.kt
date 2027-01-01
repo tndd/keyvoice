@@ -5,6 +5,8 @@ import com.keyvoice.ai.llm.LocalLlmEngine
 import com.keyvoice.ai.llm.SpeechTextPostProcessor
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SpeechTextPostProcessorTest {
@@ -147,5 +149,30 @@ class SpeechTextPostProcessorTest {
             "日本語",
             LocalLlmEngine.cleanZenzOutput("<s>日本語</s>\n余計な行"),
         )
+    }
+
+    @Test
+    fun selfCorrectionMayDropTheRetractedWords() {
+        assertEquals(
+            "4時からに変更です。",
+            SpeechTextPostProcessor.acceptSmartEdit("3時からじゃなくて4時からに変更です", "4時からに変更です。"),
+        )
+        assertTrue(SpeechTextPostProcessor.preservesFacts("3万円じゃない、5万円です", "5万円です"))
+        assertTrue(SpeechTextPostProcessor.preservesFacts("3時じゃなくて4時", "3時じゃなくて4時"))
+        // 言い直した先の数字がなければ、省くと情報が消える。
+        assertFalse(SpeechTextPostProcessor.preservesFacts("3時じゃなくて別の日にします", "別の日にします"))
+        // 言い直しではない数字と否定は、これまでどおり守る。
+        assertFalse(SpeechTextPostProcessor.preservesFacts("5人来ます。3時じゃなくて4時です", "4時です"))
+        assertFalse(SpeechTextPostProcessor.preservesFacts("3時じゃなくて4時は行けません", "4時は行けます"))
+        assertFalse(SpeechTextPostProcessor.preservesFacts("3時じゃなくて4時", "3時"))
+        assertFalse(SpeechTextPostProcessor.preservesFacts("明日は行かない", "明日は行く"))
+    }
+
+    @Test
+    fun rejectsAddedMorningOrAfternoon() {
+        // LFM が元の文にない「午後」を足したことがある。
+        assertEquals(null, SpeechTextPostProcessor.acceptSmartEdit("明日の会議は4時からです", "明日の会議は午後4時からです。"))
+        assertFalse(SpeechTextPostProcessor.preservesFacts("午前9時に集合", "9時に集合"))
+        assertTrue(SpeechTextPostProcessor.preservesFacts("ごご3時に集合", "午後3時に集合"))
     }
 }

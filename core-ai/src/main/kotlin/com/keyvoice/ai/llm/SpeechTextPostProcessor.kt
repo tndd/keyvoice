@@ -119,19 +119,52 @@ class SpeechTextPostProcessor(
          * AI 校正・整文結果の安全検証。
          * 誤字修正・同音異義語補正・漢字変換・句読点追加を許可しつつ、
          * 会話応答化・大幅要約・ハルシネーション・意味の全面逸脱だけを弾く。
+         * 数字と否定は変えさせないが、「3時じゃなくて4時」のように言い直した側は省ける。
          */
         fun preservesFacts(source: String, candidate: String): Boolean {
-            fun tokens(text: String) = protectedPattern.findAll(normalizeDigits(text)
+            fun normalize(text: String) = normalizeDigits(text)
                 .replace(Regex("(?<=[0-9])じ(?!ゅ)"), "時")
                 .replace(Regex("(?<=[0-9])にち"), "日")
                 .replace(Regex("(?<=[0-9])えん"), "円")
-                .replace(Regex("(?<=[0-9])[ふぷ]ん"), "分"))
-                .map { it.value }.toList()
-            return tokens(source) == tokens(candidate)
+                .replace(Regex("(?<=[0-9])[ふぷ]ん"), "分")
+                .replace(Regex("ごぜん(?=[0-9])"), "午前")
+                .replace(Regex("ごご(?=[0-9])"), "午後")
+            val text = normalize(source)
+            val from = protectedPattern.findAll(text).toList()
+            val to = protectedPattern.findAll(normalize(candidate)).map { it.value }.toList()
+            val markers = correctionMarker.findAll(text).map { it.range }.toList()
+            fun retracted(token: MatchResult): Boolean = markers.any { marker ->
+                if (token.range.first in marker) return@any true
+                val between = token.range.last + 1..<marker.first
+                if (between.isEmpty() && token.range.last + 1 != marker.first) return@any false
+                if (marker.first - token.range.last > RETRACT_CHARS || between.any { text[it] in "。！？!?\n" }) {
+                    return@any false
+                }
+                // 数字を省くのは、言い直した後に別の数字が続く場合だけ。
+                token.value.none { it.isDigit() || it in kanjiNumbers } || from.any {
+                    it.range.first > marker.last && it.range.first - marker.last <= RETRACT_CHARS &&
+                        it.value.any { c -> c.isDigit() || c in kanjiNumbers }
+                }
+            }
+            // 残した語は順序も値も同じで、省いた語はすべて言い直した側にある。
+            var reachable = setOf(0)
+            for (token in from) {
+                val droppable = retracted(token)
+                reachable = reachable.flatMap { j ->
+                    listOfNotNull((j + 1).takeIf { to.getOrNull(j) == token.value }, j.takeIf { droppable })
+                }.toSet()
+            }
+            return to.size in reachable
         }
 
+        private const val RETRACT_CHARS = 16
+        private const val kanjiNumbers = "〇零一二三四五六七八九十百千万億"
+        private val correctionMarker = Regex(
+            "じゃなくて|ではなくて|じゃなく|ではなく|じゃなかった|じゃない(?=[、,])|(?:違う|違った|ちがう)(?=[、,])|間違えた|まちがえた|いや(?=[、,])"
+        )
+
         private val protectedPattern = Regex(
-            """https?://[a-zA-Z0-9./?=%_&+#:~@-]+|`[^`]+`|[a-zA-Z_][a-zA-Z0-9_.:/@+-]*|[0-9]+(?:[.,:/-][0-9]+)*(?:時間|万円|[年月日時分秒円個人件倍回歳割%％])?|[〇零一二三四五六七八九十百千万億]+(?=[年月日時分秒円個人])|ない|ません|なかった|禁止|不要|不可"""
+            """https?://[a-zA-Z0-9./?=%_&+#:~@-]+|`[^`]+`|[a-zA-Z_][a-zA-Z0-9_.:/@+-]*|[0-9]+(?:[.,:/-][0-9]+)*(?:時間|万円|[年月日時分秒円個人件倍回歳割%％])?|[〇零一二三四五六七八九十百千万億]+(?=[年月日時分秒円個人])|午前|午後|ない|ません|なかった|禁止|不要|不可"""
         )
 
         fun acceptSmartEdit(source: String, candidate: String): String? {
@@ -159,7 +192,9 @@ class SpeechTextPostProcessor(
             val srcCoreLen = source.count { it !in "、。！？!?… \t\n" }.coerceAtLeast(1)
             val candCoreLen = cleaned.count { it !in "、。！？!?… \t\n" }
             if (candCoreLen == 0) return null
-            val minLen = if (srcCoreLen <= 10) maxOf(1, (srcCoreLen * 0.35).toInt()) else (srcCoreLen * 0.45).toInt()
+            // 言い直しを省くと短くなるので、下限を緩める。
+            val kept = if (correctionMarker.containsMatchIn(source)) 0.3 else 0.45
+            val minLen = if (srcCoreLen <= 10) maxOf(1, (srcCoreLen * 0.35).toInt()) else (srcCoreLen * kept).toInt()
             val maxLen = if (srcCoreLen <= 10) srcCoreLen + 5 else (srcCoreLen * 1.25 + 4).toInt()
             if (candCoreLen !in minLen..maxLen) return null
 

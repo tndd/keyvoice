@@ -100,6 +100,9 @@ struct LlamaSession {
     const llama_vocab *vocab = nullptr;
     int n_ctx = 512;
     std::mutex mu;
+    std::vector<llama_token> lastPrompt;
+    std::vector<llama_token> prefixTokens;
+    std::vector<uint8_t> prefixState;
 
     ~LlamaSession() {
         if (ctx != nullptr) {
@@ -122,6 +125,50 @@ std::string jstringToStdString(JNIEnv *env, jstring jstr) {
     return result;
 }
 
+// 指示文と例の部分は毎回同じなので、計算した状態を保存して使い回す。
+// LFM のような畳み込みを持つモデルは途中からの削除ができないため、状態ごと戻す。
+bool decodePrompt(LlamaSession *session, std::vector<llama_token> &tokens) {
+    constexpr size_t MIN_REUSE = 64;
+    llama_memory_t mem = llama_get_memory(session->ctx);
+    llama_memory_clear(mem, true);
+
+    size_t done = 0;
+    auto decodeTo = [&](size_t end) {
+        llama_batch batch = llama_batch_get_one(tokens.data() + done, static_cast<int32_t>(end - done));
+        if (llama_decode(session->ctx, batch) != 0) return false;
+        done = end;
+        return true;
+    };
+
+    const auto &saved = session->prefixTokens;
+    if (!saved.empty() && saved.size() < tokens.size() && std::equal(saved.begin(), saved.end(), tokens.begin())) {
+        if (llama_state_seq_set_data(session->ctx, session->prefixState.data(), session->prefixState.size(), 0) ==
+            session->prefixState.size()) {
+            done = saved.size();
+        } else {
+            llama_memory_clear(mem, true);
+        }
+    } else {
+        // 前回の指示文と共通する部分が長ければ、そこまでを保存しておく。
+        const auto &last = session->lastPrompt;
+        size_t common = 0;
+        while (common < last.size() && common + 1 < tokens.size() && last[common] == tokens[common]) common++;
+        if (common >= MIN_REUSE) {
+            if (!decodeTo(common)) return false;
+            session->prefixState.resize(llama_state_seq_get_size(session->ctx, 0));
+            const size_t written = llama_state_seq_get_data(
+                    session->ctx, session->prefixState.data(), session->prefixState.size(), 0);
+            if (written > 0 && written == session->prefixState.size()) {
+                session->prefixTokens.assign(tokens.begin(), tokens.begin() + static_cast<long>(common));
+            } else {
+                session->prefixTokens.clear();
+            }
+        }
+    }
+    session->lastPrompt = tokens;
+    return decodeTo(tokens.size());
+}
+
 std::string runCompletion(
         LlamaSession *session,
         const std::string &prompt,
@@ -135,7 +182,6 @@ std::string runCompletion(
     }
 
     std::lock_guard<std::mutex> lock(session->mu);
-    llama_memory_clear(llama_get_memory(session->ctx), true);
 
     const int n_prompt_max = session->n_ctx - 16;
     std::vector<llama_token> tokens(static_cast<size_t>(n_prompt_max));
@@ -166,8 +212,7 @@ std::string runCompletion(
     }
     tokens.resize(static_cast<size_t>(n_tokens));
 
-    llama_batch promptBatch = llama_batch_get_one(tokens.data(), n_tokens);
-    if (llama_decode(session->ctx, promptBatch) != 0) {
+    if (!decodePrompt(session, tokens)) {
         LOGE("llama_decode failed for prompt (tokens=%d)", n_tokens);
         return "";
     }

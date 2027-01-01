@@ -14,61 +14,137 @@ internal class VoiceInserts(
     private val scope: CoroutineScope,
     private val polishVoice: suspend (rawText: String) -> PolishResult?,
     private val dictationVariants: suspend (String) -> List<String>,
+    private val dictationSuspects: suspend (String) -> List<Suspect>,
+    private val rewriteDictation: suspend (String) -> String?,
+    private val precedes: (String) -> Boolean,
     private val replacePrecedingExact: (expected: String, replacement: String) -> Boolean,
     private val notifyUser: (String) -> Unit = {},
 ) {
     private var polishJob: Job? = null
     private var chunkJob: Job? = null
+    private var suspectJob: Job? = null
+    private var rewriteJob: Job? = null
+    /** 今回の音声入力で、カーソルの前へ続けて入れた本文。 */
+    private var session = ""
 
-    fun rememberDictation(text: String) {
-        _uiState.update { it.copy(dictationChunk = DictationChunk(text)) }
+    fun startDictationSession() {
+        session = ""
+    }
+
+    fun rememberDictation(text: String, raw: String) {
+        // 間に手で入力した文があれば、そこから数え直す。
+        session = if (session.isNotEmpty() && precedes(session + text)) session + text else text
+        dismissDictationChunk()
+        _uiState.update { it.copy(dictationChunk = DictationChunk(text, raw)) }
+        findSuspects(text)
+    }
+
+    /** 話し終えたら、全文を整えた案を作る。 */
+    fun finishDictationSession() {
+        val chunk = _uiState.value.dictationChunk ?: return
+        if (chunk.rewrite != null || !session.endsWith(chunk.text) || !precedes(session)) return
+        startRewrite(session)
+    }
+
+    private fun startRewrite(source: String) {
+        rewriteJob?.cancel()
+        updateChunk { it.copy(rewrite = DictationRewrite(source)) }
+        rewriteJob = scope.launch {
+            // 先に「変換」の候補を作る。整形モデルと同時に動かすと、候補が大きく遅れる。
+            prepareVariants()?.join()
+            val result = orNull { rewriteDictation(source) }?.takeIf { it.isNotBlank() && it != source }
+            updateChunk { chunk ->
+                if (chunk.rewrite?.source != source) chunk
+                else chunk.copy(rewrite = result?.let { DictationRewrite(source, it) })
+            }
+        }
+    }
+
+    fun openRewrite() = updateChunk { chunk ->
+        val rewrite = chunk.rewrite?.takeIf { it.text != null } ?: return@updateChunk chunk
+        chunk.copy(open = false, rewrite = rewrite.copy(open = true))
+    }
+
+    /** 全文を、整えた案か元の文へ差し替える。 */
+    fun chooseRewrite(text: String) {
+        val chunk = _uiState.value.dictationChunk ?: return
+        val rewrite = chunk.rewrite ?: return
+        if (text == rewrite.current) return closeDictationVariants()
+        if (!replace(rewrite.current, text)) return
+        session = text
+        suspectJob?.cancel()
+        updateChunk { it.copy(suspects = emptyList(), rewrite = rewrite.copy(applied = text == rewrite.text, open = false)) }
+    }
+
+    private fun findSuspects(text: String) {
+        suspectJob?.cancel()
+        suspectJob = scope.launch {
+            val found = orNull { dictationSuspects(text) }.orEmpty()
+            updateChunk { if (it.text == text && it.rewrite?.applied != true) it.copy(suspects = found) else it }
+        }
     }
 
     /** 直前の区切りの全文候補を作って一覧を開く。 */
     fun convertDictationChunk() {
         val chunk = _uiState.value.dictationChunk ?: return
-        if (chunk.open) return
-        _uiState.update { it.copy(dictationChunk = chunk.copy(open = true)) }
-        // 選び直すときは、最初に認識した文の候補をそのまま出す。
-        if (chunk.variants != null) return
-        chunkJob?.cancel()
-        chunkJob = scope.launch {
-            val variants = try {
-                dictationVariants(chunk.raw)
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                emptyList()
-            }
-            _uiState.update { state ->
-                if (state.dictationChunk?.raw != chunk.raw) state
-                else state.copy(dictationChunk = state.dictationChunk.copy(variants = variants))
-            }
-        }
+        if (chunk.open || chunk.rewrite?.applied == true) return
+        updateChunk { it.copy(open = true) }
+        prepareVariants()
+    }
+
+    /** 候補がなければ作り始める。選び直すときは、最初に入力した文の候補をそのまま使う。 */
+    private fun prepareVariants(): Job? {
+        val chunk = _uiState.value.dictationChunk ?: return null
+        if (chunk.variants != null) return null
+        chunkJob?.takeIf { it.isActive }?.let { return it }
+        return scope.launch {
+            val variants = orNull { dictationVariants(chunk.source) }.orEmpty()
+            updateChunk { if (it.source == chunk.source) it.copy(variants = variants) else it }
+        }.also { chunkJob = it }
     }
 
     fun chooseDictationVariant(text: String) {
         val chunk = _uiState.value.dictationChunk ?: return
         if (text == chunk.text) return closeDictationVariants()
-        // 区切りの後ろが変わっていたら、別の場所を書き換えないように何もしない。
-        if (replacePrecedingExact(chunk.text, text)) {
-            _uiState.update { it.copy(dictationChunk = chunk.copy(text = text, open = false)) }
-        } else {
-            dismissDictationChunk()
-            notifyUser("入力欄の文面が変わっているため差し替えられません")
-        }
+        if (!replace(chunk.text, text)) return
+        session = if (session.endsWith(chunk.text)) session.dropLast(chunk.text.length) + text else text
+        updateChunk { it.copy(text = text, open = false, suspects = emptyList()) }
+        findSuspects(text)
+        // 整える対象の全文が変わったので作り直す。
+        if (chunk.rewrite != null) startRewrite(session)
+    }
+
+    /** 区切りの後ろが変わっていたら、別の場所を書き換えないように何もしない。 */
+    private fun replace(from: String, to: String): Boolean {
+        if (replacePrecedingExact(from, to)) return true
+        dismissDictationChunk()
+        notifyUser("入力欄の文面が変わっているため差し替えられません")
+        return false
     }
 
     /** 一覧だけを閉じ、差し替えの対象は残す。 */
     fun closeDictationVariants() {
-        val chunk = _uiState.value.dictationChunk ?: return
-        if (chunk.variants == null) chunkJob?.cancel()
-        _uiState.update { it.copy(dictationChunk = chunk.copy(open = false)) }
+        updateChunk { it.copy(open = false, rewrite = it.rewrite?.copy(open = false)) }
     }
 
     fun dismissDictationChunk() {
         chunkJob?.cancel()
+        suspectJob?.cancel()
+        rewriteJob?.cancel()
         _uiState.update { it.copy(dictationChunk = null) }
+    }
+
+    private fun updateChunk(transform: (DictationChunk) -> DictationChunk) {
+        _uiState.update { state -> state.copy(dictationChunk = state.dictationChunk?.let(transform)) }
+    }
+
+    /** 候補作りの失敗は、候補なしとして扱う。 */
+    private suspend fun <T> orNull(block: suspend () -> T): T? = try {
+        block()
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
     }
 
     /** 入力する本文を決め、後から切り替えられるように覚える。 */

@@ -10,6 +10,7 @@ import com.keyvoice.converter.TrieDictionary
 import com.keyvoice.ime.data.KeyVoiceSettings
 import com.keyvoice.ime.data.KeyboardLayoutMode
 import com.keyvoice.ime.ime.ImeController
+import com.keyvoice.ime.ime.Suspect
 import com.keyvoice.ime.ime.ImeEditorBridge
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceTimeBy
@@ -117,6 +118,106 @@ class ImeControllerTest {
         controller.onDictationText("次。")
         controller.onFlickChar('あ')
         assertEquals(null, controller.uiState.value.dictationChunk)
+    }
+
+    private class DictationBridge : ImeEditorBridge {
+        val committed = StringBuilder()
+        override fun setComposingText(text: String) {}
+        override fun commitText(text: String) { committed.append(text) }
+        override fun deleteBackward() {}
+        override fun sendEnterAction() {}
+        override fun getPrecedingContext(maxChars: Int) = committed.toString().takeLast(maxChars)
+        override fun replacePrecedingText(deleteLength: Int, replacement: String): Boolean {
+            committed.setLength(committed.length - deleteLength)
+            committed.append(replacement)
+            return true
+        }
+    }
+
+    @Test
+    fun wholeDictationIsRewrittenOnlyWhenChosen() = runTest {
+        val bridge = DictationBridge()
+        val sources = mutableListOf<String>()
+        val controller = ImeController(
+            converter = KanaKanjiConverter(TrieDictionary.loadBundled()), scope = this,
+            rewriteDictation = { sources += it; "整えた:$it" },
+        )
+        controller.editorBridge = bridge
+        bridge.commitText("前の文。")
+        controller.startDictationSession()
+        controller.onDictationText("一つ目。")
+        controller.onDictationText("二つ目。")
+        controller.finishDictationSession()
+        testScheduler.advanceUntilIdle()
+
+        // 今回の音声入力だけが対象で、選ぶまでは本文を変えない。
+        assertEquals(listOf("一つ目。二つ目。"), sources)
+        assertEquals("前の文。一つ目。二つ目。", bridge.committed.toString())
+        controller.openRewrite()
+        controller.chooseRewrite("整えた:一つ目。二つ目。")
+        assertEquals("前の文。整えた:一つ目。二つ目。", bridge.committed.toString())
+        controller.openRewrite()
+        controller.chooseRewrite("一つ目。二つ目。")
+        assertEquals("前の文。一つ目。二つ目。", bridge.committed.toString())
+    }
+
+    @Test
+    fun conversionCandidatesArePreparedBeforeRewriting() = runTest {
+        val order = mutableListOf<String>()
+        val controller = ImeController(
+            converter = KanaKanjiConverter(TrieDictionary.loadBundled()), scope = this,
+            dictationVariants = { order += "候補"; listOf("別の表記") },
+            rewriteDictation = { order += "整形"; null },
+        )
+        controller.editorBridge = DictationBridge()
+        controller.startDictationSession()
+        controller.onDictationText("一つ目。")
+        controller.finishDictationSession()
+        controller.convertDictationChunk()
+        testScheduler.advanceUntilIdle()
+
+        // 途中で「変換」を押しても、候補を作り直さない。
+        assertEquals(listOf("候補", "整形"), order)
+        assertEquals(listOf("別の表記"), controller.uiState.value.dictationChunk?.variants)
+    }
+
+    @Test
+    fun textTypedBetweenChunksIsNotRewritten() = runTest {
+        val bridge = DictationBridge()
+        val sources = mutableListOf<String>()
+        val controller = ImeController(
+            converter = KanaKanjiConverter(TrieDictionary.loadBundled()), scope = this,
+            rewriteDictation = { sources += it; it },
+        )
+        controller.editorBridge = bridge
+        controller.startDictationSession()
+        controller.onDictationText("一つ目。")
+        bridge.commitText("手入力")
+        controller.onDictationText("二つ目。")
+        controller.finishDictationSession()
+        testScheduler.advanceUntilIdle()
+
+        assertEquals(listOf("二つ目。"), sources)
+        // 整えても変わらなければ、案は出さない。
+        assertEquals(null, controller.uiState.value.dictationChunk?.rewrite)
+    }
+
+    @Test
+    fun suspectedWordsAreRecheckedAfterReplacement() = runTest {
+        val bridge = DictationBridge()
+        val controller = ImeController(
+            converter = KanaKanjiConverter(TrieDictionary.loadBundled()), scope = this,
+            dictationSuspects = { if (it == "それ意外。") listOf(Suspect(2, 4, "以外")) else emptyList() },
+        )
+        controller.editorBridge = bridge
+        controller.onDictationText("それ意外。")
+        testScheduler.advanceUntilIdle()
+        assertEquals(1, controller.uiState.value.dictationChunk?.suspects?.size)
+
+        controller.chooseDictationVariant("それ以外。")
+        testScheduler.advanceUntilIdle()
+        assertEquals("それ以外。", bridge.committed.toString())
+        assertEquals(emptyList<Suspect>(), controller.uiState.value.dictationChunk?.suspects)
     }
 
     @Test

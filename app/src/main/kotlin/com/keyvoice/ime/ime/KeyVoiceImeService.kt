@@ -125,15 +125,45 @@ class KeyVoiceImeService :
     private lateinit var edits: CorrectionSession
     private lateinit var voiceController: VoiceSessionController
     private lateinit var dictation: com.keyvoice.ai.asr.ContinuousDictation
-    /** 打鍵中の未確定文があるため、まだ入力していない認識結果。 */
-    private val pendingDictation = ArrayDeque<String>()
+    /** 打鍵中の未確定文があるため、まだ入力していない認識結果。入力する文と認識した文の組。 */
+    private val pendingDictation = ArrayDeque<Pair<String, String>>()
+    /** 読点を足している区切り。認識した順に入力する。 */
+    private var punctuation: kotlinx.coroutines.Job? = null
+    private var punctuating = 0
+    private var dictationGeneration = 0
     private var dictationStarting: kotlinx.coroutines.Job? = null
+    /** 取り消した音声入力は、全文の整形案を作らない。 */
+    private var dictationCancelled = false
+    /** 話し終えて、残りの区切りを入力したら全文の整形案を作る。 */
+    private var dictationEnded = false
 
     private fun flushDictation() {
         while (pendingDictation.isNotEmpty() && !controller.uiState.value.hasComposing &&
-            controller.uiState.value.dictationChunk?.open != true
+            controller.uiState.value.dictationChunk?.isPanelOpen != true
         ) {
-            controller.onDictationText(pendingDictation.removeFirst())
+            val (text, raw) = pendingDictation.removeFirst()
+            controller.onDictationText(text, raw)
+        }
+        if (dictationEnded && punctuating == 0 && pendingDictation.isEmpty() && !controller.uiState.value.hasComposing) {
+            dictationEnded = false
+            controller.finishDictationSession()
+        }
+    }
+
+    private fun receiveDictation(raw: String) {
+        if (controller.uiState.value.isPasswordField) return
+        val generation = dictationGeneration
+        val previous = punctuation
+        punctuating++
+        punctuation = serviceScope.launch {
+            previous?.join()
+            val waiting = pendingDictation.joinToString("") { it.first }
+            val text = app.autoCommas(raw, edits.context("", "").before + waiting)
+            // 待つ間に取り消された分は入力しない。
+            if (generation != dictationGeneration) return@launch
+            punctuating--
+            pendingDictation.addLast(text to raw)
+            flushDictation()
         }
     }
 
@@ -145,13 +175,22 @@ class KeyVoiceImeService :
         dictationStarting = serviceScope.launch {
             val model = app.dictationModel()
             if (model == null) toast("モデル管理から TinyASR などの音声認識モデルを導入してください")
-            else dictation.start(model)
+            else {
+                dictationCancelled = false
+                dictationEnded = false
+                controller.startDictationSession()
+                dictation.start(model)
+            }
         }
     }
 
     private fun cancelDictation() {
+        dictationCancelled = true
+        dictationEnded = false
         dictationStarting?.cancel()
         dictation.cancel()
+        dictationGeneration++
+        punctuating = 0
         pendingDictation.clear()
     }
 
@@ -190,6 +229,19 @@ class KeyVoiceImeService :
                 app.persistWords()
             },
             dictationVariants = { raw -> app.dictationVariants(raw, edits.context(raw, "")) },
+            rewriteDictation = { text ->
+                try {
+                    app.rewriteDictation(text, edits.context(text, ""))
+                } finally {
+                    // 整形モデルを読み込んだので、省メモリ設定に合わせて解放を予約し直す。
+                    if (!dictation.isActive && voiceController.state.value is VoiceSessionState.Idle) {
+                        voiceController.resetToIdle()
+                    }
+                }
+            },
+            dictationSuspects = { text ->
+                app.dictationSuspects(text, edits.context(text, "").before).map { it.first }
+            },
         )
         controller.editorBridge = InputConnectionBridge(
             history = history,
@@ -211,20 +263,21 @@ class KeyVoiceImeService :
         }
         dictation = app.dictation(
             onActive = controller::setDictating,
-            onText = { text ->
-                if (!controller.uiState.value.isPasswordField) {
-                    pendingDictation.addLast(text)
+            onText = ::receiveDictation,
+            onMessage = ::toast,
+            // 認識器は通常の音声入力と同じ保持時間で解放する。
+            onFinished = {
+                voiceController.resetToIdle()
+                if (!dictation.isActive && !dictationCancelled) {
+                    dictationEnded = true
                     flushDictation()
                 }
             },
-            onMessage = ::toast,
-            // 認識器は通常の音声入力と同じ保持時間で解放する。
-            onFinished = { voiceController.resetToIdle() },
         )
         serviceScope.launch {
             val main = android.os.Handler(mainLooper)
             // 打鍵中と候補一覧を開いている間は待たせる。
-            controller.uiState.map { it.hasComposing || it.dictationChunk?.open == true }
+            controller.uiState.map { it.hasComposing || it.dictationChunk?.isPanelOpen == true }
                 .distinctUntilChanged().collect { waiting ->
                     // 確定した本文が入力欄へ届いてから、後ろに続けて入れる。
                     if (!waiting) main.post(::flushDictation)
@@ -263,17 +316,23 @@ class KeyVoiceImeService :
                         voiceController.resetToIdle()
                         return@collect
                     }
+                    val target = currentInputConnection
+                    val spoken = if (voiceState.wasPolished) voiceState.rawText
+                    else app.autoCommas(voiceState.rawText, edits.context("", "").before)
+                    // 読点を足す間に入力欄が変わった場合は、別の欄へ入れないように捨てる。
+                    if (currentInputConnection !== target) return@collect
                     controller.onVoiceInstantCommitted(
-                        rawText = voiceState.rawText,
-                        polishedText = voiceState.polishedText,
+                        rawText = spoken,
+                        polishedText = voiceState.polishedText.takeUnless { it == voiceState.rawText },
                         alreadyPolished = voiceState.wasPolished,
                         statusMessage = voiceState.status,
                     )
                     edits.openVoice(
-                        if (voiceState.wasPolished) voiceState.polishedText else voiceState.rawText,
+                        if (voiceState.wasPolished) voiceState.polishedText else spoken,
                         voiceState.alternative,
                     )
-                    voiceController.resetToIdle()
+                    // 読点を足す間に次の録音が始まっていたら、その状態は変えない。
+                    if (voiceController.state.value === voiceState) voiceController.resetToIdle()
                 } else {
                     controller.updateVoiceState(voiceState)
                 }
@@ -435,6 +494,11 @@ class KeyVoiceImeService :
                             controller.chooseDictationVariant(it)
                         },
                         onCloseDictationVariants = controller::closeDictationVariants,
+                        onOpenRewrite = {
+                            performHaptic()
+                            controller.openRewrite()
+                        },
+                        onChooseRewrite = controller::chooseRewrite,
                         onDismissDictation = controller::dismissDictationChunk,
                         onToggleDictation = {
                             performHaptic()

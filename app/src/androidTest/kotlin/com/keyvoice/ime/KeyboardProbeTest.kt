@@ -358,17 +358,33 @@ class KeyboardProbeTest {
         runBlocking { app.settingsRepository.update { it.copy(clipMinutes = 60, toolbar = ToolbarItem.entries) } }
     }
 
-    /** 候補一覧の見出しのすぐ下にある行。 */
-    private fun firstVariant(): Rect {
-        var rect: Rect? = null
-        waitFor("variant") {
+    /** 変換候補の作成を待つ。端末が重いと、整形モデルと重なる間は数秒以上かかる。 */
+    private fun awaitVariants() {
+        val start = SystemClock.uptimeMillis()
+        while (find("タップで差し替え（確率の高い順）") == null && find("別の候補はありません") == null) {
+            check(SystemClock.uptimeMillis() < start + 60_000) { "変換候補が出ない" }
+            Thread.sleep(200)
             if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
-            val header = find("タップで差し替え（確率の高い順）")
+        }
+        android.util.Log.i("VoiceTest", "変換候補まで ${SystemClock.uptimeMillis() - start}ms")
+    }
+
+    /** 候補一覧の先頭の行。語だけを直す行は除く。 */
+    private fun firstVariant(): Rect = panelRow("タップで差し替え（確率の高い順）") { !it.startsWith("この語だけ直す") }
+
+    /** 一覧の見出しより下で、条件に合う最初の行。 */
+    private fun panelRow(title: String, match: (String) -> Boolean): Rect {
+        var rect: Rect? = null
+        waitFor("row $title") {
+            if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
+            val header = find(title)
             val rows = mutableListOf<Rect>()
             fun visit(node: AccessibilityNodeInfo?) {
                 if (node == null) return
                 val bounds = Rect().also { node.getBoundsInScreen(it) }
-                if (header != null && node.isClickable && !node.text.isNullOrEmpty() && bounds.top >= header.bottom) rows += bounds
+                if (header != null && node.isClickable && !node.text.isNullOrEmpty() && bounds.top >= header.bottom &&
+                    match(node.text.toString())
+                ) rows += bounds
                 for (i in 0 until node.childCount) visit(node.getChild(i))
             }
             automation.windows.filter { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD }
@@ -428,6 +444,7 @@ class KeyboardProbeTest {
             Thread.sleep(1500)
             val dictated = text()
             tap("変換")
+            awaitVariants()
             touch(firstVariant())
             waitFor("variant applied") { text() != dictated }
             val replaced = text()
@@ -504,29 +521,47 @@ class KeyboardProbeTest {
             check(dictated.startsWith("か") && "会議" in dictated && "天気" in dictated) { dictated }
             // 直前の区切りを「変換」で作り直せる。一覧を閉じても本文は変わらない。
             tap("変換")
-            val generated = SystemClock.uptimeMillis() + 60_000
-            while (find("タップで差し替え（確率の高い順）") == null && find("別の候補はありません") == null) {
-                check(SystemClock.uptimeMillis() < generated) { "変換候補が出ない" }
-                Thread.sleep(200)
-                if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
-            }
+            awaitVariants()
             shot("variants.png")
             tap("変換候補を閉じる")
             check(text() == dictated) { "候補を閉じたら本文が変わった: ${text()}" }
-            // 候補を選ぶと本文が変わる。開き直すと原文が先頭に出て、選ぶと戻る。
+            // 候補を選ぶと本文が変わる。開き直して入力した文を選ぶと戻る。
             tap("変換")
             touch(firstVariant())
             waitFor("variant applied") { text() != dictated }
             android.util.Log.i("VoiceTest", "差し替え ${text()}")
             tap("変換")
-            touch(firstVariant())
+            touch(panelRow("タップで差し替え（確率の高い順）") { dictated.endsWith(it.removePrefix("原文　")) })
             waitFor("original restored") { text() == dictated }
             tap("音声入力を終了")
-            Thread.sleep(1000)
-            if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
+            // 話し終えると全文の整形案を作る。モデルの読み込みがあるため長めに待つ。
+            Thread.sleep(3000)
+            val rewritten = SystemClock.uptimeMillis() + 180_000
+            while (true) {
+                if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
+                if (find("整形中…") == null) break
+                check(SystemClock.uptimeMillis() < rewritten) { "整形案ができない" }
+                Thread.sleep(500)
+            }
             check(find("音声入力") != null && find("音声入力を終了") == null)
+            shot("finished.png")
+            var changes = 2
+            if (find("整形案") != null) {
+                val header = "全文を整えた案（タップで差し替え）"
+                tap("整形案")
+                Thread.sleep(1000)
+                shot("rewrite.png")
+                touch(panelRow(header) { !it.startsWith("原文　") })
+                waitFor("rewrite applied") { text() != dictated }
+                android.util.Log.i("VoiceTest", "全文の整形 ${text()}")
+                check(text().startsWith("か")) { "音声入力より前の文が変わった: ${text()}" }
+                tap("整形案")
+                touch(panelRow(header) { it.startsWith("原文　") })
+                waitFor("rewrite restored") { text() == dictated }
+                changes += 2
+            } else android.util.Log.i("VoiceTest", "全文の整形案なし")
             // 差し替えと原文への復帰も1回ずつ戻る。
-            repeat(3) { tap("元に戻す") }
+            repeat(changes + 1) { tap("元に戻す") }
             waitFor("undo") { text().length < dictated.length && "資料" !in text() && "会議" in text() }
             // 長押しで開く従来の音声パネルも、同じ録音処理で送信まで通す。
             launch("")
