@@ -27,7 +27,14 @@ class ImeControllerTest {
         private val deletions = ArrayDeque<() -> Unit>()
         override fun recordDeletion(restore: () -> Unit) { deletions.addLast(restore) }
         private val redos = ArrayDeque<() -> Unit>()
-        override fun undoEditor() { deletions.removeLastOrNull()?.invoke() }
+        private var lastCommit = ""
+        override fun undoEditor(): Boolean {
+            deletions.removeLastOrNull()?.let { it(); return true }
+            if (lastCommit.isEmpty() || !committed.endsWith(lastCommit)) return false
+            committed.setLength(committed.length - lastCommit.length)
+            lastCommit = ""
+            return true
+        }
         override fun recordUndoneComposition(restore: () -> Unit) { redos.addLast(restore) }
         override fun redoEditor() { redos.removeLastOrNull()?.invoke() }
         val committed = StringBuilder()
@@ -40,6 +47,7 @@ class ImeControllerTest {
 
         override fun commitText(text: String) {
             committed.append(text)
+            lastCommit = text
             composing = ""
         }
 
@@ -962,16 +970,53 @@ class ImeControllerTest {
     }
 
     @Test
-    fun conversionBackspaceRestoresReadingOnce() = runTest {
+    fun backspaceAfterConversionDeletesOneCharacter() = runTest {
         val (c,b) = setup(false)
         "にほんご".forEach(c::onFlickChar)
         c.onSelectCandidate(c.uiState.value.candidates.first { it.text == "日本語" })
-        assertEquals("日本語", b.committed.toString())
         c.onBackspace()
+        assertEquals("日本", b.committed.toString())
+        assertEquals("", b.composing)
+        c.onBackspace()
+        assertEquals("日", b.committed.toString())
+    }
+
+    @Test
+    fun undoAfterConversionReturnsToComposition() = runTest {
+        val (c,b) = setup(false)
+        "にほんご".forEach(c::onFlickChar)
+        c.onSelectCandidate(c.uiState.value.candidates.first { it.text == "日本語" })
+        c.undo()
         assertEquals("にほんご", b.composing)
-        assertTrue(b.committed.isEmpty())
-        c.onBackspace()
-        assertEquals("にほん", b.composing)
+        assertEquals("", b.committed.toString())
+        assertTrue(c.uiState.value.candidates.any { it.text == "日本語" })
+        // もう一度取り消すと、未確定文ごと消える。
+        c.undo()
+        assertEquals("", b.composing)
+        assertEquals("", b.committed.toString())
+    }
+
+    @Test
+    fun layoutKeyReturnsToChosenKanaLayout() = runTest {
+        val (c,_) = setup(false)
+        fun layout() = c.uiState.value.layoutMode
+        c.applySettings(KeyVoiceSettings(defaultLayout = KeyboardLayoutMode.QWERTY_JP))
+        c.onStartInput(isPassword = false, isNumericOrAscii = false)
+        for (middle in listOf(KeyboardLayoutMode.QWERTY_EN, KeyboardLayoutMode.NUMPAD)) {
+            c.setLayoutMode(middle)
+            c.cycleLayoutMode()
+            assertEquals(KeyboardLayoutMode.QWERTY_JP, layout())
+        }
+        // 英字で始まる欄からも、既定のかな配列へ移る。
+        c.onStartInput(isPassword = false, isNumericOrAscii = true)
+        assertEquals(KeyboardLayoutMode.QWERTY_EN, layout())
+        c.cycleLayoutMode()
+        assertEquals(KeyboardLayoutMode.QWERTY_JP, layout())
+        // メニューで12キーを選んだら、英字との往復も12キーになる。
+        c.setLayoutMode(KeyboardLayoutMode.FLICK_12KEY)
+        c.cycleLayoutMode()
+        c.cycleLayoutMode()
+        assertEquals(KeyboardLayoutMode.FLICK_12KEY, layout())
     }
 
     @Test

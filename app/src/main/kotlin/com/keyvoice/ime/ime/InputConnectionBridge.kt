@@ -5,6 +5,21 @@ import android.view.KeyEvent
 import android.view.inputmethod.CursorAnchorInfo
 import android.view.inputmethod.EditorInfo
 
+/** Enter で実行する操作。送信などの指定があっても、Enter で実行しない入力欄では改行にする。 */
+internal fun enterAction(imeOptions: Int): Int =
+    if (imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION != 0) EditorInfo.IME_ACTION_NONE
+    else imeOptions and EditorInfo.IME_MASK_ACTION
+
+internal fun enterKey(imeOptions: Int): EnterKey = when (enterAction(imeOptions)) {
+    EditorInfo.IME_ACTION_SEARCH -> EnterKey.SEARCH
+    EditorInfo.IME_ACTION_GO -> EnterKey.GO
+    EditorInfo.IME_ACTION_SEND -> EnterKey.SEND
+    EditorInfo.IME_ACTION_DONE -> EnterKey.DONE
+    EditorInfo.IME_ACTION_NEXT -> EnterKey.NEXT
+    EditorInfo.IME_ACTION_PREVIOUS -> EnterKey.PREVIOUS
+    else -> EnterKey.NEWLINE
+}
+
 /** コントローラの編集操作を、履歴を残しながら入力欄（InputConnection）へ反映する。 */
 internal class InputConnectionBridge(
     private val history: EditorHistory,
@@ -45,8 +60,10 @@ internal class InputConnectionBridge(
         history.recordDeletion(ic, restore)
     }
 
-    override fun undoEditor() {
-        notifyMismatch(editor()?.let(history::undo), "文面が変わっているため元に戻せません")
+    override fun undoEditor(): Boolean {
+        val result = editor()?.let(history::undo)
+        notifyMismatch(result, "文面が変わっているため元に戻せません")
+        return result == EditorHistory.Result.DONE
     }
 
     override fun redoEditor() {
@@ -89,24 +106,12 @@ internal class InputConnectionBridge(
     override fun sendEnterAction() {
         val ic = editor() ?: return
         val info = editorInfo()
-        // 送信などの指定があっても、Enter で実行しない入力欄では改行にする。
-        val enterRunsAction = (info?.imeOptions ?: 0) and EditorInfo.IME_FLAG_NO_ENTER_ACTION == 0
-        if (!enterRunsAction && (info?.inputType ?: 0) and InputType.TYPE_TEXT_FLAG_MULTI_LINE != 0) {
+        val options = info?.imeOptions ?: 0
+        if (options and EditorInfo.IME_FLAG_NO_ENTER_ACTION != 0 && (info?.inputType ?: 0) and InputType.TYPE_TEXT_FLAG_MULTI_LINE != 0) {
             history.apply(ic, 0, "\n", !isPassword())
             return
         }
-        val action = if (enterRunsAction) {
-            info?.imeOptions?.and(EditorInfo.IME_MASK_ACTION) ?: EditorInfo.IME_ACTION_NONE
-        } else EditorInfo.IME_ACTION_NONE
-        val handled = when (action) {
-            EditorInfo.IME_ACTION_SEARCH,
-            EditorInfo.IME_ACTION_GO,
-            EditorInfo.IME_ACTION_SEND,
-            EditorInfo.IME_ACTION_DONE,
-            EditorInfo.IME_ACTION_NEXT,
-            EditorInfo.IME_ACTION_PREVIOUS -> ic.performEditorAction(action)
-            else -> false
-        }
+        val handled = enterKey(options) != EnterKey.NEWLINE && ic.performEditorAction(enterAction(options))
         if (!handled) {
             ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
             ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))

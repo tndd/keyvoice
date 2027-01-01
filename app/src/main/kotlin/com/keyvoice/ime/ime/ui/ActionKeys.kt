@@ -1,5 +1,10 @@
 package com.keyvoice.ime.ime.ui
 
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -56,6 +61,14 @@ internal fun directionTick(): () -> Unit {
         if (enabled) view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
     }
 }
+/** キーは独自のジェスチャーで動くため、読み上げ機能から押せるように操作を公開する。 */
+internal fun Modifier.keySemantics(onLongPress: (() -> Unit)? = null, onPress: () -> Unit) =
+    semantics(mergeDescendants = true) {
+        role = Role.Button
+        onClick { onPress(); true }
+        if (onLongPress != null) onLongClick { onLongPress(); true }
+    }
+
 @Composable
 internal fun ActionKeyBox(
     onClick: () -> Unit,
@@ -74,6 +87,10 @@ internal fun ActionKeyBox(
 
     Box(
         modifier = modifier
+            .keySemantics(
+                onLongPress = if (editing != null) editing::propose else hold,
+                onPress = { currentOnClick() },
+            )
             .clip(shape)
             .background(if (pressed) pressedBackground else background)
             .pointerInput(Unit) {
@@ -140,6 +157,7 @@ internal fun LongPressActionKeyBox(
 
     Box(
         modifier = modifier
+            .keySemantics(onLongPress = { currentOnLongPress() }) { currentOnClick() }
             .clip(shape)
             .background(if (pressed) pressedBackground else background)
             .pointerInput(Unit) {
@@ -184,7 +202,7 @@ internal fun RepeatableActionKeyBox(
     var pressed by remember { mutableStateOf(false) }
     var preview by remember { mutableStateOf("") }
     Box(
-        modifier.clip(shape).background(if (pressed) pressedBackground else background)
+        modifier.keySemantics { currentOnTrigger() }.clip(shape).background(if (pressed) pressedBackground else background)
             .pointerInput(Unit) {
                 val step = 16.dp.toPx()
                 awaitEachGesture {
@@ -249,7 +267,7 @@ internal fun CursorKeyBox(
     var active by remember { mutableStateOf<FlickDirection?>(null) }
     var center by remember { mutableStateOf(Offset.Zero) }
     Box(
-        modifier.onGloballyPositioned { center = Offset(it.size.width / 2f, it.size.height / 2f) }
+        modifier.keySemantics { move(direction, false) }.onGloballyPositioned { center = Offset(it.size.width / 2f, it.size.height / 2f) }
             .clip(RoundedCornerShape(10.dp))
             .background(if (pressed) colors.actionKeyPressed else colors.actionKey)
             .pointerInput(direction, options.threshold, options.haptic, options.repeatDelayMs) {

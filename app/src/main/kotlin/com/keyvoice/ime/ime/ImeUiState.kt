@@ -32,7 +32,21 @@ data class SelectionReconvertState(
         get() = selectedText.isNotEmpty() || undoOriginal != null
 }
 
+/** Enter キーで実行される操作。入力欄の指定に合わせて表示を変える。 */
+enum class EnterKey(val label: String) {
+    NEWLINE("改行"),
+    SEARCH("検索"),
+    GO("移動"),
+    SEND("送信"),
+    DONE("完了"),
+    NEXT("次へ"),
+    PREVIOUS("前へ"),
+}
+
 data class ImeUiState(
+    val enterKey: EnterKey = EnterKey.NEWLINE,
+    /** 英字や数字から戻る先の、かなを打つ配列。 */
+    val kanaLayout: KeyboardLayoutMode = KeyboardLayoutMode.FLICK_12KEY,
     val inputMode: InputMode = InputMode.KEYBOARD,
     val layoutMode: KeyboardLayoutMode = KeyboardLayoutMode.FLICK_12KEY,
     val wideLayoutMode: WideLayoutMode = WideLayoutMode.FLICK_WITH_VOICE_DOCK,

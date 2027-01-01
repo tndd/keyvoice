@@ -1,5 +1,7 @@
 package com.keyvoice.ime.ime.ui
 
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -53,6 +55,11 @@ import kotlin.math.roundToInt
 private const val COMPACT_HEIGHT_DP = 480
 private const val COMPACT_SCALE = 0.72f
 private const val COMPACT_KEYS_WIDTH_DP = 400
+
+/** 戻る操作で、キーボードより先に閉じるパネル。 */
+class PanelBack {
+    var close: (() -> Unit)? = null
+}
 
 /**
  * KeyVoice IME のルートコンポーザブル。
@@ -112,9 +119,12 @@ fun KeyVoiceImeRoot(
     onDismissLastVoice: () -> Unit,
     onSwitchToNextIme: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenModels: () -> Unit = onOpenSettings,
+    panelBack: PanelBack = remember { PanelBack() },
     onUpdateKeyboardHeightPercent: (Int) -> Unit = {},
 ) {
     KeyVoiceImeTheme(darkTheme = darkTheme) {
+        CompositionLocalProvider(LocalEnterKey provides state.enterKey) {
         val colors = KeyVoiceColors
         var showQuickMenu by remember { mutableStateOf(false) }
         // 入力欄が変わったら履歴の画面は閉じる。
@@ -141,12 +151,24 @@ fun KeyVoiceImeRoot(
         }
         val activeHeightScale = activeHeightPercent * 1.2f / 100f
         val expandable = state.inputMode == InputMode.KEYBOARD && state.candidates.isNotEmpty() &&
-            !showHeightAdjustBar && (edits.state == null || state.lastVoiceInsert != null)
+            !showHeightAdjustBar && edits.state == null
         // 括弧・記号・絵文字の読みは、打ち終えた時点で一覧を開く。
         val listing = SymbolCandidates.isListReading(state.composingKana)
         var expanded by remember(expandable, state.composingKana, state.layoutMode) {
             mutableStateOf(expandable && listing)
         }
+        val chunkPanelOpen = state.dictationChunk?.isPanelOpen == true
+        val closePanel: (() -> Unit)? = when {
+            showQuickMenu -> ({ showQuickMenu = false })
+            showClips -> ({ showClips = false })
+            showEmoji -> ({ showEmoji = false })
+            showMenu -> ({ showMenu = false })
+            showHeightAdjustBar -> ({ showHeightAdjustBar = false })
+            chunkPanelOpen -> onCloseDictationVariants
+            expanded -> ({ expanded = false })
+            else -> null
+        }
+        SideEffect { panelBack.close = closePanel }
         val slide = animateFloatAsState(if (expanded) 1f else 0f, tween(180), label = "候補展開")
         // 端末のフォントにない絵文字は並べない。
         val shown = remember(state.candidates) {
@@ -187,12 +209,15 @@ fun KeyVoiceImeRoot(
                 val topStrip: @Composable () -> Unit = {
                 // キーボード表示時は上部ストリップを常に固定高（42dp）で確保し、打鍵による高さジャンプを防止
                 if (edits.action == null && edits.state != null) {
-                    CorrectionBar(edits, undo, redo)
+                    CorrectionBar(edits, undo, redo, polish = state.lastVoiceInsert?.takeUnless { it.isPolishing }?.let {
+                        (if (it.isPolishedApplied) "原文に戻す" else "AI校正") to onTogglePolishLastVoice
+                    })
                 } else if (edits.action != null) {
                     Text(if (edits.action == com.keyvoice.ime.ime.VoiceAction.COMMAND) "編集指示を話してください" else "選んだ部分を話し直してください",
                         color = colors.textPrimary, modifier = Modifier.padding(8.dp))
                 }
-                if (state.inputMode == InputMode.KEYBOARD && (edits.state == null || state.lastVoiceInsert != null)) {
+                // 修正バーと重ねると高さが増え、キーの位置もずれるため、どちらか一方だけを出す。
+                if (state.inputMode == InputMode.KEYBOARD && edits.state == null) {
                     val showCandidateStrip = !sideLayout && (state.candidates.isNotEmpty() || state.isLlmThinking)
                     val selectionReconvert = state.selectionReconvert
                     val showSelectionStrip = !showCandidateStrip && selectionReconvert?.isVisible == true
@@ -294,7 +319,7 @@ fun KeyVoiceImeRoot(
                                     onBackspace = onBackspace,
                                     onEnter = onEnter,
                                     onBackToKeyboard = onToggleVoiceMode,
-                                    onOpenSettings = onOpenSettings,
+                                    onOpenSettings = onOpenModels,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(voiceHeight),
@@ -358,7 +383,7 @@ fun KeyVoiceImeRoot(
                                         onBackspace = onBackspace,
                                         onEnter = onEnter,
                                         onBackToKeyboard = {},
-                                        onOpenSettings = onOpenSettings,
+                                        onOpenSettings = onOpenModels,
                                         modifier = Modifier
                                             .weight(0.95f)
                                             .height(dockHeight),
@@ -398,7 +423,7 @@ fun KeyVoiceImeRoot(
                                     onMoveCursor = onMoveCursor,
                                     onSpace = onSpace,
                                     onEnter = onEnter,
-                                    onBackToKana = { onSwitchLayout(KeyboardLayoutMode.FLICK_12KEY) },
+                                    onBackToKana = onCycleLayout,
                                     onOpenQuickMenu = { showQuickMenu = true },
                                     onToggleVoice = onToggleVoiceMode,
                                     modifier = Modifier.fillMaxWidth(),
@@ -563,6 +588,7 @@ fun KeyVoiceImeRoot(
                     )
                 }
             }
+        }
         }
     }
 }

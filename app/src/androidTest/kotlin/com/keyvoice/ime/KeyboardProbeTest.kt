@@ -82,7 +82,7 @@ class KeyboardProbeTest {
         if (guide) waitFor("dismiss") { find("▲") == null }
     }
 
-    private fun launch(seed: String, pos: Int = seed.length) {
+    private fun launch(seed: String, pos: Int = seed.length, ready: String = "カーソル左") {
         if (::activity.isInitialized) {
             main { activity.finish() }
             instrumentation.waitForIdleSync()
@@ -99,7 +99,7 @@ class KeyboardProbeTest {
             field.windowInsetsController?.show(android.view.WindowInsets.Type.ime())
             imm.showSoftInput(field, 0)
         }
-        key("カーソル左")
+        key(ready)
         Thread.sleep(400)
     }
 
@@ -270,6 +270,84 @@ class KeyboardProbeTest {
             text == "abc\n"
         }
         check(sent == 0) { "send=$sent" }
+    }
+
+    /** 読み上げ機能と同じ操作でキーを押す。[action] はフリックで入る文字。 */
+    private fun press(name: String, action: String? = null) {
+        // キーの文字は子のノードにあるため、それを含む押せるノードを探す。
+        fun visit(node: AccessibilityNodeInfo?, parent: AccessibilityNodeInfo? = null): AccessibilityNodeInfo? {
+            if (node == null) return null
+            val target = if (node.isClickable) node else parent
+            // 候補欄にも同じ文字が並ぶので、フリックの操作を持つキーだけを選ぶ。
+            val offers = action == null || target?.actionList.orEmpty().any { it.label?.toString() == action }
+            if (offers && (node.text?.toString() == name || node.contentDescription?.toString() == name)) return target
+            for (i in 0 until node.childCount) visit(node.getChild(i), target)?.let { return it }
+            return null
+        }
+        var node: AccessibilityNodeInfo? = null
+        waitFor("press=$name") {
+            if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
+            node = automation.windows
+                .filter { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+                .firstNotNullOfOrNull { visit(it.root) }
+            node != null
+        }
+        val target = checkNotNull(node)
+        val id = if (action == null) AccessibilityNodeInfo.ACTION_CLICK
+            else target.actionList.first { it.label?.toString() == action }.id
+        check(target.performAction(id)) { "press=$name/$action" }
+        Thread.sleep(400)
+    }
+
+    @Test fun layoutsDeletionAndBackByAccessibilityActions() = probe {
+        fun expectText(expected: String) {
+            var actual = ""
+            try {
+                waitFor("text") { main { actual = field.text.toString() }; actual == expected }
+            } catch (failure: Throwable) {
+                error("expected=$expected actual=$actual")
+            }
+        }
+        fun fresh(name: String): Rect? {
+            if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
+            return find(name)
+        }
+        fun see(name: String) = waitFor("see=$name") { fresh(name) != null }
+        launch("")
+        // 変換の確定後は1文字ずつ消え、「元に戻す」では確定前に戻る。
+        press("か"); press("か", "き"); press("か", "く")
+        expectText("かきく")
+        press("変換"); press("変換")
+        var converted = ""
+        main { converted = field.text.toString() }
+        press("確定")
+        press("元に戻す"); expectText(converted)
+        check(BaseInputConnection.getComposingSpanStart(field.text) >= 0)
+        press("確定")
+        press("削除"); expectText(converted.dropLast(1))
+
+        // 既定のローマ字配列から英字へ移り、また戻れる。
+        runBlocking { app.settingsRepository.update { it.copy(defaultLayout = KeyboardLayoutMode.QWERTY_JP) } }
+        launch("", 0, ready = "スペース")
+        press("あ/A"); see("English • Swipe")
+        press("あ/A"); see("スペース")
+        press("k"); press("a"); press("h", "ー"); press("、")
+        expectText("かー、")
+        press("確定")
+
+        // 戻る操作では、開いているメニューだけを閉じる。
+        press("メニュー"); see("メニューを閉じる")
+        instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        waitFor("menu closed") { fresh("メニューを閉じる") == null }
+        see("スペース")
+
+        // Enter は入力欄の操作を示す。
+        main {
+            field.setSingleLine()
+            field.imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+            app.getSystemService(InputMethodManager::class.java).restartInput(field)
+        }
+        see("検索")
     }
 
     /** 絵文字の挿入と削除、横画面で入力欄とキーが両方見えること。 */
