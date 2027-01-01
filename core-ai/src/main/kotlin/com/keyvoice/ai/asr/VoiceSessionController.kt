@@ -29,6 +29,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 data class VoiceConfiguration(
     val plan: RecognitionPlan,
     val variants: (suspend (String, String) -> List<String>)? = null,
+    /** 認識が崩れたとみて推測した文。[variants] の後から足す。 */
+    val guesses: (suspend (String, String) -> List<String>)? = null,
+    val onGuessChosen: (raw: String, chosen: String) -> Unit = { _, _ -> },
     val autoPolish: Boolean = false,
     val polish: suspend (String, String) -> PolishResult,
 )
@@ -39,6 +42,7 @@ sealed interface VoiceSessionState {
     data class Review(
         val raw: String,
         val variants: List<String>?,
+        val guesses: List<String> = emptyList(),
         val choose: (String?) -> Unit,
     ) : VoiceSessionState
 
@@ -140,7 +144,8 @@ class VoiceSessionController(
                             }
                         } else PolishResult(raw, "そのまま入力")
                     }
-                    else -> resolveSpeech(raw, finish, { config.variants?.invoke(raw, alternative).orEmpty() }) {
+                    else -> resolveSpeech(raw, finish, { config.variants?.invoke(raw, alternative).orEmpty() },
+                        { config.guesses?.invoke(raw, alternative).orEmpty() }, { config.onGuessChosen(raw, it) }) {
                         _state.value = it
                     }
                 }
@@ -266,23 +271,39 @@ internal suspend fun resolveSpeech(
     raw: String,
     finish: VoiceFinish,
     generate: suspend () -> List<String>,
+    guess: suspend () -> List<String> = { emptyList() },
+    onGuessChosen: (String) -> Unit = {},
     publish: (VoiceSessionState) -> Unit,
 ): PolishResult {
-    suspend fun choose(variants: List<String>?): String? {
-        val answer = CompletableDeferred<String?>()
-        publish(VoiceSessionState.Review(raw, variants) { answer.complete(it) })
-        return answer.await()
-    }
-    val original = PolishResult(raw, "そのまま入力")
-    if (finish == VoiceFinish.SEND || finish == VoiceFinish.REVIEW && choose(null) != null) return original
-    publish(VoiceSessionState.Processing(raw))
-    val variants = try {
-        generate()
+    var guesses = emptyList<String>()
+    suspend fun attempt(block: suspend () -> List<String>): List<String> = try {
+        block()
     } catch (e: Exception) {
         currentCoroutineContext().ensureActive()
         emptyList()
     }
+    suspend fun choose(variants: List<String>?): String? {
+        val answer = CompletableDeferred<String?>()
+        publish(VoiceSessionState.Review(raw, variants) { answer.complete(it) })
+        if (variants == null) return answer.await()
+        return coroutineScope {
+            // 推測を待つ間も、変換候補から選べるようにする。
+            val guessing = launch {
+                guesses = attempt(guess) - variants.toSet()
+                if (guesses.isNotEmpty() && !answer.isCompleted) {
+                    publish(VoiceSessionState.Review(raw, variants, guesses) { answer.complete(it) })
+                }
+            }
+            answer.await().also { guessing.cancel() }
+        }
+    }
+    val original = PolishResult(raw, "そのまま入力")
+    if (finish == VoiceFinish.SEND || finish == VoiceFinish.REVIEW && choose(null) != null) return original
+    publish(VoiceSessionState.Processing(raw))
+    val variants = attempt(generate)
     currentCoroutineContext().ensureActive()
     val selection = choose(variants)
-    return if (selection == null || selection !in variants) original else PolishResult(selection, "AI変換")
+    if (selection in guesses) onGuessChosen(selection!!)
+    return if (selection == null || selection !in variants && selection !in guesses) original
+    else PolishResult(selection, "AI変換")
 }

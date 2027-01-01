@@ -27,6 +27,25 @@ import org.junit.Test
 class DictationSuspectUiTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun guessesAreShownApartFromVariants() {
+        val chunk = DictationChunk("きぼどの設定", open = true, variants = listOf("規模の設定"), guesses = listOf("キーボードの設定"))
+        var chosen = ""
+        compose.setContent {
+            MaterialTheme {
+                Column(Modifier.width(344.dp).testTag("dictation")) {
+                    DictationVariantsPanel(chunk, { chosen = it }, {}, Modifier.height(280.dp))
+                }
+            }
+        }
+        InstrumentationRegistry.getInstrumentation().targetContext.cacheDir.resolve("guesses.png").outputStream().use {
+            compose.onNodeWithTag("dictation").captureToImage().asAndroidBitmap()
+                .compress(android.graphics.Bitmap.CompressFormat.PNG, 90, it)
+        }
+        compose.onNodeWithText("もしかして", substring = true).assertExists()
+        compose.onNodeWithText("キーボードの設定").performClick()
+        assertEquals("キーボードの設定", chosen)
+    }
+
     @Test fun marksWordAndReplacesOnlyIt() {
         val text = "今回の件については、それ意外の方法も検討したいと思います。"
         val at = text.indexOf("意外")

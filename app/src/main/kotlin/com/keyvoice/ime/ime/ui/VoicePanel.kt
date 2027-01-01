@@ -588,7 +588,7 @@ private fun TranscriptReview(
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(when {
             variants == null -> "認識結果"
-            variants.isEmpty() -> "別候補なし · 原文を確認してください"
+            variants.isEmpty() && review.guesses.isEmpty() -> "別候補なし · 原文を確認してください"
             else -> "候補をタップして入力"
         }, color = colors.textSecondary, fontSize = 12.sp)
         LazyColumn(Modifier.weight(1f).fillMaxWidth(),
@@ -596,6 +596,13 @@ private fun TranscriptReview(
             items(variants.orEmpty().size) { index ->
                 val value = variants.orEmpty()[index]
                 Text(markDifferences(value, variants.orEmpty() + review.raw), Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                    .background(colors.aiContainer).clickable { review.choose(value) }.padding(12.dp),
+                    color = colors.textPrimary, fontSize = 16.sp)
+            }
+            if (review.guesses.isNotEmpty()) item { GuessHeader() }
+            items(review.guesses.size) { index ->
+                val value = review.guesses[index]
+                Text(markDifferences(value, listOf(review.raw)), Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
                     .background(colors.aiContainer).clickable { review.choose(value) }.padding(12.dp),
                     color = colors.textPrimary, fontSize = 16.sp)
             }

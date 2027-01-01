@@ -122,8 +122,8 @@ fun SettingsTab(
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 SwitchRow(
-                    title = "曖昧入力・Typo 候補を表示（曖）",
-                    subtitle = "フリック誤爆・濁点抜け・文字転置・ローマ字 Typo を従来候補と併用",
+                    title = "曖昧入力・Typo 候補を表示（曖・もしかして）",
+                    subtitle = "フリック誤爆・濁点抜け・文字転置・ローマ字 Typo を従来候補と併用。12キーでは手が止まると、文全体から打ち間違いを推測",
                     checked = settings.enableFuzzyTyping,
                     onCheckedChange = { v -> onUpdate { it.copy(enableFuzzyTyping = v) } },
                 )

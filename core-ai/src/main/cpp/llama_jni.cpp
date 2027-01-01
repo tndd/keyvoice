@@ -2,6 +2,8 @@
 #include <android/log.h>
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
+#include <map>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -684,6 +686,348 @@ std::string runScoreTexts(LlamaSession *session, const std::string &prefix, cons
     return joined;
 }
 
+// runScoreTexts と同じ値を、多くの文についてまとめて求める。全部の文に共通する書き出しは1回だけ計算する。
+std::string runScoreBatch(LlamaSession *session, const std::string &prefix, const std::string &texts) {
+    std::lock_guard<std::mutex> lock(session->mu);
+    const int32_t n_vocab = llama_vocab_n_tokens(session->vocab);
+    auto tokenize = [&](const std::string &text) {
+        std::vector<llama_token> tokens(text.size() + 8);
+        const int n = llama_tokenize(session->vocab, text.c_str(), static_cast<int32_t>(text.size()),
+                                     tokens.data(), static_cast<int32_t>(tokens.size()), true, true);
+        tokens.resize(static_cast<size_t>(std::max(n, 0)));
+        return tokens;
+    };
+    std::vector<std::vector<llama_token>> items;
+    for (size_t begin = 0; begin <= texts.size();) {
+        const size_t end = std::min(texts.find('\x1E', begin), texts.size());
+        items.push_back(tokenize(prefix + texts.substr(begin, end - begin)));
+        begin = end + 1;
+    }
+    const std::vector<llama_token> head = tokenize(prefix);
+    size_t shared = items[0].size();
+    for (const auto &tokens : items) {
+        size_t same = 0;
+        while (same < shared && same < tokens.size() && tokens[same] == items[0][same]) ++same;
+        // 続きが1つもない文を作らない。
+        shared = std::min(same, tokens.empty() ? 0 : tokens.size() - 1);
+    }
+    const size_t capacity = static_cast<size_t>(session->n_ctx);
+    const int lanes = static_cast<int>(llama_n_seq_max(session->ctx)) - 1;
+    if (shared == 0 || shared >= capacity || lanes < 1) return "";
+    size_t start = 0;
+    while (start < head.size() && start < shared && head[start] == items[0][start]) ++start;
+    start = std::max<size_t>(start, 1);
+
+    llama_memory_t mem = llama_get_memory(session->ctx);
+    llama_memory_clear(mem, true);
+    llama_batch batch = llama_batch_init(session->n_ctx, 0, 1);
+    auto add = [&](llama_token token, size_t position, llama_seq_id seq, bool output) {
+        const int slot = batch.n_tokens++;
+        batch.token[slot] = token;
+        batch.pos[slot] = static_cast<llama_pos>(position);
+        batch.n_seq_id[slot] = 1;
+        batch.seq_id[slot][0] = seq;
+        batch.logits[slot] = output;
+    };
+    // index 番目の出力で、token が続く対数確率。正規化の値は同じ出力で使い回す。
+    auto normalizer = [&](const float *logits) {
+        const float top = *std::max_element(logits, logits + n_vocab);
+        double sum = 0.0;
+        for (int32_t t = 0; t < n_vocab; ++t) sum += std::exp(logits[t] - top);
+        return top + std::log(sum);
+    };
+    batch.n_tokens = 0;
+    for (size_t i = 0; i < shared; ++i) add(items[0][i], i, 0, i + 1 >= start);
+    if (llama_decode(session->ctx, batch) != 0) {
+        llama_batch_free(batch);
+        return "";
+    }
+    double common = 0.0;
+    for (size_t i = start; i < shared; ++i) {
+        const float *logits = llama_get_logits_ith(session->ctx, static_cast<int32_t>(i - 1));
+        common += logits[items[0][i]] - normalizer(logits);
+    }
+    const float *last = llama_get_logits_ith(session->ctx, static_cast<int32_t>(shared - 1));
+    const double lastNorm = normalizer(last);
+    const std::vector<float> next(last, last + n_vocab);
+
+    std::vector<double> scores(items.size(), std::nan(""));
+    for (size_t from = 0; from < items.size();) {
+        batch.n_tokens = 0;
+        size_t to = from;
+        std::vector<int> offsets;
+        while (to < items.size() && static_cast<int>(to - from) < lanes) {
+            const size_t rest = items[to].size() - shared;
+            if (shared + static_cast<size_t>(batch.n_tokens) + rest > capacity) break;
+            const auto seq = static_cast<llama_seq_id>(to - from + 1);
+            llama_memory_seq_cp(mem, 0, seq, -1, -1);
+            offsets.push_back(batch.n_tokens);
+            // 最後の字の後ろは使わないので計算しない。
+            for (size_t i = 0; i + 1 < rest; ++i) add(items[to][shared + i], shared + i, seq, true);
+            ++to;
+        }
+        if (to == from) { // 長すぎる文は測らない。
+            ++from;
+            continue;
+        }
+        const bool decoded = batch.n_tokens == 0 || llama_decode(session->ctx, batch) == 0;
+        for (size_t item = from; decoded && item < to; ++item) {
+            double score = common + next[items[item][shared]] - lastNorm;
+            for (size_t i = shared + 1; i < items[item].size(); ++i) {
+                const int index = offsets[item - from] + static_cast<int>(i - shared - 1);
+                const float *logits = llama_get_logits_ith(session->ctx, index);
+                score += logits[items[item][i]] - normalizer(logits);
+            }
+            scores[item] = score;
+        }
+        for (size_t item = from; item < to; ++item) llama_memory_seq_rm(mem, static_cast<llama_seq_id>(item - from + 1), -1, -1);
+        from = to;
+    }
+    llama_batch_free(batch);
+    std::string joined;
+    for (size_t i = 0; i < scores.size(); ++i) {
+        if (i > 0) joined.push_back('\x1E');
+        joined.append(std::to_string(scores[i]));
+    }
+    return joined;
+}
+
+// かなの打ち間違い・聞き違いの起こりやすさ。行か段が同じ字は近く、濁点や小書きだけの違いはさらに近い。
+struct KanaShape { int row; int column; };
+
+const std::map<std::string, KanaShape> &kanaShapes() {
+    static const std::map<std::string, KanaShape> shapes = [] {
+        // 濁音・半濁音・小書きは、元の行と同じ番号にする。
+        const std::vector<std::pair<int, std::vector<std::string>>> rows = {
+                {0, {"ア", "イ", "ウ", "エ", "オ"}}, {1, {"カ", "キ", "ク", "ケ", "コ"}},
+                {2, {"サ", "シ", "ス", "セ", "ソ"}}, {3, {"タ", "チ", "ツ", "テ", "ト"}},
+                {4, {"ナ", "ニ", "ヌ", "ネ", "ノ"}}, {5, {"ハ", "ヒ", "フ", "ヘ", "ホ"}},
+                {6, {"マ", "ミ", "ム", "メ", "モ"}}, {7, {"ヤ", "", "ユ", "", "ヨ"}},
+                {8, {"ラ", "リ", "ル", "レ", "ロ"}}, {9, {"ワ", "", "", "", "ヲ"}},
+                {1, {"ガ", "ギ", "グ", "ゲ", "ゴ"}}, {2, {"ザ", "ジ", "ズ", "ゼ", "ゾ"}},
+                {3, {"ダ", "ヂ", "ヅ", "デ", "ド"}}, {5, {"バ", "ビ", "ブ", "ベ", "ボ"}},
+                {5, {"パ", "ピ", "プ", "ペ", "ポ"}}, {0, {"ァ", "ィ", "ゥ", "ェ", "ォ"}},
+                {7, {"ャ", "", "ュ", "", "ョ"}}, {3, {"", "", "ッ", "", ""}}, {0, {"", "", "ヴ", "", ""}},
+        };
+        std::map<std::string, KanaShape> result;
+        for (const auto &row : rows) {
+            for (int column = 0; column < 5; ++column) {
+                const std::string &kana = row.second[static_cast<size_t>(column)];
+                if (!kana.empty()) result[kana] = {row.first, column};
+            }
+        }
+        result["ン"] = {4, 9};
+        result["ー"] = {20, 9};
+        return result;
+    }();
+    return shapes;
+}
+
+constexpr float RESTORE_MISSING = 5.0f; // 抜けた字を補う
+constexpr float RESTORE_EXTRA = 6.0f;   // 余分な字を除く
+
+float substitutionCost(const KanaShape &a, const KanaShape &b) {
+    if (a.row == b.row && a.column == b.column) return 2.5f;
+    return a.row == b.row || a.column == b.column ? 5.0f : 9.0f;
+}
+
+// 12キーのフリックの打ち間違い。キーの近さと、弾く向き（0 中央・1 左・2 上・3 右・4 下）で決める。
+float flickCost(const std::string &typed, const std::string &intended) {
+    struct Flick { int key; int direction; };
+    auto locate = [](const std::string &kana) -> Flick {
+        if (kana == "ヲ") return {9, 1};
+        if (kana == "ン") return {9, 2};
+        if (kana == "ー") return {9, 3};
+        const KanaShape &shape = kanaShapes().at(kana);
+        return {shape.row, shape.column};
+    };
+    const Flick a = locate(typed), b = locate(intended);
+    // 濁点・半濁点・小書きの付け忘れ。
+    if (a.key == b.key && a.direction == b.direction) return 2.5f;
+    if (a.key == b.key) return a.direction == 0 || b.direction == 0 ? 4.0f : 5.0f;
+    // わ行のキーは、最下段の中央にある。
+    auto row = [](int key) { return key == 9 ? 3 : key / 3; };
+    auto column = [](int key) { return key == 9 ? 1 : key % 3; };
+    const int distance = std::abs(row(a.key) - row(b.key)) + std::abs(column(a.key) - column(b.key));
+    if (a.direction != b.direction) return distance == 1 ? 8.0f : 10.0f;
+    return distance == 1 ? 4.5f : distance == 2 ? 6.0f : 8.0f;
+}
+
+std::vector<std::string> splitUtf8(const std::string &text) {
+    std::vector<std::string> out;
+    for (size_t i = 0; i < text.size();) {
+        const auto c = static_cast<unsigned char>(text[i]);
+        const size_t length = c < 0x80 ? 1 : (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : 4;
+        out.push_back(text.substr(i, length));
+        i += length;
+    }
+    return out;
+}
+
+// 字の抜け・余分・取り違えを含むカタカナの読み observed から、本来の読みの候補を推定する。
+// 読みとしての自然さ（zenz が prefix に続けて読みを出す確率）から、崩れ方の重みを引いた点で探索する。
+// かな以外の文字は変えない。返り値は runBeamCompletion と同じ形式で、元の読みは含めない。
+// flick なら12キーの打ち間違い、そうでなければ聞き違いとして重みを付ける。
+std::string runRestoreReading(
+        LlamaSession *session, const std::string &prefix, const std::string &observed, jint beamWidth, bool flick) {
+    std::lock_guard<std::mutex> lock(session->mu);
+    const int width = std::min<int>(beamWidth, static_cast<int>(llama_n_seq_max(session->ctx)));
+    const std::vector<std::string> input = splitUtf8(observed);
+    const int length = static_cast<int>(input.size());
+    if (prefix.empty() || length == 0 || width <= 0) return "";
+    // 補った字の分だけ入力より長くなる。
+    constexpr int MAX_GROWTH = 5;
+
+    auto tokenize = [&](const std::string &text, bool special) {
+        std::vector<llama_token> tokens(text.size() + 8);
+        const int n = llama_tokenize(session->vocab, text.c_str(), static_cast<int32_t>(text.size()),
+                                     tokens.data(), static_cast<int32_t>(tokens.size()), special, true);
+        tokens.resize(static_cast<size_t>(std::max(n, 0)));
+        return tokens;
+    };
+    std::vector<llama_token> head = tokenize(prefix, true);
+    // 読みの終わりの記号は複数トークンになる。先頭が出れば残りは決まるため、先頭だけで測る。
+    const std::vector<llama_token> tail = tokenize("\uEE01", false);
+    if (head.empty() || tail.empty() ||
+        static_cast<int>(head.size()) + width * (length + MAX_GROWTH) > session->n_ctx) return "";
+
+    struct Kana { std::string text; KanaShape shape; llama_token token; };
+    std::vector<Kana> kana;
+    for (const auto &item : kanaShapes()) {
+        const auto tokens = tokenize(item.first, false);
+        if (tokens.size() == 1) kana.push_back({item.first, item.second, tokens[0]});
+    }
+    std::vector<llama_token> fixed(input.size(), -1);
+    for (size_t i = 0; i < input.size(); ++i) {
+        if (kanaShapes().count(input[i]) != 0) continue;
+        const auto tokens = tokenize(input[i], false);
+        // 1トークンで表せない字を含む読みは扱わない。
+        if (tokens.size() != 1) return "";
+        fixed[i] = tokens[0];
+    }
+
+    llama_memory_t mem = llama_get_memory(session->ctx);
+    llama_memory_clear(mem, true);
+    if (llama_decode(session->ctx, llama_batch_get_one(head.data(), static_cast<int32_t>(head.size()))) != 0) return "";
+
+    // at は入力をどこまで読んだか。parent は展開元の番号。
+    struct Path { std::string text; int at; float score; size_t parent; llama_token next; llama_seq_id seq; int logitIndex; };
+    std::vector<Path> paths{{"", 0, 0.0f, 0, 0, 0, -1}};
+    std::map<std::string, float> finished;
+    const int32_t n_vocab = llama_vocab_n_tokens(session->vocab);
+    llama_batch batch = llama_batch_init(width, 0, 1);
+    int position = static_cast<int>(head.size());
+
+    for (int step = 0; step < length + MAX_GROWTH; ++step) {
+        std::map<std::pair<std::string, int>, Path> expanded;
+        auto offer = [&](std::string text, int at, float score, size_t parent, llama_token token) {
+            const auto key = std::make_pair(text, at);
+            const auto found = expanded.find(key);
+            if (found != expanded.end() && found->second.score >= score) return;
+            expanded[key] = {std::move(text), at, score, parent, token, 0, -1};
+        };
+        for (size_t p = 0; p < paths.size(); ++p) {
+            const Path &path = paths[p];
+            const float *logits = llama_get_logits_ith(session->ctx, path.logitIndex);
+            if (logits == nullptr) continue;
+            const float top = *std::max_element(logits, logits + n_vocab);
+            double sum = 0.0;
+            for (int32_t t = 0; t < n_vocab; ++t) sum += std::exp(logits[t] - top);
+            const float norm = top + static_cast<float>(std::log(sum));
+            for (int skipped = 0; skipped <= 1 && path.at + skipped <= length; ++skipped) {
+                // かな以外は読み飛ばさない。
+                if (skipped == 1 && fixed[static_cast<size_t>(path.at)] >= 0) break;
+                const int at = path.at + skipped;
+                const float base = path.score - static_cast<float>(skipped) * RESTORE_EXTRA - norm;
+                if (at == length) {
+                    if (path.text.empty()) continue;
+                    const float score = base + logits[tail[0]];
+                    const auto found = finished.find(path.text);
+                    if (found == finished.end() || found->second < score) finished[path.text] = score;
+                } else if (fixed[static_cast<size_t>(at)] >= 0) {
+                    const llama_token token = fixed[static_cast<size_t>(at)];
+                    offer(path.text + input[static_cast<size_t>(at)], at + 1, base + logits[token], p, token);
+                }
+                const bool readable = at < length && fixed[static_cast<size_t>(at)] < 0;
+                const KanaShape shape = readable ? kanaShapes().at(input[static_cast<size_t>(at)]) : KanaShape{};
+                for (const auto &k : kana) {
+                    const float score = base + logits[k.token];
+                    if (readable) {
+                        const std::string &seen = input[static_cast<size_t>(at)];
+                        const float cost = k.text == seen ? 0.0f
+                                : flick ? flickCost(seen, k.text) : substitutionCost(shape, k.shape);
+                        offer(path.text + k.text, at + 1, score - cost, p, k.token);
+                    }
+                    if (skipped == 0) offer(path.text + k.text, at, score - RESTORE_MISSING, p, k.token);
+                }
+            }
+        }
+
+        std::vector<Path> ranked;
+        ranked.reserve(expanded.size());
+        for (auto &item : expanded) ranked.push_back(std::move(item.second));
+        std::sort(ranked.begin(), ranked.end(), [](const Path &a, const Path &b) { return a.score > b.score; });
+        // 入力をあまり読んでいない候補は点が高く出るため、読んだ位置ごとに残す数を限る。
+        const int perPosition = std::max(1, width * 7 / 16);
+        std::map<int, int> taken;
+        std::vector<Path> next;
+        for (auto &path : ranked) {
+            if (static_cast<int>(next.size()) >= width) break;
+            if (taken[path.at]++ < perPosition) next.push_back(std::move(path));
+        }
+        if (next.empty() || step + 1 == length + MAX_GROWTH) break;
+
+        // KV の引き継ぎは runBeamCompletion と同じ。
+        std::vector<bool> used(static_cast<size_t>(width), false);
+        std::vector<bool> claimed(paths.size(), false);
+        std::vector<llama_seq_id> assigned(next.size(), -1);
+        for (size_t i = 0; i < next.size(); ++i) {
+            if (claimed[next[i].parent]) continue;
+            claimed[next[i].parent] = true;
+            assigned[i] = paths[next[i].parent].seq;
+            used[static_cast<size_t>(assigned[i])] = true;
+        }
+        for (size_t i = 0; i < next.size(); ++i) {
+            if (assigned[i] >= 0) continue;
+            llama_seq_id slot = 0;
+            while (used[static_cast<size_t>(slot)]) ++slot;
+            used[static_cast<size_t>(slot)] = true;
+            llama_memory_seq_rm(mem, slot, -1, -1);
+            llama_memory_seq_cp(mem, paths[next[i].parent].seq, slot, -1, -1);
+            assigned[i] = slot;
+        }
+        for (int slot = 0; slot < width; ++slot) {
+            if (!used[static_cast<size_t>(slot)]) llama_memory_seq_rm(mem, slot, -1, -1);
+        }
+        batch.n_tokens = static_cast<int32_t>(next.size());
+        for (size_t i = 0; i < next.size(); ++i) {
+            next[i].seq = assigned[i];
+            next[i].logitIndex = static_cast<int>(i);
+            batch.token[i] = next[i].next;
+            batch.pos[i] = position;
+            batch.n_seq_id[i] = 1;
+            batch.seq_id[i][0] = assigned[i];
+            batch.logits[i] = 1;
+        }
+        ++position;
+        paths = std::move(next);
+        if (llama_decode(session->ctx, batch) != 0) break;
+    }
+    llama_batch_free(batch);
+
+    finished.erase(observed);
+    std::vector<std::pair<std::string, float>> results(finished.begin(), finished.end());
+    std::sort(results.begin(), results.end(), [](const auto &a, const auto &b) { return a.second > b.second; });
+    if (results.size() > 8) results.resize(8);
+    std::string joined;
+    for (const auto &item : results) {
+        if (!joined.empty()) joined.push_back('\x1E');
+        joined.append(std::to_string(item.second)).push_back('\x1F');
+        joined.append(sanitizeUtf8(item.first));
+    }
+    return joined;
+}
+
 } // namespace
 
 extern "C" {
@@ -865,6 +1209,26 @@ Java_com_keyvoice_ai_llm_LlamaNative_nativeScoreTexts(
     const std::string output = runScoreTexts(
             reinterpret_cast<LlamaSession *>(handle),
             jstringToStdString(env, jPrefix), jstringToStdString(env, jTexts));
+    return env->NewStringUTF(output.c_str());
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_keyvoice_ai_llm_LlamaNative_nativeScoreBatch(
+        JNIEnv *env, jobject, jlong handle, jstring jPrefix, jstring jTexts) {
+    if (handle == 0) return env->NewStringUTF("");
+    const std::string output = runScoreBatch(
+            reinterpret_cast<LlamaSession *>(handle),
+            jstringToStdString(env, jPrefix), jstringToStdString(env, jTexts));
+    return env->NewStringUTF(output.c_str());
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_keyvoice_ai_llm_LlamaNative_nativeRestoreReading(
+        JNIEnv *env, jobject, jlong handle, jstring jPrefix, jstring jReading, jint beamWidth, jboolean flick) {
+    if (handle == 0) return env->NewStringUTF("");
+    const std::string output = runRestoreReading(
+            reinterpret_cast<LlamaSession *>(handle),
+            jstringToStdString(env, jPrefix), jstringToStdString(env, jReading), beamWidth, flick == JNI_TRUE);
     return env->NewStringUTF(output.c_str());
 }
 
