@@ -1,5 +1,6 @@
 package com.keyvoice.ime.ime.ui
 
+import com.keyvoice.ime.ui.KeyVoiceIcons
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
