@@ -119,7 +119,7 @@ class KeyboardProbeTest {
 
     private fun probe(run: () -> Unit) {
         assumeTrue(InstrumentationRegistry.getArguments().getString("probe") == "true")
-        val ime = app.packageName + "/com.keyvoice.ime.ime.KeyVoiceImeService"
+        val ime = android.content.ComponentName(app, com.keyvoice.ime.ime.KeyVoiceImeService::class.java).flattenToShortString()
         android.os.ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand("ime set $ime")).use { it.readBytes() }
         Thread.sleep(600)
         val repo = app.settingsRepository
