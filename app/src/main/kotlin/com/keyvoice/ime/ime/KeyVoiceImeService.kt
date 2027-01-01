@@ -229,7 +229,16 @@ class KeyVoiceImeService :
                 app.persistWords()
             },
             dictationVariants = { raw -> app.dictationVariants(raw, edits.context(raw, "")) },
-            rewriteDictation = { text -> app.rewriteDictation(text, edits.context(text, "")) },
+            rewriteDictation = { text ->
+                try {
+                    app.rewriteDictation(text, edits.context(text, ""))
+                } finally {
+                    // 整形モデルを読み込んだので、省メモリ設定に合わせて解放を予約し直す。
+                    if (!dictation.isActive && voiceController.state.value is VoiceSessionState.Idle) {
+                        voiceController.resetToIdle()
+                    }
+                }
+            },
             dictationSuspects = { text ->
                 app.dictationSuspects(text, edits.context(text, "").before).map { it.first }
             },
@@ -307,10 +316,11 @@ class KeyVoiceImeService :
                         voiceController.resetToIdle()
                         return@collect
                     }
+                    val target = currentInputConnection
                     val spoken = if (voiceState.wasPolished) voiceState.rawText
                     else app.autoCommas(voiceState.rawText, edits.context("", "").before)
-                    // 読点を足す間に入力欄が変わった場合は、取り消された認識として扱う。
-                    if (voiceController.state.value !== voiceState) return@collect
+                    // 読点を足す間に入力欄が変わった場合は、別の欄へ入れないように捨てる。
+                    if (currentInputConnection !== target) return@collect
                     controller.onVoiceInstantCommitted(
                         rawText = spoken,
                         polishedText = voiceState.polishedText.takeUnless { it == voiceState.rawText },
@@ -321,7 +331,8 @@ class KeyVoiceImeService :
                         if (voiceState.wasPolished) voiceState.polishedText else spoken,
                         voiceState.alternative,
                     )
-                    voiceController.resetToIdle()
+                    // 読点を足す間に次の録音が始まっていたら、その状態は変えない。
+                    if (voiceController.state.value === voiceState) voiceController.resetToIdle()
                 } else {
                     controller.updateVoiceState(voiceState)
                 }
