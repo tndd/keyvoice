@@ -62,7 +62,7 @@ class KanaKanjiConverter(
         // 読み全体を1語と読むのがいちばん自然なら、予測と補正をその語の後ろに置く。
         val word = words.minOfOrNull { it.score }
         val floor = if (word != null && paths.none { it.cost < word }) word + 1 else Int.MIN_VALUE
-        ranked += predictions(reading, floor)
+        ranked += predictions(reading, floor, ranked.minOfOrNull { it.score })
         if (request.enableFuzzy) ranked += typoCandidates(reading, request.rawRomaji, floor)
         // 読み全体を学習した候補を最優先にし、よく選ぶ順に並べる。
         val sorted = ranked
@@ -70,7 +70,7 @@ class KanaKanjiConverter(
             .distinctBy { it.text }
         val numbered = withArabicNumbers(sorted, paths, reading)
         val listed = (numbered + literals(reading, request.rawRomaji)).distinctBy { it.text }
-        return withSymbols(withKanaForms(listed, reading, request.maxCandidates), reading)
+        return withSymbols(withKanaForms(listed, reading, request.rawRomaji, request.maxCandidates), reading)
     }
 
     /** 読み全体が1語の候補。N-best に入りきらない同音語を補う。 */
@@ -81,12 +81,15 @@ class KanaKanjiConverter(
                 Candidate(it, reading, wordCost(reading, it) + kanaCost(reading, it), sourceOf(reading, it))
             }
 
-    private fun predictions(reading: String, floor: Int): List<Candidate> =
-        dictionary.predictPrefix(reading, limit = 8).filter { it.reading != reading }.map {
-            val missing = it.reading.length - reading.length
-            val cost = wordCost(it.reading, it.surface) + missing * PREDICT_MISSING_COST +
+    /** 前方一致の予測。前に選んだ語は、長くても最良の変換 [best] のすぐ後ろに出す。 */
+    private fun predictions(reading: String, floor: Int, best: Int?): List<Candidate> =
+        dictionary.predictPrefix(reading, limit = 8).filter { it.reading != reading }.mapIndexed { index, entry ->
+            val missing = entry.reading.length - reading.length
+            val cost = wordCost(entry.reading, entry.surface) + missing * PREDICT_MISSING_COST +
                 maxOf(0, PREDICT_COST - reading.length * PREDICT_TYPED_BONUS)
-            Candidate(it.surface, it.reading, maxOf(floor, cost), sourceOf(it.reading, it.surface))
+            val source = sourceOf(entry.reading, entry.surface)
+            val recalled = source == CandidateSource.USER_HISTORY && reading.length >= 2 && best != null
+            Candidate(entry.surface, entry.reading, maxOf(floor, if (recalled) minOf(cost, best!! + 1 + index) else cost), source)
         }
 
     private fun typoCandidates(reading: String, rawRomaji: String, floor: Int): List<Candidate> {
@@ -160,11 +163,12 @@ class KanaKanjiConverter(
     }
 
     // 先頭候補は維持し、辞書や遅着したLLM候補で定型候補が押し出されるのを防ぐ。
-    private fun withKanaForms(ranked: List<Candidate>, reading: String, limit: Int): List<Candidate> {
+    private fun withKanaForms(ranked: List<Candidate>, reading: String, rawRomaji: String, limit: Int): List<Candidate> {
         if (ranked.size <= limit || limit <= 1) return ranked.take(limit)
         val wide = KanaUtils.hiraganaToKatakana(reading)
-        val forms = setOf(wide, KanaUtils.halfWidthKatakana(wide))
-        val fixed = ranked.drop(1).filter { it.text in forms }.take(limit - 1)
+        val forms = listOf(wide, KanaUtils.halfWidthKatakana(wide), reading, rawRomaji)
+        val tail = ranked.drop(1)
+        val fixed = forms.mapNotNull { form -> tail.firstOrNull { it.text == form } }.distinct().take(limit - 1)
         val keep = ranked.filterNot { it in fixed }.take(limit - fixed.size)
         return ranked.filter { it in keep || it in fixed }
     }

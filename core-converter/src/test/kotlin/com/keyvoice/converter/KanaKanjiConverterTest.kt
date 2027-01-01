@@ -191,6 +191,16 @@ class KanaKanjiConverterTest {
         assertEquals(null, NumberForms.parse("二三十"))
     }
 
+    @Test fun predictsFrequentAndLearnedLongWords() {
+        fun texts(converter: KanaKanjiConverter, reading: String) =
+            converter.convert(ConversionRequest(reading = reading)).map { it.text }
+        assertEquals("よろしくお願いします", texts(converter, "よろしくおね").first())
+        assertEquals("お疲れ様", texts(converter, "おつかれさま").first())
+        val local = KanaKanjiConverter(TrieDictionary.loadBundled())
+        local.learnSelection("かいはつぶかいぎしつ", "開発部会議室")
+        assertTrue("開発部会議室" in texts(local, "かい"))
+    }
+
     @Test fun learnedSelectionComesFirst() {
         val local = KanaKanjiConverter(TrieDictionary.loadBundled())
         local.learnSelection("きかん", "器官")

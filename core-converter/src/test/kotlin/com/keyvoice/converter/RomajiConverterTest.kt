@@ -34,4 +34,20 @@ class RomajiConverterTest {
         val variants2 = RomajiConverter.generateFuzzyReadings("ohayuo")
         assertTrue("Expected おはよう in $variants2", variants2.contains("おはよう"))
     }
+
+    @Test
+    fun convertsLoanwordSpellings() {
+        fun kana(romaji: String) = RomajiConverter.convert(romaji)
+        assertEquals("まっちゃ", kana("matcha").confirmedKana)
+        assertEquals(RomajiConverter.Result("ま", "tc"), kana("matc"))
+        assertEquals("もーつぁると", kana("mo-tsaruto").confirmedKana)
+        assertEquals("かく", kana("caqu").confirmedKana)
+    }
+
+    @Test
+    fun keepsRomajiInStepWithDeletedKana() {
+        assertEquals("ka", RomajiConverter.prefixFor("kaki", "か"))
+        assertEquals("", RomajiConverter.prefixFor("sha", "し"))
+        assertTrue(RomajiConverter.matches("kak", "か", "k"))
+    }
 }
