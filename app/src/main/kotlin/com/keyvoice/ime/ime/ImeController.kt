@@ -661,7 +661,7 @@ class ImeController(
             }
             state.composingKana.isNotEmpty() -> {
                 val nextKana = state.composingKana.take(state.composingKana.step(state.composingKana.length, -1))
-                val nextRaw = if (nextKana.isEmpty()) "" else state.rawRomajiBuffer.dropLast(1)
+                val nextRaw = RomajiConverter.prefixFor(state.rawRomajiBuffer, nextKana)
                 updateComposingAndConvert(nextKana, "", nextRaw)
             }
         }
@@ -1014,7 +1014,8 @@ class ImeController(
             ConversionRequest(
                 reading = readingForLookup,
                 precedingContext = if (state.isPasswordField) "" else precedingContext(state),
-                rawRomaji = rawRomajiBuffer,
+                // フリックや濁点キーと混ぜて打つと読みと合わなくなる。合わないローマ字は候補に使わない。
+                rawRomaji = rawRomajiBuffer.takeIf { RomajiConverter.matches(it, composingKana, pendingRomaji) }.orEmpty(),
                 enableFuzzy = currentSettings.enableFuzzyTyping,
             )
         )

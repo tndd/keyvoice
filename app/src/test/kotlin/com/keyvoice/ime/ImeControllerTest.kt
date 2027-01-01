@@ -106,6 +106,29 @@ class ImeControllerTest {
     }
 
     @Test
+    fun romajiCandidateFollowsDeletedKana() = runTest {
+        val controller = ImeController(converter = KanaKanjiConverter(TrieDictionary.loadBundled()), scope = this)
+        controller.editorBridge = FakeBridge()
+        controller.applySettings(KeyVoiceSettings())
+        controller.setLayoutMode(KeyboardLayoutMode.QWERTY_JP)
+        fun texts() = controller.uiState.value.candidates.map { it.text }
+
+        "kaki".forEach(controller::onQwertyChar)
+        controller.onBackspace()
+        "ku".forEach(controller::onQwertyChar)
+        assertEquals("かく", controller.uiState.value.composingKana)
+        assertTrue("kaku" in texts())
+
+        // 小書きだけを消すとローマ字とは対応しなくなるので、ローマ字の候補を出さない。
+        controller.discardComposition()
+        "sha".forEach(controller::onQwertyChar)
+        controller.onBackspace()
+        "ka".forEach(controller::onQwertyChar)
+        assertEquals("しか", controller.uiState.value.composingKana)
+        assertTrue(texts().toString(), texts().none { it.any { ch -> ch in 'a'..'z' } })
+    }
+
+    @Test
     fun committedBracketPairPutsCursorInside() = runTest {
         val bridge = FakeBridge()
         val controller = ImeController(converter = KanaKanjiConverter(TrieDictionary.loadBundled()), scope = this)

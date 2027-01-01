@@ -540,6 +540,10 @@ class KeyVoiceImeService :
         val isNumericOnly = inputClass == InputType.TYPE_CLASS_NUMBER ||
             inputClass == InputType.TYPE_CLASS_PHONE
 
+        val isEmail = inputClass == InputType.TYPE_CLASS_TEXT && (variation == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS ||
+            variation == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS)
+        val isAscii = isEmail || (info?.imeOptions ?: 0) and EditorInfo.IME_FLAG_FORCE_ASCII != 0
+
         anchor = null
         cursorUpdatesActive = !isPassword && !isNumericOnly
         val previous = connection
@@ -568,7 +572,7 @@ class KeyVoiceImeService :
         controller.onStartInput(
             allowLearning = (info?.imeOptions ?: 0) and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING == 0,
             isPassword = isPassword,
-            isNumericOrAscii = isNumericOnly,
+            isNumericOrAscii = isNumericOnly || isAscii,
             isNumericOnly = isNumericOnly,
         )
     }
@@ -838,7 +842,8 @@ class KeyVoiceImeService :
                 EditorInfo.IME_ACTION_GO,
                 EditorInfo.IME_ACTION_SEND,
                 EditorInfo.IME_ACTION_DONE,
-                EditorInfo.IME_ACTION_NEXT -> ic.performEditorAction(action)
+                EditorInfo.IME_ACTION_NEXT,
+                EditorInfo.IME_ACTION_PREVIOUS -> ic.performEditorAction(action)
                 else -> false
             }
             if (!handled) {
