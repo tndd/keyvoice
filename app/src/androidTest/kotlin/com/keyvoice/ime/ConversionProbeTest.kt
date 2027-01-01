@@ -3,6 +3,8 @@ package com.keyvoice.ime
 import android.util.Log
 import androidx.test.platform.app.InstrumentationRegistry
 import com.keyvoice.converter.ConversionRequest
+import com.keyvoice.ime.ime.CandidateCoordinator
+import com.keyvoice.ime.ime.ImeUiState
 import kotlinx.coroutines.runBlocking
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -48,7 +50,7 @@ class ConversionProbeTest {
 
     /**
      * scripts/conversion-eval の cases.tsv を files/ に置き、`-e conversionCases cases.tsv` で実行する。
-     * 通常の変換と zenz の結果を files/keyvoice.tsv と files/zenz.tsv に書き出す。
+     * 通常の変換、zenz 単独、両者が一致した候補を先頭にした結果を files/ の TSV に書き出す。
      */
     @Test fun convertsEvaluationCases() = runBlocking {
         val name = InstrumentationRegistry.getArguments().getString("conversionCases")
@@ -57,25 +59,28 @@ class ConversionProbeTest {
         val cases = app.filesDir.resolve(name!!).readLines().map { it.split('\t') }
         app.converter.convert(ConversionRequest("てすと"))
         app.llmEngine.convertWithZenzCandidates("てすと")
-        val times = List(2) { mutableListOf<Long>() }
-        val results = List(2) { StringBuilder() }
+        val labels = listOf("keyvoice", "zenz", "merged")
+        val results = labels.associateWith { StringBuilder() }
+        // 読みの長さごとの zenz の所要時間。画面に出るまでは、これに打鍵の待ち時間が加わる。
+        val times = mutableMapOf<String, MutableList<Long>>()
         for (case in cases) {
+            val reading = case[3]
             val context = case[2].takeLast(32)
-            val runs: List<suspend () -> List<String>> = listOf(
-                { app.converter.convert(ConversionRequest(case[3], precedingContext = context)).map { it.text } },
-                { app.llmEngine.convertWithZenzCandidates(case[3], context, maxCandidates = 4) },
-            )
-            runs.forEachIndexed { index, run ->
-                val start = System.nanoTime()
-                val texts = run()
-                times[index] += System.nanoTime() - start
-                results[index].appendLine((listOf("${case[2]}|${case[3]}") + texts.take(10)).joinToString("\t"))
+            val base = app.converter.convert(ConversionRequest(reading, precedingContext = context))
+            val start = System.nanoTime()
+            val texts = app.llmEngine.convertWithZenzCandidates(reading, context, maxCandidates = 4)
+            val band = when { reading.length <= 8 -> "8字以下"; reading.length <= 20 -> "9〜20字"; else -> "21字以上" }
+            times.getOrPut(band) { mutableListOf() } += System.nanoTime() - start
+            val state = ImeUiState(composingKana = reading, candidates = base)
+            val merged = CandidateCoordinator.merge(app.converter, state, reading, texts).candidates
+            for ((label, list) in labels.zip(listOf(base.map { it.text }, texts, merged.map { it.text }))) {
+                results.getValue(label).appendLine((listOf("${case[2]}|$reading") + list.take(10)).joinToString("\t"))
             }
         }
-        listOf("keyvoice", "zenz").forEachIndexed { index, label ->
-            app.filesDir.resolve("$label.tsv").writeText(results[index].toString())
-            val sorted = times[index].sorted()
-            Log.i("KVPROBE", "$label 中央値 ${sorted[sorted.size / 2] / 1e6}ms 95% ${sorted[sorted.size * 95 / 100] / 1e6}ms")
+        for ((label, text) in results) app.filesDir.resolve("$label.tsv").writeText(text.toString())
+        for ((band, list) in times) {
+            val sorted = list.sorted().map { it / 1_000_000 }
+            Log.i("KVPROBE", "$band ${sorted.size}件 中央値 ${sorted[sorted.size / 2]}ms 95% ${sorted[sorted.size * 95 / 100]}ms")
         }
     }
 }

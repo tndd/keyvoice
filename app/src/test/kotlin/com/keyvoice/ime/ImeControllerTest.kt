@@ -247,6 +247,29 @@ class ImeControllerTest {
     }
 
     @Test
+    fun agreedAiCandidateBecomesFirstUnlessUserIsChoosing() = runTest {
+        fun controller() = ImeController(
+            converter = KanaKanjiConverter(TrieDictionary.loadBundled()), scope = this,
+            zenzConvert = { reading, _ -> if (reading == "いえにはやくかえる") "家に早く帰る" else null },
+        ).also {
+            it.editorBridge = FakeBridge()
+            it.applySettings(KeyVoiceSettings())
+            it.updateCapabilities(asrReady = true, zenzReady = true)
+            "いえにはやくかえる".forEach(it::onFlickChar)
+        }
+        val waiting = controller()
+        advanceTimeBy(300)
+        assertEquals("家に早く帰る", waiting.uiState.value.candidates.first().text)
+
+        // 結果が届く前に候補を選び始めたら、並びを変えない。
+        val choosing = controller()
+        choosing.onSpace()
+        val before = choosing.uiState.value.candidates
+        advanceTimeBy(300)
+        assertEquals(before, choosing.uiState.value.candidates.take(before.size))
+    }
+
+    @Test
     fun longSentenceStaysEditableUntilManualCommit() = runTest {
         val converter = KanaKanjiConverter(TrieDictionary.loadBundled())
         val bridge = FakeBridge()

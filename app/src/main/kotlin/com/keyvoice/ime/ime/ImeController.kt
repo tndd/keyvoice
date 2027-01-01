@@ -946,7 +946,7 @@ class ImeController(
             val generatedList = runCatching { zenzConvertCandidates(reading, leftContext) }
                 .getOrDefault(emptyList())
                 .map { it.trim() }
-                .filter { it.isNotBlank() && it != reading }
+                .filter { it.isNotBlank() }
                 .distinct()
 
             kotlin.coroutines.coroutineContext.ensureActive()

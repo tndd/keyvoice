@@ -224,6 +224,30 @@ class KanaKanjiConverterTest {
         assertTrue("．" in texts("。"))
     }
 
+    @Test fun agreedLlmCandidateMovesToTheFront() {
+        val reading = "いえにはやくかえる"
+        val base = converter.convert(ConversionRequest(reading = reading))
+        assertTrue(base.first().text != "家に早く帰る")
+        val promoted = converter.promoteAgreed(base, reading, "家に早く帰る")
+        assertEquals("家に早く帰る", promoted.first().text)
+        assertEquals(base.toSet(), promoted.toSet())
+        // 通常の候補にないものは先頭に出さない。
+        assertEquals(base, converter.promoteAgreed(base, reading, "家に速く着く"))
+
+        // 辞書の1語は動かさず、かなだけの表記にも戻さない。
+        for ((kana, text) in listOf("にだんかいにんしょう" to "に段階認証", "いえにはやくかえる" to "いえにはやくかえる")) {
+            val list = converter.convert(ConversionRequest(reading = kana))
+            assertEquals(list, converter.promoteAgreed(list, kana, text))
+        }
+
+        val local = KanaKanjiConverter(TrieDictionary.loadBundled())
+        local.learnSelection("きかん", "器官")
+        val learned = local.convert(ConversionRequest(reading = "きかん"))
+        assertEquals(learned, local.promoteAgreed(learned, "きかん", "期間"))
+        val brackets = converter.convert(ConversionRequest(reading = "かっこ"))
+        assertEquals(brackets, converter.promoteAgreed(brackets, "かっこ", "括弧"))
+    }
+
     @Test fun llmCandidatesFollowConventionalOnes() {
         val base = converter.convert(ConversionRequest(reading = "きょう"))
         val merged = converter.mergeExternalCandidates(base, listOf(base.first().copy(text = "AI案")))

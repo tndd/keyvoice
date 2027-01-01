@@ -1,5 +1,7 @@
 package com.keyvoice.converter
 
+import java.text.Normalizer
+
 /**
  * かな漢字変換の入口。文節変換（[LatticeSearch]）・予測・打ち間違いの補正・かな表記の候補を1列に並べる。
  *
@@ -168,6 +170,27 @@ class KanaKanjiConverter(
         val extra = llmCandidates.filter { it.text.isNotBlank() && known.add(it.text) }
         return baseCandidates.take(CONVENTIONAL_BEFORE_LLM) + extra + baseCandidates.drop(CONVENTIONAL_BEFORE_LLM)
     }
+
+    /**
+     * ローカルLLMの1位 [text] が通常の候補にもあるときだけ、その候補を先頭へ移す。
+     * 両者が一致した読み方に限るので、読みにない語をLLMが作っても先頭には出ない。
+     * 自分で選んで学習した候補と、記号の一覧の先頭は動かさない。
+     * 先頭が辞書の1語（否が応でも・二段階認証）のときも動かさない。LLMは文脈のない単語に弱い。
+     * かなだけの表記は必ず候補にあり、一致の裏付けにならないので対象にしない。
+     */
+    fun promoteAgreed(candidates: List<Candidate>, reading: String, text: String): List<Candidate> {
+        val first = candidates.firstOrNull() ?: return candidates
+        if (first.reading == reading && first.source == CandidateSource.USER_HISTORY) return candidates
+        if (SymbolCandidates.forReading(reading).isNotEmpty()) return candidates
+        if (dictionary.lattice.words(reading).any { it.surface == first.text }) return candidates
+        if (text == reading || KanaUtils.katakanaToHiragana(text) == reading) return candidates
+        // 全角・半角の違いは同じ候補とみなし、表記は通常の候補に合わせる。
+        val key = normalized(text)
+        val agreed = candidates.firstOrNull { it.reading == reading && normalized(it.text) == key } ?: return candidates
+        return listOf(agreed) + (candidates - agreed)
+    }
+
+    private fun normalized(text: String) = Normalizer.normalize(text, Normalizer.Form.NFKC)
 
     fun learnSelection(reading: String, surface: String) {
         dictionary.recordSelection(reading, surface)
