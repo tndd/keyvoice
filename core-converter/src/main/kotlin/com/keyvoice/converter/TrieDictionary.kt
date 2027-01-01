@@ -58,6 +58,9 @@ class TrieDictionary {
 
     internal val root = TrieNode()
 
+    /** 文節変換に使う Mozc の辞書と接続コスト表。自前の語彙だけを入れた辞書では空。 */
+    internal var lattice: LatticeDictionary = LatticeDictionary.EMPTY
+
     /** 基底かな（濁点・半濁点・小書き除去） -> 元の読み集合 */
     private val baseKanaIndex = HashMap<String, MutableSet<String>>(16384)
 
@@ -262,6 +265,7 @@ class TrieDictionary {
                 ?.getResourceAsStream("dict/base_dict.tsv")
             if (stream != null) {
                 dict.loadFromTsv(stream)
+                dict.lattice = LatticeDictionary.bundled
             }
             return dict
         }
