@@ -60,5 +60,8 @@ object LlamaNative {
     /** \u001E 区切りの各文が [prefix] に続く対数確率を、同じ区切りで返す。 */
     external fun nativeScoreTexts(handle: Long, prefix: String, texts: String): String
 
+    /** 字の抜けや取り違えを含むカタカナの [reading] から、本来の読みの候補を推定する。形式は [nativeCompleteBeam] と同じ。 */
+    external fun nativeRestoreReading(handle: Long, prefix: String, reading: String, beamWidth: Int): String
+
     external fun nativeFreeModel(handle: Long)
 }
