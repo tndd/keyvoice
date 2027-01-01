@@ -24,6 +24,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -66,6 +67,8 @@ import androidx.compose.ui.zIndex
 import com.keyvoice.ai.asr.VoiceSessionState
 import com.keyvoice.converter.Candidate
 import com.keyvoice.converter.CandidateSource
+import com.keyvoice.converter.EmojiCatalog
+import com.keyvoice.converter.SymbolCandidates
 import com.keyvoice.converter.SwipePoint
 import com.keyvoice.ime.data.KeyboardHeightLevel
 import com.keyvoice.ime.data.KeyboardLayoutMode
@@ -123,6 +126,9 @@ fun KeyVoiceImeRoot(
     onCycleLayout: () -> Unit,
     onToggleVoiceMode: () -> Unit,
     onToggleDictation: () -> Unit,
+    onConvertDictation: () -> Unit = {},
+    onChooseDictation: (String) -> Unit = {},
+    onDismissDictation: () -> Unit = {},
     onStartVoice: () -> Unit,
     onStopVoice: () -> Unit,
     onReviewVoice: (() -> Unit)?,
@@ -162,8 +168,19 @@ fun KeyVoiceImeRoot(
         val activeHeightScale = activeHeightPercent * 1.2f / 100f
         val expandable = state.inputMode == InputMode.KEYBOARD && state.candidates.isNotEmpty() &&
             !showHeightAdjustBar && (edits.state == null || state.lastVoiceInsert != null)
-        var expanded by remember(expandable, state.composingKana, state.layoutMode) { mutableStateOf(false) }
+        // 括弧・記号・絵文字の読みは、打ち終えた時点で一覧を開く。
+        val listing = SymbolCandidates.isListReading(state.composingKana)
+        var expanded by remember(expandable, state.composingKana, state.layoutMode) {
+            mutableStateOf(expandable && listing)
+        }
         val slide = animateFloatAsState(if (expanded) 1f else 0f, tween(180), label = "候補展開")
+        // 端末のフォントにない絵文字は並べない。
+        val shown = remember(state.candidates) {
+            val paint = android.graphics.Paint()
+            val emoji = EmojiCatalog.all.toSet()
+            state.candidates.mapIndexed { index, c -> index to c }
+                .filter { (_, c) -> c.text !in emoji || paint.hasGlyph(c.text) }
+        }
         val select: (Candidate) -> Unit = {
             expanded = false
             onSelectCandidate(it)
@@ -250,6 +267,17 @@ fun KeyVoiceImeRoot(
                                 onTriggerLlm = onTriggerSelectionLlmReconvert,
                                 onUndo = onUndoSelectionReconvert,
                                 onDismiss = onDismissSelectionReconvert,
+                            )
+                        }
+                        state.dictationChunk != null && !state.isPasswordField -> {
+                            DictationChunkStrip(
+                                chunk = state.dictationChunk,
+                                dictating = state.isDictating,
+                                onConvert = onConvertDictation,
+                                onToggleDictation = onToggleDictation,
+                                onVoicePanel = onToggleVoiceMode,
+                                onUndo = undo,
+                                onDismiss = onDismissDictation,
                             )
                         }
                         showPostVoiceStrip -> {
@@ -434,12 +462,17 @@ fun KeyVoiceImeRoot(
                 Box(Modifier.fillMaxWidth().clipToBounds()) {
                     if (expanded || slide.value > 0f) {
                         LazyVerticalGrid(
-                            columns = GridCells.Adaptive(104.dp),
+                            columns = GridCells.Adaptive(if (listing) 56.dp else 104.dp),
                             modifier = Modifier.matchParentSize().background(colors.surfaceBar),
                             contentPadding = PaddingValues(6.dp),
                         ) {
-                            items(state.candidates.size) { index ->
-                                val candidate = state.candidates[index]
+                            // 記号・絵文字向けの狭い列では、言葉の候補に複数列を使う。
+                            items(shown.size, span = { position ->
+                                val text = shown[position].second.text
+                                val wide = listing && text.length >= 3 && text !in EmojiCatalog.all
+                                GridItemSpan(if (wide) minOf(2, maxLineSpan) else 1)
+                            }) { position ->
+                                val (index, candidate) = shown[position]
                                 Box(
                                     Modifier.fillMaxWidth().clickable { select(candidate) }.padding(12.dp),
                                     contentAlignment = Alignment.Center,
@@ -470,6 +503,14 @@ fun KeyVoiceImeRoot(
                             onPick = insertEmoji,
                             onBackspace = onBackspace,
                             onClose = { showEmoji = false },
+                            modifier = Modifier.matchParentSize().zIndex(1f),
+                        )
+                    }
+                    state.dictationChunk?.takeIf { it.open }?.let { chunk ->
+                        DictationVariantsPanel(
+                            chunk = chunk,
+                            onChoose = onChooseDictation,
+                            onClose = onDismissDictation,
                             modifier = Modifier.matchParentSize().zIndex(1f),
                         )
                     }
@@ -848,19 +889,12 @@ private fun OnDemandCandidateStrip(
                     }
                 }
             }
-            if (state.isLlmThinking) {
-                item(key = "llm_thinking") {
-                    Text(
-                        text = "AI…",
-                        color = colors.secondaryAccent,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 4.dp),
-                    )
-                }
-            }
             items(
-                items = state.candidates.mapIndexed { idx, c -> idx to c },
+                // AI候補は展開した一覧だけに出す。選択中のものは閉じていても見せる。
+                items = state.candidates.mapIndexed { idx, c -> idx to c }.filter { (idx, c) ->
+                    c.source != CandidateSource.LOCAL_LLM ||
+                        (state.isCandidateCycling && idx == state.selectedCandidateIndex)
+                },
                 key = { (index, c) -> "cand_${index}_${c.text}" },
             ) { (index, candidate) ->
                 CandidateChip(
@@ -909,13 +943,7 @@ private fun CandidateChip(
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(4.dp))
-                    .background(
-                        if (candidate.source == CandidateSource.LOCAL_LLM) {
-                            colors.badgeAiBg
-                        } else {
-                            colors.badgeFuzzyBg
-                        }
-                    )
+                    .background(colors.badgeFuzzyBg)
                     .padding(horizontal = 4.dp, vertical = 1.dp),
             ) {
                 Text(
@@ -931,7 +959,7 @@ private fun CandidateChip(
             text = candidate.text,
             color = if (selected) colors.primaryAccent else colors.textPrimary,
             fontSize = 15.sp,
-            fontWeight = if (selected || candidate.source == CandidateSource.LOCAL_LLM) FontWeight.SemiBold else FontWeight.Normal,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
         )
     }
 }

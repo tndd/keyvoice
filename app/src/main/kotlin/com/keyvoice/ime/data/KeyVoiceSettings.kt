@@ -38,7 +38,7 @@ enum class KeyboardHeightLevel(val percent: Int, val label: String) {
     }
 }
 
-/** ツールバーに並べる機能。左端の機能一覧は常に表示するので含めない。 */
+/** ツールバーに並べる機能。左端の機能一覧は別の設定で出し入れする。 */
 enum class ToolbarItem(val label: String) {
     UNDO("元に戻す"),
     REDO("やり直す"),
@@ -87,6 +87,7 @@ data class KeyVoiceSettings(
     val wideLayout: WideLayoutMode = WideLayoutMode.FLICK_WITH_VOICE_DOCK,
     val landscapeKeysLeft: Boolean = false,
     val toolbar: List<ToolbarItem> = ToolbarItem.entries,
+    val showMenuButton: Boolean = true,
     val keyboardHeight: KeyboardHeightLevel = KeyboardHeightLevel.STANDARD,
     val flickDistanceDp: Int = 20,
     val dialDiameter: Int = 114,

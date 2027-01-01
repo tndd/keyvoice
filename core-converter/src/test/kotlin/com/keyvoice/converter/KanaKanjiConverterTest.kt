@@ -14,8 +14,8 @@ class KanaKanjiConverterTest {
         assertEquals("ｶﾞｯﾂﾎﾟｰｽﾞ･ｳﾞA", KanaUtils.halfWidthKatakana("ガッツポーズ・ヴA"))
         val base = converter.convert(ConversionRequest(reading = "にほんご", maxCandidates = 3))
         assertEquals(listOf("日本語", "ニホンゴ", "ﾆﾎﾝｺﾞ"), base.map { it.text })
-        val merged = converter.mergeExternalCandidates(base, listOf(base.first().copy(text = "別案")), 3)
-        assertEquals(listOf("別案", "ニホンゴ", "ﾆﾎﾝｺﾞ"), merged.map { it.text })
+        val merged = converter.mergeExternalCandidates(base, listOf(base.first().copy(text = "別案")))
+        assertEquals(listOf("日本語", "ニホンゴ", "ﾆﾎﾝｺﾞ", "別案"), merged.map { it.text })
     }
 
     @Test
@@ -92,8 +92,9 @@ class KanaKanjiConverterTest {
             )
         )
         val merged = localConverter.mergeExternalCandidates(base, llm)
-        assertEquals("日本語入力", merged.first().text)
-        assertEquals("AI", merged.first().badge)
+        assertEquals(base.first(), merged.first())
+        assertEquals("日本語入力", merged[4].text)
+        assertEquals(null, merged[4].badge)
     }
 
     @Test
@@ -127,5 +128,37 @@ class KanaKanjiConverterTest {
         assertEquals("漢字", converter.convert(ConversionRequest(reading = "かんじ")).first().text)
         assertEquals("食べた", converter.convert(ConversionRequest(reading = "たべた")).first().text)
         assertEquals("カタカナ", converter.convert(ConversionRequest(reading = "かたかな")).first().text)
+    }
+
+    @Test fun prefersOmittedSmallKanaInsideSentence() {
+        fun top(reading: String) = converter.convert(ConversionRequest(reading = reading)).take(3).map { it.text }
+        assertEquals("今日の天気", top("きようのてんき").first())
+        assertEquals("今日の天気", top("きょうのてんき").first())
+        // 打ったとおりに読める語は、小書きを補った語に置き換えない。
+        assertTrue(converter.convert(ConversionRequest(reading = "きようなひと")).any { it.text == "器用な人" })
+        assertTrue(top("きようなひと").toString(), top("きようなひと").none { it.startsWith("今日") })
+        assertEquals("病気になる", converter.convert(ConversionRequest(reading = "びようきになる")).take(3).map { it.text }.first { it.startsWith("病") })
+        assertTrue(top("りようする").toString(), "利用する" in top("りようする"))
+        assertEquals("学校に行く", top("がつこうにいく").first())
+        assertEquals("彼は医師が硬い", top("かれはいしがかたい").first())
+    }
+
+    @Test fun listsBracketsSymbolsAndEmoji() {
+        fun texts(reading: String) = converter.convert(ConversionRequest(reading = reading)).map { it.text }
+        assertTrue(texts("かっこ").containsAll(listOf("「」", "“”", "（）")))
+        assertEquals("「」", texts("かっこ").first())
+        assertEquals("記号", texts("きごう").first())
+        assertEquals("絵文字", texts("えもじ").first())
+        assertTrue(texts("きごう").containsAll(listOf("記号", "※", "→")))
+        assertTrue(texts("えもじ").size > 300)
+        assertEquals("。", texts("。").first())
+        assertTrue("．" in texts("。"))
+    }
+
+    @Test fun llmCandidatesFollowConventionalOnes() {
+        val base = converter.convert(ConversionRequest(reading = "きょう"))
+        val merged = converter.mergeExternalCandidates(base, listOf(base.first().copy(text = "AI案")))
+        assertEquals(base.take(4), merged.take(4))
+        assertEquals("AI案", merged[4].text)
     }
 }

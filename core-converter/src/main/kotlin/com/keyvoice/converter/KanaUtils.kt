@@ -66,6 +66,16 @@ object KanaUtils {
         return sb.toString()
     }
 
+    private val smallKana = mapOf(
+        'ぁ' to 'あ', 'ぃ' to 'い', 'ぅ' to 'う', 'ぇ' to 'え', 'ぉ' to 'お',
+        'っ' to 'つ', 'ゃ' to 'や', 'ゅ' to 'ゆ', 'ょ' to 'よ', 'ゎ' to 'わ',
+    )
+
+    /** [typed] が [word] の小書きを大きい文字のまま打ったものか。濁点の違いは含めない。 */
+    fun omitsSmallKana(typed: String, word: String): Boolean =
+        typed.length == word.length && typed != word &&
+            typed.indices.all { typed[it] == word[it] || typed[it] == smallKana[word[it]] }
+
     /**
      * 濁点・半濁点・小書きを順送りトグルする（12キーの「゛゜小」キー用）。
      */

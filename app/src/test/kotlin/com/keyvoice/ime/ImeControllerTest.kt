@@ -30,6 +30,8 @@ class ImeControllerTest {
         override fun recordUndoneComposition(restore: () -> Unit) { redos.addLast(restore) }
         override fun redoEditor() { redos.removeLastOrNull()?.invoke() }
         val committed = StringBuilder()
+        var cursorMoves = 0
+        override fun moveCursor(delta: Int) { cursorMoves += delta }
 
         override fun setComposingText(text: String) {
             composing = text
@@ -51,6 +53,70 @@ class ImeControllerTest {
         }
 
         override fun getPrecedingContext(maxChars: Int): String = committed.toString().takeLast(maxChars)
+    }
+
+    @Test
+    fun punctuationAloneStaysComposingExceptDirectLayouts() = runTest {
+        val bridge = FakeBridge()
+        val controller = ImeController(converter = KanaKanjiConverter(TrieDictionary.loadBundled()), scope = this)
+        controller.editorBridge = bridge
+
+        listOf("。", "、", "？").forEach { mark ->
+            controller.onDirectText(mark)
+            assertEquals(mark, bridge.composing)
+            assertEquals(mark, controller.uiState.value.candidates.first().text)
+            assertTrue(bridge.committed.isEmpty())
+            controller.discardComposition()
+        }
+        controller.setLayoutMode(KeyboardLayoutMode.QWERTY_EN)
+        controller.onDirectText("?")
+        assertEquals("?", bridge.committed.toString())
+    }
+
+    @Test
+    fun lastDictationChunkIsReplacedByChosenVariant() = runTest {
+        val bridge = object : ImeEditorBridge {
+            val committed = StringBuilder()
+            override fun setComposingText(text: String) {}
+            override fun commitText(text: String) { committed.append(text) }
+            override fun deleteBackward() {}
+            override fun sendEnterAction() {}
+            override fun getPrecedingContext(maxChars: Int) = committed.toString().takeLast(maxChars)
+            override fun replacePrecedingText(deleteLength: Int, replacement: String) {
+                committed.setLength(committed.length - deleteLength)
+                committed.append(replacement)
+            }
+        }
+        val controller = ImeController(
+            converter = KanaKanjiConverter(TrieDictionary.loadBundled()), scope = this,
+            dictationVariants = { listOf("意思が固い。") },
+        )
+        controller.editorBridge = bridge
+
+        controller.onDictationText("はい。")
+        controller.onDictationText("医師が固い。")
+        controller.convertDictationChunk()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("意思が固い。"), controller.uiState.value.dictationChunk?.variants)
+
+        controller.chooseDictationVariant("意思が固い。")
+        assertEquals("はい。意思が固い。", bridge.committed.toString())
+        controller.onFlickChar('あ')
+        assertEquals(null, controller.uiState.value.dictationChunk)
+    }
+
+    @Test
+    fun committedBracketPairPutsCursorInside() = runTest {
+        val bridge = FakeBridge()
+        val controller = ImeController(converter = KanaKanjiConverter(TrieDictionary.loadBundled()), scope = this)
+        controller.editorBridge = bridge
+
+        "かっこ".forEach { controller.onFlickChar(it) }
+        val pair = controller.uiState.value.candidates.first { it.text == "「」" }
+        controller.onSelectCandidate(pair)
+
+        assertEquals("「」", bridge.committed.toString())
+        assertEquals(-1, bridge.cursorMoves)
     }
 
     @Test
@@ -146,10 +212,10 @@ class ImeControllerTest {
         controller.setLayoutMode(KeyboardLayoutMode.QWERTY_JP)
 
         "nihongo".forEach { controller.onQwertyChar(it) }
-        // ライブ変換デバウンス（90ms）後に zenz 結果が自動でテキスト欄にも反映される
+        // zenz の結果が届いても、テキスト欄は通常の変換のまま。候補には後ろへ足す。
         advanceTimeBy(120)
-        assertEquals("日本語ライブAI", bridge.composing)
-        assertTrue(controller.uiState.value.candidates.any { it.source == CandidateSource.LOCAL_LLM })
+        assertEquals("日本語", bridge.composing)
+        assertEquals(4, controller.uiState.value.candidates.indexOfFirst { it.text == "日本語ライブAI" })
 
         // Space で次の候補へサイクル切替
         val beforeSpace = bridge.composing
@@ -339,7 +405,10 @@ class ImeControllerTest {
         val llmTexts = controller.uiState.value.candidates
             .filter { it.source == CandidateSource.LOCAL_LLM }
             .map { it.text }
-        assertTrue("Expected multiple LLM candidates, got $llmTexts", llmTexts.containsAll(listOf("会議", "懐疑", "開議")))
+        val texts = controller.uiState.value.candidates.map { it.text }
+        assertTrue("Expected all LLM candidates, got $texts", texts.containsAll(listOf("会議", "懐疑", "開議")))
+        assertEquals("会議", texts.first())
+        assertEquals("duplicates must be merged", texts.distinct(), texts)
         assertTrue("Redundant raw hiragana must not be tagged as LOCAL_LLM: $llmTexts", "かいぎ" !in llmTexts)
     }
 

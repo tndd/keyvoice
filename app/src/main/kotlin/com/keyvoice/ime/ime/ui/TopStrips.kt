@@ -131,7 +131,9 @@ internal fun IdleTopStrip(
             ToolbarAction(Icons.Rounded.Settings, "設定", onClick = actions.settings)
             return@Row
         }
-        ToolbarAction(Icons.Rounded.GridView, "機能一覧", modifier = Modifier.weight(1f), onClick = openMenu)
+        if (state.showMenuButton) {
+            ToolbarAction(Icons.Rounded.GridView, "機能一覧", modifier = Modifier.weight(1f), onClick = openMenu)
+        }
         state.toolbar.forEach { item ->
             val dictating = item == ToolbarItem.VOICE && state.isDictating
             ToolbarAction(

@@ -4,7 +4,7 @@ import com.keyvoice.converter.Candidate
 import com.keyvoice.converter.CandidateSource
 import com.keyvoice.converter.KanaKanjiConverter
 
-/** 手動操作を開始したら表示順を固定し、遅れて届いた候補は末尾に足す。 */
+/** 遅れて届いたAI候補を足す。手動操作を開始した後は、並びを変えず末尾に足す。 */
 internal object CandidateCoordinator {
     fun merge(
         converter: KanaKanjiConverter, state: ImeUiState, reading: String, texts: List<String>,

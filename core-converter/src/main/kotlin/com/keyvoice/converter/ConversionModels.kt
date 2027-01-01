@@ -35,7 +35,6 @@ data class Candidate(
 ) {
     val badge: String?
         get() = when (source) {
-            CandidateSource.LOCAL_LLM -> "AI"
             CandidateSource.FUZZY_TYPO -> "曖"
             else -> null
         }

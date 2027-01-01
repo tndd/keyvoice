@@ -418,6 +418,17 @@ class KeyboardProbeTest {
             val dictated = text()
             android.util.Log.i("VoiceTest", "連続入力 $dictated")
             check(dictated.startsWith("か") && "会議" in dictated && "天気" in dictated) { dictated }
+            // 直前の区切りを「変換」で作り直せる。一覧を閉じても本文は変わらない。
+            tap("変換")
+            val generated = SystemClock.uptimeMillis() + 60_000
+            while (find("候補をタップして差し替え") == null && find("別の候補はありません") == null) {
+                check(SystemClock.uptimeMillis() < generated) { "変換候補が出ない" }
+                Thread.sleep(200)
+                if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
+            }
+            shot("variants.png")
+            tap("変換候補を閉じる")
+            check(text() == dictated) { "候補を閉じたら本文が変わった: ${text()}" }
             tap("音声入力を終了")
             Thread.sleep(1000)
             if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
@@ -435,7 +446,7 @@ class KeyboardProbeTest {
             tap("決定")
             Thread.sleep(3000)
             tap("送信")
-            waitFor("panel send") { "資料" in text() }
+            waitFor("panel send") { "資料" in text() && "天気" in text() }
             android.util.Log.i("VoiceTest", "音声パネル " + text())
         } finally {
             com.keyvoice.ai.asr.MicrophoneTestSource.source = null

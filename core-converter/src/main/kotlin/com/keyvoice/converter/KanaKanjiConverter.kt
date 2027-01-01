@@ -9,6 +9,16 @@ class KanaKanjiConverter(
 ) {
     private val fuzzyMatcher = FuzzyMatcher(dictionary)
 
+    private companion object {
+        const val CONVENTIONAL_BEFORE_LLM = 4
+        /** 小書きの打ち忘れ（きよう→きょう）の追加コスト。 */
+        const val SMALL_KANA_PENALTY = 300
+        const val SMALL_KANA_MARGIN = 1000
+        const val SPLIT_KANA_PENALTY = 1200
+        const val ATTACHED_PENALTY = 200
+        const val UNUSUAL_PARTICLE_PENALTY = 2500
+    }
+
     /**
      * 入力文字列から変換候補リストを同期生成する（< 15ms 目標）。
      */
@@ -126,7 +136,17 @@ class KanaKanjiConverter(
                 val contextual = it.text.length >= 2 && request.precedingContext.contains(it.text)
                 it.score - (if (contextual) 1200 else 0)
             }
-        return withKanaForms(ranked, reading, request.maxCandidates)
+        return withSymbols(withKanaForms(ranked, reading, request.maxCandidates), reading)
+    }
+
+    // 句読点は打ったまま、括弧は「」を先頭にする。記号と絵文字は言葉そのものの後ろへ、件数を絞らず並べる。
+    private fun withSymbols(ranked: List<Candidate>, reading: String): List<Candidate> {
+        val symbols = SymbolCandidates.forReading(reading)
+        if (symbols.isEmpty()) return ranked
+        val head = SymbolCandidates.headword(reading)
+            ?.let { listOf(Candidate(it, reading, 0, CandidateSource.LITERAL)) }.orEmpty()
+        val list = symbols.mapIndexed { index, text -> Candidate(text, reading, 100 + index, CandidateSource.LITERAL) }
+        return (head + list + ranked).distinctBy { it.text }
     }
 
     // 先頭候補は維持し、辞書や遅着したLLM候補で定型候補が押し出されるのを防ぐ。
@@ -140,33 +160,16 @@ class KanaKanjiConverter(
     }
 
     /**
-     * 非同期に返ってきたローカルLLM（zenz等）の候補を既存候補リストへ自然に統合する。
-     * LLM候補は最上位またはユーザー学習直後に挿入し、重複は統合する。
+     * 非同期に返ってきたローカルLLM（zenz等）の候補を足す。
+     * 通常の変換を先に見せるため、先頭の数件より後ろ（候補を展開した2段目以降）へ差し込む。
      */
     fun mergeExternalCandidates(
         baseCandidates: List<Candidate>,
         llmCandidates: List<Candidate>,
-        maxCandidates: Int = 18,
     ): List<Candidate> {
-        if (llmCandidates.isEmpty()) return baseCandidates
-        val merged = LinkedHashMap<String, Candidate>()
-
-        // ユーザー履歴最上位がある場合は1位を尊重し、LLM候補はその直後に差し込む
-        val topHistory = baseCandidates.firstOrNull { it.source == CandidateSource.USER_HISTORY }
-        if (topHistory != null) {
-            merged[topHistory.text] = topHistory
-        }
-
-        for (llm in llmCandidates) {
-            if (llm.text.isBlank()) continue
-            merged.putIfAbsent(llm.text, llm)
-        }
-
-        for (c in baseCandidates) {
-            merged.putIfAbsent(c.text, c)
-        }
-
-        return withKanaForms(merged.values.toList(), baseCandidates.firstOrNull()?.reading.orEmpty(), maxCandidates)
+        val known = baseCandidates.mapTo(mutableSetOf()) { it.text }
+        val extra = llmCandidates.filter { it.text.isNotBlank() && known.add(it.text) }
+        return baseCandidates.take(CONVENTIONAL_BEFORE_LLM) + extra + baseCandidates.drop(CONVENTIONAL_BEFORE_LLM)
     }
 
     fun learnSelection(reading: String, surface: String) {
@@ -203,9 +206,25 @@ class KanaKanjiConverter(
             if (fuzzy && n in 4..36) {
                 val exactEnds = matches.map { it.first }
                 for (end in (i + 2)..minOf(n, i + 8)) {
-                    if (end in exactEnds) continue
                     val part = reading.substring(i, end)
                     val variants = dictionary.findReadingsByBaseKana(KanaUtils.toBaseKana(part))
+                    // 打ったとおりの語があっても、小書きの打ち忘れは比べる（きよう: 器用 / 今日）。
+                    // 「な」が続くときは形容動詞として打ったとおりに読む（きような: 器用な）。
+                    // 打ったとおりにも語があるときは、はるかによく使う語だけを比べる（りよう: 利用を量で崩さない）。
+                    // 活用の途中の形は単独の語として数えない。
+                    val typedCost = dictionary.exactMatch(part).filter { it.pos != PosTag.VERB_STEM }
+                        .minOfOrNull { it.cost } ?: Int.MAX_VALUE
+                    val omitted = if (reading.getOrNull(end) == 'な') emptyList() else variants.asSequence()
+                        .filter { KanaUtils.omitsSmallKana(part, it) }
+                        .flatMap { dictionary.exactMatch(it).asSequence() }
+                        .filter { it.cost < typedCost - SMALL_KANA_MARGIN }
+                        .sortedBy { it.cost }.take(2).map {
+                            // 打ったとおりの語がない区間を1語の動詞にすると、名詞＋するの読み方を崩すので重めにする（りようする: 利用する）。
+                            val verb = end !in exactEnds && it.pos == PosTag.VERB
+                            it.copy(cost = it.cost + if (verb) SPLIT_KANA_PENALTY else SMALL_KANA_PENALTY)
+                        }.toList()
+                    if (omitted.isNotEmpty()) matches.add(end to omitted)
+                    if (omitted.isNotEmpty() || end in exactEnds) continue
                     val alternatives = variants.asSequence().flatMap { dictionary.exactMatch(it).asSequence() }
                         .sortedBy { it.cost }.take(2).map { it.copy(cost = it.cost + 2100) }.toList()
                     if (alternatives.isNotEmpty()) matches.add(end to alternatives)
@@ -224,10 +243,18 @@ class KanaKanjiConverter(
                 val topEntries = entries.sortedBy { it.cost - dictionary.userBoost(it.reading, it.surface) }.take(3)
                 for (entry in topEntries) {
                     val boost = dictionary.userBoost(entry.reading, entry.surface)
-                    val baseWordCost = maxOf(600, entry.cost - boost)
+                    // 助詞のカタカナ・異字表記（ノ、之、デ）は、かなの助詞より後ろにする。
+                    val unusual = if (entry.pos == PosTag.PARTICLE && entry.surface != entry.reading) UNUSUAL_PARTICLE_PENALTY else 0
+                    val baseWordCost = maxOf(600, entry.cost + unusual - boost)
                     for (prev in dp[i]) {
                         val trans = transitionCost(prev.lastPos, entry.pos)
-                        val edgeCost = maxOf(300, baseWordCost + trans + segmentPenalty)
+                        // 助詞・助動詞は語にくっつくので、区切りの追加コストを軽くする（彼は医師 > 彼廃止）。
+                        val boundary = if (entry.pos == PosTag.PARTICLE || entry.pos == PosTag.AUX) {
+                            ATTACHED_PENALTY
+                        } else {
+                            segmentPenalty
+                        }
+                        val edgeCost = maxOf(300, baseWordCost + trans + boundary)
                         dp[end].add(
                             BeamNode(
                                 text = prev.text + entry.surface,
@@ -270,34 +297,30 @@ class KanaKanjiConverter(
             }
         }
 
-        return dp[n]
-            .map { node ->
-                val eosPenalty = eosTransitionCost(node.lastPos)
-                val totalWithEos = node.cost + eosPenalty
-                val avgCost = totalWithEos / maxOf(1, node.segments)
-                // 分割ペナルティは上限 900 に抑え、長文でもリテラル(8200)や曖昧候補に負けないようにする
-                val splitPenalty = if (node.segments > 1) {
-                    minOf(900, (node.segments - 1) * 260)
-                } else {
-                    150
-                }
-                val unknownPenalty = node.unknownChars * 750
-                val score = avgCost + splitPenalty + unknownPenalty
-                Candidate(
-                    text = node.text,
-                    segments = generateSequence(node) { it.previous }.mapNotNull { part ->
-                        part.previous?.let { prev ->
-                            reading.substring(prev.end, part.end) to part.text.substring(prev.text.length)
-                        }
-                    }.toList().asReversed(),
-                    reading = reading,
-                    score = score,
-                    source = CandidateSource.CONVENTIONAL,
-                )
-            }
-            .sortedBy { it.score }
-            .distinctBy { it.text }
+        // 文節の分け方はコストの合計で比べる。平均で比べると、安い助詞を挟んで細かく刻んだ誤変換が上に来る。
+        val paths = dp[n]
+            .map { node -> node to node.cost + eosTransitionCost(node.lastPos) + node.unknownChars * 750 }
+            .sortedBy { it.second }
+            .distinctBy { it.first.text }
             .take(nBest)
+        val (best, bestTotal) = paths.firstOrNull() ?: return emptyList()
+        // 辞書の単語や予測・曖昧候補と比べる値は、最良の分け方を1文節あたりに直して作る。
+        val baseScore = (best.cost + eosTransitionCost(best.lastPos)) / maxOf(1, best.segments) +
+            (if (best.segments > 1) minOf(900, (best.segments - 1) * 260) else 150) + best.unknownChars * 750
+
+        return paths.map { (node, total) ->
+            Candidate(
+                text = node.text,
+                segments = generateSequence(node) { it.previous }.mapNotNull { part ->
+                    part.previous?.let { prev ->
+                        reading.substring(prev.end, part.end) to part.text.substring(prev.text.length)
+                    }
+                }.toList().asReversed(),
+                reading = reading,
+                score = baseScore + (total - bestTotal) / 4,
+                source = CandidateSource.CONVENTIONAL,
+            )
+        }
     }
 
     private fun transitionCost(prev: PosTag?, next: PosTag): Int {
