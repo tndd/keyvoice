@@ -178,6 +178,20 @@ fun SettingsTab(
                     checked = settings.autoComma,
                     onCheckedChange = { v -> onUpdate { it.copy(autoComma = v) } },
                 )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                SwitchRow(
+                    title = "誤変換の可能性がある箇所を示す",
+                    subtitle = "連続入力の区切りごとに zenz で同音の別表記を調べます",
+                    checked = settings.detectSuspects,
+                    onCheckedChange = { v -> onUpdate { it.copy(detectSuspects = v) } },
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                SwitchRow(
+                    title = "連続入力の終了時に全文の整形案を作る",
+                    subtitle = "オフの場合は「整形」を押したときだけ作ります。導入済みの整形モデルを使います",
+                    checked = settings.autoRewrite,
+                    onCheckedChange = { v -> onUpdate { it.copy(autoRewrite = v) } },
+                )
             }
         }
 

@@ -62,7 +62,8 @@ internal fun DictationChunkStrip(
                 fontSize = PREVIEW_SIZE, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         chunk.rewrite?.let {
-            if (it.text == null) Text("整形中…", Modifier.padding(horizontal = 6.dp), color = colors.textSecondary, fontSize = 12.sp)
+            if (it.awaitingTap) StripButton("整形", onOpenRewrite)
+            else if (it.text == null) Text("整形中…", Modifier.padding(horizontal = 6.dp), color = colors.textSecondary, fontSize = 12.sp)
             else StripButton("整形案", onOpenRewrite)
         }
         // 全文を差し替えた後は、直前の区切りだけを作り直せない。

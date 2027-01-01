@@ -15,6 +15,7 @@ internal class VoiceInserts(
     private val polishVoice: suspend (rawText: String) -> PolishResult?,
     private val dictationVariants: suspend (String) -> List<String>,
     private val dictationSuspects: suspend (String) -> List<Suspect>,
+    private val settings: () -> com.keyvoice.ime.data.KeyVoiceSettings,
     private val rewriteDictation: suspend (String) -> String?,
     private val precedes: (String) -> Boolean,
     private val replacePrecedingExact: (expected: String, replacement: String) -> Boolean,
@@ -39,30 +40,43 @@ internal class VoiceInserts(
         findSuspects(text)
     }
 
-    /** 話し終えたら、全文を整えた案を作る。 */
+    /** 話し終えた時点の全文を記録する。 */
     fun finishDictationSession() {
         val chunk = _uiState.value.dictationChunk ?: return
         if (chunk.rewrite != null || !session.endsWith(chunk.text) || !precedes(session)) return
-        startRewrite(session)
+        offerRewrite()
     }
 
-    private fun startRewrite(source: String) {
+    private fun offerRewrite() {
+        rewriteJob?.cancel()
+        if (settings().autoRewrite) startRewrite(session, manual = false)
+        else updateChunk { it.copy(rewrite = DictationRewrite(session, awaitingTap = true)) }
+    }
+
+    private fun startRewrite(source: String, manual: Boolean) {
         rewriteJob?.cancel()
         updateChunk { it.copy(rewrite = DictationRewrite(source)) }
         rewriteJob = scope.launch {
             // 先に「変換」の候補を作る。整形モデルと同時に動かすと、候補が大きく遅れる。
-            prepareVariants()?.join()
-            val result = orNull { rewriteDictation(source) }?.takeIf { it.isNotBlank() && it != source }
+            if (!manual) prepareVariants()?.join()
+            val output = orNull { rewriteDictation(source) }
+            val result = output?.takeIf { it.isNotBlank() && it != source }
+            if (manual && result == null) notifyUser(if (output == null) "整形できませんでした" else "変更はありません")
             updateChunk { chunk ->
                 if (chunk.rewrite?.source != source) chunk
-                else chunk.copy(rewrite = result?.let { DictationRewrite(source, it) })
+                else chunk.copy(rewrite = result?.let { DictationRewrite(source, it, open = manual && !chunk.open) })
             }
         }
     }
 
-    fun openRewrite() = updateChunk { chunk ->
-        val rewrite = chunk.rewrite?.takeIf { it.text != null } ?: return@updateChunk chunk
-        chunk.copy(open = false, rewrite = rewrite.copy(open = true))
+    fun openRewrite() {
+        val rewrite = _uiState.value.dictationChunk?.rewrite ?: return
+        if (rewrite.awaitingTap) {
+            if (!precedes(rewrite.source)) return dismissDictationChunk()
+            startRewrite(rewrite.source, manual = true)
+        } else if (rewrite.text != null) {
+            updateChunk { it.copy(open = false, rewrite = rewrite.copy(open = true)) }
+        }
     }
 
     /** 全文を、整えた案か元の文へ差し替える。 */
@@ -78,6 +92,7 @@ internal class VoiceInserts(
 
     private fun findSuspects(text: String) {
         suspectJob?.cancel()
+        if (!settings().detectSuspects) return
         suspectJob = scope.launch {
             val found = orNull { dictationSuspects(text) }.orEmpty()
             updateChunk { if (it.text == text && it.rewrite?.applied != true) it.copy(suspects = found) else it }
@@ -111,7 +126,7 @@ internal class VoiceInserts(
         updateChunk { it.copy(text = text, open = false, suspects = emptyList()) }
         findSuspects(text)
         // 整える対象の全文が変わったので作り直す。
-        if (chunk.rewrite != null) startRewrite(session)
+        if (chunk.rewrite != null) offerRewrite()
     }
 
     /** 区切りの後ろが変わっていたら、別の場所を書き換えないように何もしない。 */
