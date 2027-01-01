@@ -294,6 +294,10 @@ fun SettingsTab(
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 SubsectionLabel("ツールバーの項目と順序")
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(settings.showMenuButton, onCheckedChange = { shown -> onUpdate { it.copy(showMenuButton = shown) } })
+                    Text("左端の機能一覧ボタン（四角のアイコン）")
+                }
                 ToolbarEditor(settings.toolbar) { items -> onUpdate { it.copy(toolbar = items) } }
             }
         }
