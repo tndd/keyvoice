@@ -244,7 +244,7 @@ class SherpaOnnxAsrEngine(
                     return@withLock if (pausePunct) buildPunctuatedSegments(committed) else committed.joinToString("")
                 }
                 val recording = samples.copyOf(count)
-                if (plan.model == ModelId.TINYASR) return@withLock TinyAsr.recognize(recording)
+                if (plan.model == ModelId.TINYASR) return@withLock TinyAsr.recognizeRecording(recording)
                 if (plan.model != ModelId.PARAKEET) {
                     val decoded = decode(recording)
                     return@withLock if (pausePunct) appendPeriodIfNeeded(decoded) else decoded

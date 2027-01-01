@@ -27,10 +27,12 @@ internal object TinyAsr {
         for (i in 0 until words.length()) text.append(words.getJSONObject(i).getString("text"))
     }
 
+    /** 録音をそのまま渡すときは冒頭に無音を足す。区切り済みの音声に足すと認識が変わるので足さない。 */
+    fun recognizeRecording(samples: FloatArray): String =
+        recognize(FloatArray(LEADING_SILENCE + samples.size).also { samples.copyInto(it, LEADING_SILENCE) })
+
     fun recognize(samples: FloatArray): String = try {
-        val padded = FloatArray(LEADING_SILENCE + samples.size)
-        samples.copyInto(padded, LEADING_SILENCE)
-        decodeTiny(padded, live = false, batch = true)
+        decodeTiny(samples, live = false, batch = true)
         text.toString().replace("。.", "。").trim()
     } finally {
         text.clear()
