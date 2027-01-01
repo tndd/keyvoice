@@ -4,7 +4,12 @@ import com.atilika.kuromoji.ipadic.Tokenizer
 
 /** 漢字かな交じりの文を語に分け、読みを付ける。辞書の読み込みは初回利用時。 */
 class JapaneseReader {
-    data class Token(val surface: String, val reading: String, val independentNoun: Boolean)
+    data class Token(
+        val surface: String, val reading: String, val independentNoun: Boolean,
+        val partOfSpeech: String = "", val detail: String = "",
+    ) {
+        val number: Boolean get() = detail == "数" || surface.any(Char::isDigit)
+    }
 
     private val tokenizer by lazy { Tokenizer() }
 
@@ -13,6 +18,7 @@ class JapaneseReader {
         Token(
             it.surface, toHiragana(reading),
             it.partOfSpeechLevel1 == "名詞" && it.partOfSpeechLevel2 != "非自立" && it.partOfSpeechLevel2 != "接尾",
+            it.partOfSpeechLevel1, it.partOfSpeechLevel2,
         )
     }
 

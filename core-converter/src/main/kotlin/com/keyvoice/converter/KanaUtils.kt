@@ -122,6 +122,22 @@ object KanaUtils {
         return charToFlickGroup[base] ?: emptySet()
     }
 
+    private val grid = listOf(
+        "あいうえお", "かきくけこ", "さしすせそ", "たちつてと", "なにぬねの",
+        "はひふへほ", "まみむめも", "や ゆ よ", "らりるれろ", "わ   を",
+    )
+
+    private val gridPositions: Map<Char, Pair<Int, Int>> by lazy {
+        ('\u3041'..'\u3096').mapNotNull { char ->
+            val base = toBaseKana(char.toString()).single()
+            val row = grid.indexOfFirst { base in it }
+            if (row < 0) null else char to (row to grid[row].indexOf(base))
+        }.toMap()
+    }
+
+    /** 五十音表での行と段。濁点や小書きは元の字と同じ位置。表にない字は null。 */
+    fun gridPosition(char: Char): Pair<Int, Int>? = gridPositions[char]
+
     fun isKana(ch: Char): Boolean = ch in '\u3041'..'\u3096' || ch == 'ー'
 
     fun hiraganaToKatakana(text: String): String {

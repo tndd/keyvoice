@@ -125,12 +125,13 @@ internal fun DictationVariantsPanel(
 ) {
     val colors = KeyVoiceColors
     val variants = chunk.variants
+    val guesses = chunk.guesses.orEmpty()
     Column(modifier.background(colors.background).pointerInput(Unit) { detectTapGestures {} }.padding(8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(when {
                 variants == null -> "変換候補を作成中…"
-                variants.isEmpty() && chunk.suspects.isEmpty() -> "別の候補はありません"
+                variants.isEmpty() && chunk.suspects.isEmpty() && chunk.guesses != null && guesses.isEmpty() -> "別の候補はありません"
                 else -> "タップで差し替え（確率の高い順）"
             }, Modifier.weight(1f), color = colors.textSecondary, fontSize = 12.sp)
             ToolbarAction(Icons.Rounded.Close, "変換候補を閉じる", onClick = onClose)
@@ -155,6 +156,10 @@ internal fun DictationVariantsPanel(
             // 差し替えた後は、スクロールしなくても原文へ戻せるよう先頭に置く。
             if (chunk.raw != chunk.text) item { OriginalRow(chunk, onChoose) }
             items(options) { value ->
+                VariantRow(markDifferences(value, listOf(chunk.raw)), value == chunk.text) { onChoose(value) }
+            }
+            if (guesses.isNotEmpty()) item { GuessHeader() }
+            items(guesses) { value ->
                 VariantRow(markDifferences(value, listOf(chunk.raw)), value == chunk.text) { onChoose(value) }
             }
             if (chunk.raw == chunk.text) item { OriginalRow(chunk, onChoose) }
@@ -191,6 +196,11 @@ internal fun DictationRewritePanel(
         }
     }
 }
+
+/** ここから下は、認識が崩れたとみて推測した文。意味が変わることがあるので、変換候補と分けて示す。 */
+@Composable
+internal fun GuessHeader() = Text("もしかして（内容を確かめて選択）", Modifier.padding(start = 4.dp, top = 6.dp),
+    color = KeyVoiceColors.textSecondary, fontSize = 12.sp)
 
 @Composable
 private fun OriginalRow(chunk: DictationChunk, onChoose: (String) -> Unit) =

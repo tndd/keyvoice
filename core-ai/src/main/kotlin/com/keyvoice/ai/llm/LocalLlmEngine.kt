@@ -124,18 +124,53 @@ class LocalLlmEngine(
      * [leftContext] に続く文としてどれが自然かを、zenz の対数確率で測る。測れない文は null。
      * zenz は左文脈を普通の文章として学習しているため、文脈の位置に置くと言語モデルとして使える。
      */
-    suspend fun scoreTexts(leftContext: String, texts: List<String>): List<Float?> = withContext(Dispatchers.Default) {
+    suspend fun scoreTexts(leftContext: String, texts: List<String>): List<Float?> =
+        scoreAll("\uEE02" + zenzText(leftContext).takeLast(32), texts.map(::zenzText))
+
+    /** [scoreTexts] と同じ値を、一部だけが違う多くの文について速く求める。 */
+    suspend fun scoreManyTexts(leftContext: String, texts: List<String>): List<Float?> {
+        val prefix = "\uEE02" + zenzText(leftContext).takeLast(32)
+        // 途中でやめられるよう、ほどよく区切る。
+        return texts.map(::zenzText).chunked(SCORE_CHUNK).flatMap { scoreAll(prefix, it, LlamaNative::nativeScoreBatch) }
+    }
+
+    private suspend fun scoreAll(
+        prefix: String, texts: List<String>,
+        score: (Long, String, String) -> String = LlamaNative::nativeScoreTexts,
+    ): List<Float?> = withContext(Dispatchers.Default) {
         val unknown = List<Float?>(texts.size) { null }
         if (!LlamaNative.isAvailable || texts.isEmpty()) return@withContext unknown
         zenzMutex.withLock {
             if (!ensureZenzLoadedLocked()) return@withLock unknown
-            val scores = LlamaNative.nativeScoreTexts(
-                zenzHandle, "\uEE02" + zenzText(leftContext).takeLast(32),
-                texts.joinToString("\u001E") { zenzText(it).replace("\u001E", "") },
+            val scores = score(
+                zenzHandle, prefix, texts.joinToString("\u001E") { it.replace("\u001E", "") },
             ).split('\u001E').map { it.toFloatOrNull()?.takeIf(Float::isFinite) }
             if (scores.size == texts.size) scores else unknown
         }
     }
+
+    /**
+     * 字の抜け・取り違えを含む読みから、本来の読みの候補を推定する。[ScoredText.text] はカタカナで、
+     * [ScoredText.score] は [scoreReadings] の値から崩れ方の重みを引いたもの。元の読みは含めない。
+     * [flick] なら聞き違いではなく、12キーの打ち間違いとして重みを付ける。
+     */
+    suspend fun restoreReading(
+        reading: String, leftContext: String, flick: Boolean = false,
+    ): List<ScoredText> = withContext(Dispatchers.Default) {
+        if (!LlamaNative.isAvailable || reading.isBlank()) return@withContext emptyList()
+        zenzMutex.withLock {
+            if (!ensureZenzLoadedLocked()) return@withLock emptyList()
+            parseBeamOutputs(
+                LlamaNative.nativeRestoreReading(
+                    zenzHandle, readingPrefix(leftContext), hiraganaToKatakana(reading), RESTORE_WIDTH, flick,
+                ),
+            )
+        }
+    }
+
+    /** それぞれの読みが [leftContext] に続く確率。測れない読みは null。 */
+    suspend fun scoreReadings(readings: List<String>, leftContext: String): List<Float?> =
+        scoreAll(readingPrefix(leftContext), readings.map { hiraganaToKatakana(it) + "\uEE01" })
 
     private fun parseBeamOutputs(rawJoined: String): List<ScoredText> =
         rawJoined.split('\u001E').mapNotNull { item ->
@@ -157,7 +192,7 @@ class LocalLlmEngine(
                 modelPath = modelFile.absolutePath,
                 nCtx = 1024,
                 nThreads = minOf(nThreads, 4),
-                nSeqMax = BEAM_WIDTH,
+                nSeqMax = maxOf(BEAM_WIDTH, RESTORE_WIDTH),
             )
             if (handle == 0L) {
                 zenzFailedPath = modelFile.absolutePath
@@ -348,6 +383,14 @@ class LocalLlmEngine(
 
     companion object {
         const val BEAM_WIDTH = 8
+        /** 読みの復元で残す候補の数。8 では正しい読みを落としやすく、24 にしてもほぼ変わらない。 */
+        private const val RESTORE_WIDTH = 16
+        private const val SCORE_CHUNK = 60
+
+        private fun readingPrefix(leftContext: String): String {
+            val context = zenzText(leftContext).takeLast(32)
+            return (if (context.isEmpty()) "" else "\uEE02$context") + "\uEE00"
+        }
 
         /**
          * zenz-v3 系プロンプト形式:

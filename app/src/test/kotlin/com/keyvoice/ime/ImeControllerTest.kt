@@ -128,6 +128,38 @@ class ImeControllerTest {
         assertEquals(null, controller.uiState.value.dictationChunk)
     }
 
+    @Test
+    fun chosenGuessIsLearnedAndUnlearnedWhenRevoked() = runTest {
+        val learned = mutableListOf<String>()
+        val controller = ImeController(
+            converter = KanaKanjiConverter(TrieDictionary.loadBundled()), scope = this,
+            dictationVariants = { listOf("規模の設定") },
+            dictationGuesses = { listOf("キーボードの設定", "規模の設定") },
+            learnGuess = { raw, chosen, undo -> learned += "$raw→$chosen${if (undo) " 取消" else ""}" },
+        )
+        controller.editorBridge = DictationBridge()
+        controller.onDictationText("きぼどの設定")
+        controller.convertDictationChunk()
+        testScheduler.advanceUntilIdle()
+        // 変換候補にある文は、推測として重ねて出さない。
+        assertEquals(listOf("キーボードの設定"), controller.uiState.value.dictationChunk?.guesses)
+
+        controller.chooseDictationVariant("規模の設定")
+        assertEquals(emptyList<String>(), learned)
+        controller.chooseDictationVariant("キーボードの設定")
+        controller.chooseDictationVariant("きぼどの設定")
+        assertEquals(listOf("きぼどの設定→キーボードの設定", "きぼどの設定→キーボードの設定 取消"), learned)
+
+        // 学習を禁じる入力欄では覚えない。
+        learned.clear()
+        controller.onStartInput(isPassword = false, isNumericOrAscii = false, allowLearning = false)
+        controller.onDictationText("きぼどの設定")
+        controller.convertDictationChunk()
+        testScheduler.advanceUntilIdle()
+        controller.chooseDictationVariant("キーボードの設定")
+        assertEquals(emptyList<String>(), learned)
+    }
+
     private class DictationBridge : ImeEditorBridge {
         val committed = StringBuilder()
         override fun setComposingText(text: String) {}
@@ -611,6 +643,57 @@ class ImeControllerTest {
         assertEquals("会議", texts.first())
         assertEquals("duplicates must be merged", texts.distinct(), texts)
         assertTrue("Redundant raw hiragana must not be tagged as LOCAL_LLM: $llmTexts", "かいぎ" !in llmTexts)
+    }
+
+    @Test
+    fun typedGuessAppearsAfterPauseAndLearnsTheFixedReading() = runTest {
+        val converter = KanaKanjiConverter(TrieDictionary.loadBundled())
+        val asked = mutableListOf<String>()
+        val controller = ImeController(
+            converter = converter,
+            scope = this,
+            typedGuesses = { reading, _ -> asked += reading; listOf("おんせいへんかん" to "音声変換") },
+        )
+        val bridge = FakeBridge()
+        controller.editorBridge = bridge
+        controller.applySettings(KeyVoiceSettings())
+        controller.updateCapabilities(asrReady = true, zenzReady = true)
+
+        "おぬせいへんかぬ".forEach { controller.onFlickChar(it); advanceTimeBy(300) }
+        assertTrue("打っている間は推測しない: $asked", asked.isEmpty())
+        val before = controller.uiState.value.candidates.map { it.text }
+        advanceTimeBy(1000)
+
+        val candidates = controller.uiState.value.candidates
+        val guess = candidates.single { it.source == CandidateSource.GUESS }
+        assertEquals(listOf("おぬせいへんかぬ"), asked)
+        assertEquals("先頭の候補は動かさない", before.first(), candidates.first().text)
+        assertEquals(guess, candidates[1])
+        assertEquals("もしかして", guess.badge)
+
+        controller.onSelectCandidate(guess)
+        assertEquals("音声変換", bridge.committed.toString())
+        assertTrue(converter.dictionary.userBoost("おんせいへんかん", "音声変換") > 0)
+        assertEquals(0, converter.dictionary.userBoost("おぬせいへんかぬ", "音声変換"))
+    }
+
+    @Test
+    fun typedGuessIsNotAskedOutsideFlickOrWhenTurnedOff() = runTest {
+        for ((layout, fuzzy) in listOf(KeyboardLayoutMode.QWERTY_JP to true, KeyboardLayoutMode.FLICK_12KEY to false)) {
+            var asked = false
+            val controller = ImeController(
+                converter = KanaKanjiConverter(TrieDictionary.loadBundled()),
+                scope = this,
+                typedGuesses = { _, _ -> asked = true; emptyList() },
+            )
+            controller.editorBridge = FakeBridge()
+            controller.applySettings(KeyVoiceSettings(enableFuzzyTyping = fuzzy))
+            controller.updateCapabilities(asrReady = true, zenzReady = true)
+            controller.setLayoutMode(layout)
+            "おぬせいへんかぬ".forEach { controller.onFlickChar(it) }
+            advanceTimeBy(2000)
+            assertTrue("$layout $fuzzy", !asked)
+        }
     }
 
     @Test

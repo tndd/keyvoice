@@ -35,4 +35,18 @@ class VoiceFinishTest {
         }
         assertEquals("原文", result.text)
     }
+
+    @Test fun guessIsAddedAfterVariantsAndReportedWhenChosen() = runTest {
+        val shown = mutableListOf<List<String>>()
+        var learned = ""
+        val result = resolveSpeech("原文", VoiceFinish.CONVERT, { listOf("候補") }, { listOf("候補", "推測") }, { learned = it }) {
+            if (it is VoiceSessionState.Review) {
+                shown += it.guesses
+                if (it.guesses.isNotEmpty()) it.choose("推測")
+            }
+        }
+        assertEquals(listOf(emptyList(), listOf("推測")), shown)
+        assertEquals("推測", result.text)
+        assertEquals("推測", learned)
+    }
 }

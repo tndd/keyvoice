@@ -10,6 +10,8 @@ enum class CandidateSource {
     CONVENTIONAL,
     /** 曖昧入力・Typo吸収による候補 */
     FUZZY_TYPO,
+    /** 打ち間違いを文全体の自然さから推測した候補。[Candidate.reading] は直した読み */
+    GUESS,
     /** ローカルLLM（zenz / Qwen 等）による文脈変換候補 */
     LOCAL_LLM,
     /** ひらがな・カタカナ・生入力などのリテラル候補 */
@@ -36,6 +38,7 @@ data class Candidate(
     val badge: String?
         get() = when (source) {
             CandidateSource.FUZZY_TYPO -> "曖"
+            CandidateSource.GUESS -> "もしかして"
             else -> null
         }
 }
