@@ -65,9 +65,9 @@ class ImeController(
     private val zenzConvertCandidates: suspend (reading: String, leftContext: String) -> List<String> = { reading, leftCtx ->
         listOfNotNull(zenzConvert(reading, leftCtx))
     },
-    private val polishVoice: suspend (rawText: String) -> PolishResult? = { null },
+    polishVoice: suspend (rawText: String) -> PolishResult? = { null },
     private val reconvertSelectionLlm: suspend (selected: String, left: String, right: String) -> List<String> = { _, _, _ -> emptyList() },
-    private val dictationVariants: suspend (String) -> List<String> = { emptyList() },
+    dictationVariants: suspend (String) -> List<String> = { emptyList() },
     private val onPersistHistory: suspend () -> Unit = {},
 ) {
     private val _uiState = MutableStateFlow(ImeUiState())
@@ -164,8 +164,7 @@ class ImeController(
 
     private var currentSettings: KeyVoiceSettings = KeyVoiceSettings()
     private var llmJob: Job? = null
-    private var voicePolishJob: Job? = null
-    private var chunkJob: Job? = null
+    private val voice = VoiceInserts(_uiState, scope, polishVoice, dictationVariants, ::replacePrecedingExact)
     private val selection = SelectionReconverter(
         _uiState, scope, converter, { editorBridge }, { currentSettings },
         zenzConvertCandidates, reconvertSelectionLlm, ::replacePrecedingExact, onPersistHistory,
@@ -761,41 +760,26 @@ class ImeController(
     fun onDictationText(text: String) {
         paste(text)
         if (_uiState.value.isPasswordField || text.isEmpty()) return
-        _uiState.update { it.copy(dictationChunk = DictationChunk(text)) }
+        voice.rememberDictation(text)
     }
 
-    /** 直前の区切りの全文候補を作って一覧を開く。 */
-    fun convertDictationChunk() {
-        val chunk = _uiState.value.dictationChunk ?: return
-        if (chunk.open) return
-        _uiState.update { it.copy(dictationChunk = chunk.copy(open = true)) }
-        chunkJob = scope.launch {
-            val variants = try {
-                dictationVariants(chunk.text)
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                emptyList()
-            }
-            _uiState.update { state ->
-                if (state.dictationChunk?.text != chunk.text) state
-                else state.copy(dictationChunk = state.dictationChunk.copy(variants = variants))
-            }
-        }
-    }
+    fun convertDictationChunk() = voice.convertDictationChunk()
+    fun chooseDictationVariant(text: String) = voice.chooseDictationVariant(text)
+    fun dismissDictationChunk() = voice.dismissDictationChunk()
+    fun togglePolishLastVoiceInsert() = voice.togglePolish()
+    fun dismissLastVoiceInsert() = voice.dismiss()
 
-    fun chooseDictationVariant(text: String) {
-        val chunk = _uiState.value.dictationChunk ?: return
-        dismissDictationChunk()
-        // 区切りの後ろが変わっていたら、別の場所を書き換えないように何もしない。
-        if (replacePrecedingExact(chunk.text, text)) {
-            _uiState.update { it.copy(dictationChunk = DictationChunk(text)) }
-        }
-    }
-
-    fun dismissDictationChunk() {
-        chunkJob?.cancel()
-        _uiState.update { it.copy(dictationChunk = null) }
+    /** 音声認識の結果をすぐ入力し、後から「整形／戻す」できるように覚える。 */
+    fun onVoiceInstantCommitted(
+        rawText: String,
+        polishedText: String? = null,
+        alreadyPolished: Boolean = false,
+        statusMessage: String = "",
+    ) {
+        clearSwipeState()
+        if (rawText.isBlank()) return
+        if (_uiState.value.hasComposing) commitCurrentComposing(explicitCommit = false)
+        editorBridge?.commitText(voice.record(rawText, polishedText, alreadyPolished, statusMessage))
     }
 
     /** 未確定文があれば確定してから、本文をそのまま貼り付ける。 */
@@ -806,123 +790,6 @@ class ImeController(
         invalidateRecent()
         if (_uiState.value.hasComposing) commitCurrentComposing(explicitCommit = false)
         editorBridge?.commitText(text)
-    }
-
-    fun commitVoiceResult(text: String) {
-        clearSwipeState()
-        if (text.isBlank()) return
-        if (_uiState.value.hasComposing) {
-            commitCurrentComposing(explicitCommit = false)
-        }
-        editorBridge?.commitText(text)
-    }
-
-    /**
-     * 音声認識完了と同時にテキスト欄へ即入力し、後から任意で「整形／戻す」できるよう履歴を保持する。
-     */
-    fun onVoiceInstantCommitted(
-        rawText: String,
-        polishedText: String? = null,
-        alreadyPolished: Boolean = false,
-        statusMessage: String = "",
-    ) {
-        voicePolishJob?.cancel()
-        clearSwipeState()
-        if (rawText.isBlank()) return
-        if (_uiState.value.hasComposing) {
-            commitCurrentComposing(explicitCommit = false)
-        }
-        val effectivePolished = polishedText?.takeIf { it.isNotBlank() && it != rawText }
-        val usePolished = alreadyPolished && effectivePolished != null
-        val textToInsert = if (usePolished) effectivePolished!! else rawText
-        editorBridge?.commitText(textToInsert)
-        _uiState.update {
-            it.copy(
-                lastVoiceInsert = LastVoiceInsert(
-                    rawText = rawText,
-                    polishedText = effectivePolished,
-                    isPolishedApplied = usePolished,
-                    isPolishing = false,
-                    statusMessage = statusMessage,
-                )
-            )
-        }
-    }
-
-    /**
-     * 直前に音声入力したテキストに対して、任意で AI 整形または原文復元をトグル適用する。
-     */
-    fun togglePolishLastVoiceInsert() {
-        val current = _uiState.value.lastVoiceInsert ?: return
-        if (current.isPolishing) return
-
-        if (current.isPolishedApplied) {
-            val from = current.polishedText ?: return
-            if (!replacePrecedingExact(from, current.rawText)) return dismissLastVoiceInsert()
-            _uiState.update {
-                it.copy(lastVoiceInsert = current.copy(isPolishedApplied = false, statusMessage = "原文へ戻しました"))
-            }
-            return
-        }
-
-        val cached = current.polishedText
-        if (cached != null) {
-            if (!replacePrecedingExact(current.rawText, cached)) return dismissLastVoiceInsert()
-            _uiState.update {
-                it.copy(lastVoiceInsert = current.copy(isPolishedApplied = true, statusMessage = "整形を適用しました"))
-            }
-            return
-        }
-
-        voicePolishJob?.cancel()
-        _uiState.update { it.copy(lastVoiceInsert = current.copy(isPolishing = true, statusMessage = "ローカルAIで校正中…")) }
-        voicePolishJob = scope.launch {
-            val result = runCatching { polishVoice(current.rawText) }.getOrNull()
-            val polished = result?.text?.trim()
-            val status = result?.status.orEmpty()
-            val valid = polished?.takeIf { it.isNotEmpty() && it != current.rawText }
-            if (valid != null) {
-                kotlin.coroutines.coroutineContext.ensureActive()
-                if (!replacePrecedingExact(current.rawText, valid)) return@launch dismissLastVoiceInsert()
-                _uiState.update { st ->
-                    val latest = st.lastVoiceInsert
-                    if (latest?.rawText == current.rawText) {
-                        st.copy(
-                            lastVoiceInsert = latest.copy(
-                                polishedText = valid,
-                                isPolishedApplied = true,
-                                isPolishing = false,
-                                statusMessage = status.ifBlank { "校正済み" },
-                            )
-                        )
-                    } else {
-                        st
-                    }
-                }
-            } else {
-                _uiState.update { st ->
-                    val latest = st.lastVoiceInsert
-                    if (latest?.rawText == current.rawText) {
-                        st.copy(
-                            lastVoiceInsert = latest.copy(
-                                isPolishing = false,
-                                statusMessage = status.ifBlank { "変更なし" },
-                            )
-                        )
-                    } else {
-                        st
-                    }
-                }
-            }
-        }
-    }
-
-    fun dismissLastVoiceInsert() {
-        dismissDictationChunk()
-        if (_uiState.value.lastVoiceInsert != null) {
-            voicePolishJob?.cancel()
-            _uiState.update { it.copy(lastVoiceInsert = null) }
-        }
     }
 
     fun discardComposition() {

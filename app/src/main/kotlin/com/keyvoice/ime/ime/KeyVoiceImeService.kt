@@ -3,9 +3,7 @@ package com.keyvoice.ime.ime
 import android.content.Intent
 import android.content.res.Configuration
 import android.inputmethodservice.InputMethodService
-import android.os.Build
 import android.text.InputType
-import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import androidx.compose.runtime.collectAsState
@@ -193,7 +191,15 @@ class KeyVoiceImeService :
             },
             dictationVariants = { raw -> app.dictationVariants(raw, edits.context(raw, "")) },
         )
-        controller.editorBridge = createEditorBridge()
+        controller.editorBridge = InputConnectionBridge(
+            history = history,
+            editor = { editor },
+            editorInfo = { currentInputEditorInfo },
+            isPassword = { controller.uiState.value.isPasswordField },
+            anchor = { anchor },
+            clearAnchor = { anchor = null },
+            showMessage = ::toast,
+        )
 
         edits = CorrectionSession(controller, app.converter, serviceScope,
             app::reconvertSelectionWithLlm, app::editByVoice, app::persistWords, app::chooseCandidate)
@@ -695,15 +701,7 @@ class KeyVoiceImeService :
         (config.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
 
     private fun switchToNextImeSafe() {
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                switchToNextInputMethod(false)
-            } else {
-                @Suppress("DEPRECATION")
-                switchToNextInputMethod(false)
-            }
-        } catch (_: Throwable) {
-        }
+        runCatching { switchToNextInputMethod(false) }
     }
 
     private fun previewRangeDeletion(count: Int): String {
@@ -753,155 +751,6 @@ class KeyVoiceImeService :
             return
         }
         if (hapticEnabled) window.window?.decorView?.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
-    }
-
-    private fun createEditorBridge(): ImeEditorBridge = object : ImeEditorBridge {
-        override fun selectionMatches(expected: String) = selected() == expected
-        override fun selected() = editor?.getSelectedText(0)?.toString().orEmpty()
-        override fun following() = editor?.getTextAfterCursor(32, 0)?.toString().orEmpty()
-
-        override fun setComposingText(text: String) = compose(text, text.length)
-
-        override fun compose(text: String, cursor: Int) {
-            val ic = editor ?: return
-            anchor = null
-            val start = history.composingStart ?: ic.cursor()
-            if (history.composingStart == null && text.isNotEmpty()) history.startComposing()
-            ic.beginBatchEdit()
-            try {
-                if (!ic.setComposingText(text, 1)) return history.detach()
-                history.composingStart = start?.takeIf { text.isNotEmpty() }
-                history.expected = start?.plus(cursor)
-                if (start != null && cursor != text.length) ic.setSelection(start + cursor, start + cursor)
-            } finally {
-                ic.endBatchEdit()
-            }
-        }
-
-        override fun matchesLast(text: String) = editor?.let { history.matches(it, text) } == true
-        override fun forgetLast() = history.forget()
-
-        override fun recordDeletion(restore: () -> Unit) {
-            val ic = editor ?: return
-            history.recordDeletion(ic, restore)
-        }
-
-        override fun undoEditor() {
-            notifyMismatch(editor?.let(history::undo), "文面が変わっているため元に戻せません")
-        }
-
-        override fun redoEditor() {
-            notifyMismatch(editor?.let(history::redo), "文面が変わっているためやり直せません")
-        }
-
-        override fun recordUndoneComposition(restore: () -> Unit) = history.recordUndoneComposition(restore)
-
-        private fun notifyMismatch(result: EditorHistory.Result?, message: String) {
-            if (result == EditorHistory.Result.MISMATCH) {
-                android.widget.Toast.makeText(this@KeyVoiceImeService, message, android.widget.Toast.LENGTH_SHORT).show()
-            }
-        }
-
-        override fun commitText(text: String) {
-            val ic = editor ?: return
-            history.apply(ic, 0, text, !controller.uiState.value.isPasswordField)
-        }
-
-        override fun deleteBackward() {
-            val ic = editor ?: return
-            val data = if (controller.uiState.value.isPasswordField) null else ic.snapshot(256, 0)
-            if (data == null) {
-                history.detach()
-                ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
-                ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL))
-                return
-            }
-            val before = data.before(256)
-            if (before.isNotEmpty()) history.apply(ic, before.length - before.step(before.length, -1), "", snapshot = data)
-        }
-
-        override fun replacePrecedingText(deleteLength: Int, replacement: String) {
-            val ic = editor ?: return
-            history.apply(ic, deleteLength, replacement)
-        }
-
-        override fun sendEnterAction() {
-            val ic = editor ?: return
-            val editorInfo = currentInputEditorInfo
-            // 送信などの指定があっても、Enter で実行しない入力欄では改行にする。
-            val enterRunsAction = (editorInfo?.imeOptions ?: 0) and EditorInfo.IME_FLAG_NO_ENTER_ACTION == 0
-            if (!enterRunsAction && (editorInfo?.inputType ?: 0) and InputType.TYPE_TEXT_FLAG_MULTI_LINE != 0) {
-                history.apply(ic, 0, "\n", !controller.uiState.value.isPasswordField)
-                return
-            }
-            val action = if (enterRunsAction) {
-                editorInfo?.imeOptions?.and(EditorInfo.IME_MASK_ACTION) ?: EditorInfo.IME_ACTION_NONE
-            } else EditorInfo.IME_ACTION_NONE
-            val handled = when (action) {
-                EditorInfo.IME_ACTION_SEARCH,
-                EditorInfo.IME_ACTION_GO,
-                EditorInfo.IME_ACTION_SEND,
-                EditorInfo.IME_ACTION_DONE,
-                EditorInfo.IME_ACTION_NEXT,
-                EditorInfo.IME_ACTION_PREVIOUS -> ic.performEditorAction(action)
-                else -> false
-            }
-            if (!handled) {
-                ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
-                ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
-            }
-        }
-
-        override fun getPrecedingContext(maxChars: Int): String {
-            return editor?.getTextBeforeCursor(maxChars, 0)?.toString().orEmpty()
-        }
-
-        override fun visualOffset(text: String, offset: Int, direction: Int): Int? {
-            val start = history.composingStart ?: return null
-            return anchor?.visualTarget(text, start, offset, direction)
-        }
-
-        // 確定済みなら入力先のレイアウトに上下移動を委ねる。単一行や先頭・末尾ではフォーカス外れを防ぐ。
-        override fun moveLine(direction: Int) {
-            val ic = editor ?: return
-            val inputType = currentInputEditorInfo?.inputType ?: 0
-            if (direction == 0 || isSingleLineInput(inputType)) return
-            val boundary = if (controller.uiState.value.isPasswordField) null else ic.snapshot(1, 1)
-            if (!shouldSendVerticalMove(inputType, direction, boundary?.cursor, boundary?.let { it.after(1).isEmpty() })) return
-            val key = if (direction < 0) KeyEvent.KEYCODE_DPAD_UP else KeyEvent.KEYCODE_DPAD_DOWN
-            val now = android.os.SystemClock.uptimeMillis()
-            val down = KeyEvent(now, now, KeyEvent.ACTION_DOWN, key, 0, 0,
-                android.view.KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, android.view.InputDevice.SOURCE_DPAD)
-            if (ic.sendKeyEvent(down)) {
-                val up = KeyEvent(now, now, KeyEvent.ACTION_UP, key, 0, 0,
-                    android.view.KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, android.view.InputDevice.SOURCE_DPAD)
-                ic.sendKeyEvent(up)
-            } else relocate(direction, true)
-        }
-        override fun moveCursor(delta: Int) = relocate(delta, false)
-
-        private fun relocate(delta: Int, vertical: Boolean) {
-            val ic = editor ?: return
-            val radius = if (vertical) 2048 else 256
-            val data = if (controller.uiState.value.isPasswordField) null else ic.snapshot(radius, radius)
-            if (data != null) {
-                var pos = data.position
-                if (vertical) pos = lineTarget(data.text, pos, delta)
-                else repeat(kotlin.math.abs(delta)) { pos = data.text.step(pos, delta) }
-                val absolute = pos + data.offset
-                if (ic.setSelection(absolute, absolute)) return
-            }
-            val key = when {
-                vertical && delta < 0 -> KeyEvent.KEYCODE_DPAD_UP
-                vertical -> KeyEvent.KEYCODE_DPAD_DOWN
-                delta < 0 -> KeyEvent.KEYCODE_DPAD_LEFT
-                else -> KeyEvent.KEYCODE_DPAD_RIGHT
-            }
-            repeat(kotlin.math.abs(delta)) {
-                ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, key))
-                ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, key))
-            }
-        }
     }
 
     companion object {
