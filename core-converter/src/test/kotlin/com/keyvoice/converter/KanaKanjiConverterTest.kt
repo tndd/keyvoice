@@ -143,6 +143,26 @@ class KanaKanjiConverterTest {
         assertEquals("彼は医師が硬い", top("かれはいしがかたい").first())
     }
 
+    @Test fun choosesWordsByConnectionCost() {
+        fun top(reading: String) = converter.convert(ConversionRequest(reading = reading)).first().text
+        assertEquals("書類を送ってください", top("しょるいをおくってください"))
+        assertTrue(top("もうすぐつきます"), top("もうすぐつきます") in listOf("もうすぐ着きます", "もうすぐ付きます"))
+        assertEquals("器用な人", top("きようなひと"))
+        assertEquals("自転車", top("じてんしや"))
+        assertEquals("郵便局", top("ゆうびんきよく"))
+        assertEquals("この機能は便利です", converter.convert(ConversionRequest(reading = "このきのうはべんりです"))
+            .take(2).map { it.text }.first { it.startsWith("この機能") })
+        assertEquals("新しい機能を追加する", top("あたらしいきのうをついかする"))
+        assertEquals("その件は確認中です", top("そのけんはかくにんちゅうです"))
+        assertEquals("駅まで迎えに来て", top("えきまでむかえにきて"))
+        assertEquals("橋を渡る", top("はしをわたる"))
+    }
+
+    @Test fun groupsAuxiliariesWithThePrecedingWord() {
+        val top = converter.convert(ConversionRequest(reading = "かいしゃにいきました")).first()
+        assertEquals(listOf("かいしゃ" to "会社", "に" to "に", "いきました" to "行きました"), top.segments)
+    }
+
     @Test fun listsBracketsSymbolsAndEmoji() {
         fun texts(reading: String) = converter.convert(ConversionRequest(reading = reading)).map { it.text }
         assertTrue(texts("かっこ").containsAll(listOf("「」", "“”", "（）")))
