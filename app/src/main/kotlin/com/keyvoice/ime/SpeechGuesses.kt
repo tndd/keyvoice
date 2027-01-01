@@ -26,11 +26,13 @@ internal class SpeechGuesses(
         val rawTokens = reader.tokens(raw)
         val result = mutableListOf<String>()
         val numbers = rawTokens.filter { it.number }.map { it.surface }
+        val sounds = soundAlikes(raw, before, tokens = rawTokens)
         // 表記は、読みからの変換が必要なものだけ後で作る。
         val guesses = clauses(raw, before).flatMap { restored(it) + fromDictionary(raw, it) }
             .map { guess -> guess.score to suspend { convert(guess)?.let { raw.replaceRange(guess.clause.range, it) } } } +
-            soundAlikes(raw, rawTokens, before).map { (text, score) -> score to suspend { text } }
-        for ((_, make) in guesses.sortedByDescending { it.first }) {
+            sounds.filter { !it.wide }.map { it.score to suspend { it.text } }
+        val ordered = guesses.sortedByDescending { it.first }.map { it.second } + sounds.filter { it.wide }.map { suspend { it.text } }
+        for (make in ordered) {
             val text = make() ?: continue
             val tokens = reader.tokens(text)
             if (text in result || CandidateText.isNotationVariant(rawTokens, tokens)) continue
@@ -63,64 +65,115 @@ internal class SpeechGuesses(
     }
 
     /** 聞き違えて別の語になっていそうな範囲。[surprise] は、前後の文脈での現れにくさ。 */
-    private class Slot(val range: IntRange, val reading: String, val sentence: IntRange, val surprise: Float)
+    private class Slot(val range: IntRange, val reading: String, val sentence: IntRange, val single: Boolean, val surprise: Float)
 
-    /** 文中で浮いている名詞を、音が近く、文脈に合う語へ置き換えた文。 */
-    private suspend fun soundAlikes(raw: String, tokens: List<JapaneseReader.Token>, before: String): List<Pair<String, Float>> {
+    /** [score] は基準を超えた分。[wide] は、音の遠い語まで広げて見つけたもの。 */
+    internal data class SoundGuess(val text: String, val score: Float, val wide: Boolean)
+
+    /** 文中で浮いている名詞を、音が近く、文脈に合う語へ置き換えた文。よい順。 */
+    internal suspend fun soundAlikes(
+        raw: String, before: String, wideMargin: Float = WIDE_MARGIN, tokens: List<JapaneseReader.Token> = reader.tokens(raw),
+    ): List<SoundGuess> {
         if (similar == null) return emptyList()
-        return slots(raw, tokens, before).sortedByDescending { it.surprise }.take(MAX_SLOTS).flatMap { slot ->
-            val words = similar.find(raw.substring(slot.range), slot.reading)
-            if (words.isEmpty()) return@flatMap emptyList()
-            val texts = words.map { raw.replaceRange(slot.range, it.surface) }
-            // 長い文でも待たせないよう、置き換えた語を含む文だけを比べる。
-            val tail = raw.length - slot.sentence.last - 1
-            val scores = engine.scoreTexts(before + raw.take(slot.sentence.first),
-                (listOf(raw) + texts).map { closed(it.substring(slot.sentence.first, it.length - tail)) })
-            val own = scores.first() ?: return@flatMap emptyList()
-            texts.indices.mapNotNull { i ->
-                val closeness = 1 - words[i].distance / SimilarWords.MAX_DISTANCE
-                val gain = (scores[i + 1] ?: return@mapNotNull null) - own + closeness * SOUND_BONUS - SOUND_MARGIN
-                if (gain < 0f) null else texts[i] to gain
+        val places = places(raw, tokens, before).sortedByDescending { place -> place.maxOf { it.surprise } }.take(MAX_PLACES)
+        val close = mutableListOf<SoundGuess>()
+        for (place in places) {
+            close += place.flatMap { slot ->
+                val words = similar.find(raw.substring(slot.range), slot.reading)
+                gains(raw, before, slot, words).mapIndexedNotNull { i, gain ->
+                    val closeness = 1 - words[i].distance / SimilarWords.MAX_DISTANCE
+                    val score = (gain ?: return@mapIndexedNotNull null) + closeness * SOUND_BONUS - SOUND_MARGIN
+                    if (score < 0f) null else SoundGuess(raw.replaceRange(slot.range, words[i].surface), score, false)
+                }
             }
+        }
+        if (close.isNotEmpty()) return close.sortedByDescending { it.score }
+        // 近い音の語で直らないときだけ、いちばん浮いている1語を広く探す。
+        val odd = places.flatten().filter { it.single }.maxByOrNull { it.surprise } ?: return emptyList()
+        return widened(raw, before, odd, wideMargin).sortedByDescending { it.score }.take(MAX_WIDE_GUESSES)
+    }
+
+    private suspend fun widened(raw: String, before: String, slot: Slot, margin: Float): List<SoundGuess> {
+        val words = similar!!.findWide(raw.substring(slot.range), slot.reading)
+        // 語が多いので、直後の数文字とのつながりで段々に絞ってから、文全体で比べる。
+        var best = words
+        for ((tail, keep) in WIDE_ROUNDS) {
+            val rough = gains(raw, before, slot, best, tail)
+            best = best.indices.filter { rough[it] != null }
+                .sortedByDescending { rough[it]!! - best[it].distance * WIDE_PENALTY }.take(keep).map { best[it] }
+        }
+        return gains(raw, before, slot, best).mapIndexedNotNull { i, gain ->
+            val score = (gain ?: return@mapIndexedNotNull null) - best[i].distance * WIDE_PENALTY - margin
+            if (score < 0f) null else SoundGuess(raw.replaceRange(slot.range, best[i].surface), score, true)
         }
     }
 
-    private suspend fun slots(raw: String, tokens: List<JapaneseReader.Token>, before: String): List<Slot> {
+    /** [slot] を [words] のそれぞれに置き換えたときの、自然さの増減。[tail] は比べる後ろの文字数。 */
+    private suspend fun gains(
+        raw: String, before: String, slot: Slot, words: List<SimilarWords.Match>, tail: Int = Int.MAX_VALUE,
+    ): List<Float?> {
+        if (words.isEmpty()) return emptyList()
+        // 長い文でも待たせないよう、置き換える語を含む文だけを比べる。
+        val head = raw.substring(slot.sentence.first, slot.range.first)
+        val rest = raw.substring(slot.range.last + 1, slot.sentence.last + 1)
+        val end = if (rest.length > tail) rest.take(tail) else closed(rest)
+        val scores = engine.scoreManyTexts(before + raw.take(slot.sentence.first),
+            (listOf(raw.substring(slot.range)) + words.map { it.surface }).map { head + it + end })
+        val own = scores.first()
+        return scores.drop(1).map { score -> if (score == null || own == null) null else score - own }
+    }
+
+    /** 名詞の並びごとに、調べる範囲をまとめたもの。「混合入力」なら、全体と「混合」と「入力」。 */
+    private suspend fun places(raw: String, tokens: List<JapaneseReader.Token>, before: String): List<List<Slot>> {
         val starts = tokens.runningFold(0) { at, token -> at + token.surface.length }
-        return Regex("[^。！？!?\n]+").findAll(raw).map { it.range }.toList().flatMap { sentence ->
+        return Regex("[^。！？!?\\n]+").findAll(raw).map { it.range }.toList().flatMap { sentence ->
             val inside = tokens.indices.filter { starts[it] >= sentence.first && starts[it + 1] <= sentence.last + 1 }
-            val spans = inside.flatMap { nounSpans(tokens, it, inside.last()) }
-                .filter { span -> span.none { tokens[it].number } && tokens.getOrNull(span.first - 1)?.number != true }.distinct()
-            if (spans.isEmpty()) return@flatMap emptyList()
+            val runs = if (inside.isEmpty()) emptyList() else nounRuns(tokens, inside).map { spans ->
+                spans.filter { span -> span.none { tokens[it].number } && tokens.getOrNull(span.first - 1)?.number != true }
+            }.filter { it.isNotEmpty() }
+            if (runs.isEmpty()) return@flatMap emptyList()
             // 語の切れ目までの確率の差から、語ごとの現れにくさを求める。
             val ends = inside.map { starts[it + 1] }
             val scores = ends.zip(engine.scoreTexts(before + raw.take(sentence.first), ends.map { raw.substring(sentence.first, it) })).toMap()
-            spans.mapNotNull { span ->
-                val from = starts[span.first]
-                // 直後の語とのつながりの悪さも含める。
-                val until = starts[minOf(span.last + 1, inside.last()) + 1]
-                val head = if (from == sentence.first) 0f else scores[from] ?: return@mapNotNull null
-                val whole = scores[until] ?: return@mapNotNull null
-                Slot(from until starts[span.last + 1], span.joinToString("") { tokens[it].reading }, sentence, head - whole)
-            }
+            runs.map { spans ->
+                spans.mapNotNull { span ->
+                    val from = starts[span.first]
+                    // 直後の語とのつながりの悪さも含める。
+                    val until = starts[minOf(span.last + 1, inside.last()) + 1]
+                    val head = if (from == sentence.first) 0f else scores[from] ?: return@mapNotNull null
+                    val whole = scores[until] ?: return@mapNotNull null
+                    Slot(from until starts[span.last + 1], span.joinToString("") { tokens[it].reading }, sentence,
+                        span.first == span.last, head - whole)
+                }
+            }.filter { it.isNotEmpty() }
         }
     }
 
-    /** [at] から始まる、1語とみなせる範囲。聞き違いは複数の語に割れることがある。 */
-    private fun nounSpans(tokens: List<JapaneseReader.Token>, at: Int, last: Int): List<IntRange> {
+    /** 名詞の並びと、その中で1語とみなせる範囲。聞き違いは複数の語に割れることがある。 */
+    private fun nounRuns(tokens: List<JapaneseReader.Token>, inside: List<Int>): List<List<IntRange>> {
         fun noun(i: Int) = tokens[i].independentNoun && tokens[i].detail != "代名詞"
-        if (!noun(at)) return emptyList()
-        if (at > 0 && noun(at - 1)) return listOf(at..at)
-        var end = at
-        while (end < last && (noun(end + 1) || tokens[end + 1].detail == "接尾")) end++
-        val spans = mutableListOf(at..at, at..end)
-        if (end + 2 <= last && tokens[end + 1].partOfSpeech == "動詞" && tokens[end + 1].detail == "自立" &&
-            tokens[end + 1].surface !in LIGHT_VERBS && tokens[end + 2].partOfSpeech == "助詞"
-        ) spans += at..end + 1
-        return spans
+        val last = inside.last()
+        val runs = mutableListOf<List<IntRange>>()
+        var at = inside.first()
+        while (at <= last) {
+            if (!noun(at)) {
+                at++
+                continue
+            }
+            var end = at
+            while (end < last && (noun(end + 1) || tokens[end + 1].detail == "接尾")) end++
+            val spans = (at..end).filter(::noun).map { it..it }.toMutableList()
+            if (end > at) spans += at..end
+            if (end + 2 <= last && tokens[end + 1].partOfSpeech == "動詞" && tokens[end + 1].detail == "自立" &&
+                tokens[end + 1].surface !in LIGHT_VERBS && tokens[end + 2].partOfSpeech == "助詞"
+            ) spans += at..end + 1
+            runs += spans
+            at = end + 1
+        }
+        return runs
     }
 
-    private fun closed(sentence: String) = if (sentence.last() in "。！？!?") sentence else "$sentence。"
+    private fun closed(sentence: String) = "$sentence。"
 
     /** 崩れていそうな、読みとして不自然な区切り。 */
     private suspend fun clauses(raw: String, before: String): List<Clause> {
@@ -189,9 +242,14 @@ internal class SpeechGuesses(
         const val ONCE_BONUS = 4f
         const val FREQUENT_BONUS = 9f
         const val EXACT_BONUS = 12f
-        const val MAX_SLOTS = 2
+        const val MAX_PLACES = 2
         const val SOUND_BONUS = 3f
         const val SOUND_MARGIN = 6f
+        const val WIDE_PENALTY = 8f
+        const val WIDE_MARGIN = 3f
+        /** 比べる後ろの文字数と、残す語の数。 */
+        val WIDE_ROUNDS = listOf(3 to 60, 10 to 16)
+        const val MAX_WIDE_GUESSES = 2
         val LIGHT_VERBS = setOf("し", "する", "さ")
     }
 }

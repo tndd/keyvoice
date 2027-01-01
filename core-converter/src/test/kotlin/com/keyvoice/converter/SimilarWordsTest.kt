@@ -40,6 +40,23 @@ class SimilarWordsTest {
         assertEquals("カレー", food.find("可憐", "かれん").first().surface)
     }
 
+    @Test fun widerSearchFindsWordsSharingSounds() {
+        val languages = SimilarWords {
+            listOf(DictEntry("にほんご", "日本語", 3000, PosTag.NOUN), DictEntry("さくらんぼ", "桜桃", 3000, PosTag.NOUN), DictEntry("こんごう", "混合", 3000, PosTag.NOUN))
+        }
+        assertTrue(languages.find("混合", "こんごう").isEmpty())
+        assertEquals(listOf("日本語", "桜桃"), languages.findWide("混合", "こんごう").map { it.surface })
+    }
+
+    @Test fun comparesPronunciationRatherThanSpelling() {
+        assertEquals("koNgo:", Phonemes.of("こんごう"))
+        assertEquals("kyo:Sicu", Phonemes.of("きょうしつ"))
+        assertEquals("ke:ki", Phonemes.of("けーき"))
+        assertEquals(0f, Phonemes.distance(Phonemes.of("おう"), Phonemes.of("おー")))
+        assertTrue(Phonemes.distance(Phonemes.of("こんごう"), Phonemes.of("にほんご")) <
+            Phonemes.distance(Phonemes.of("こんごう"), Phonemes.of("さくらんぼ")))
+    }
+
     @Test fun ignoresReadingsThatAreNotKana() {
         assertTrue(words.find("3", "3").isEmpty())
         assertTrue(words.find("資", "し").isEmpty())

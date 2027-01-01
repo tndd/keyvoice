@@ -134,6 +134,35 @@ class SoundAlikeProbeTest {
         }
     }
 
+    /** 実際に起きた誤認識。 */
+    @Test fun widensWordsWhenCloseSoundsDoNotFit() = runBlocking {
+        assumeTrue(app.llmEngine.isZenzAvailable())
+        val raw = "混合入力が英語入力よりも難しいからかな"
+        val found = guesses.soundAlikes(raw, "", wideMargin = -3f)
+        Log.i("KVPROBE", "実例 $found")
+        val correct = guesses.soundAlikes("日本語入力が英語入力よりも難しいからかな", "", wideMargin = -3f)
+        Log.i("KVPROBE", "実例の正しい文 $correct")
+        assertTrue("日本語入力が英語入力よりも難しいからかな" in guesses.find(raw, ""))
+    }
+
+    @Test fun batchedScoresMatchOneByOne() = runBlocking<Unit> {
+        assumeTrue(app.llmEngine.isZenzAvailable())
+        val texts = listOf("資料", "死霊", "治療", "とても長い会議の資料", "し").flatMap { word ->
+            listOf("明日の${word}を添付しました。", "明日の${word}を確認", "明日の$word")
+        }.let { it + it.map { text -> text + "よろしく" } }
+        val single = app.llmEngine.scoreTexts("会議の準備。", texts)
+        val many = app.llmEngine.scoreManyTexts("会議の準備。", texts)
+        val alone = texts.map { app.llmEngine.scoreManyTexts("会議の準備。", listOf(it)).single() }
+        for (i in texts.indices) {
+            assertEquals(texts[i], single[i]!!, alone[i]!!, 0.1f)
+            // 圧縮したモデルは、一緒に計算する数によって丸め方が変わる。
+            assertEquals(texts[i], single[i]!!, many[i]!!, 0.5f)
+        }
+        val long = (1..3).flatMap { texts }
+        suspend fun time(run: suspend () -> Unit): Long { val start = System.nanoTime(); run(); return (System.nanoTime() - start) / 1_000_000 }
+        Log.i("KVPROBE", "${long.size}文の採点 1件ずつ ${time { app.llmEngine.scoreTexts("", long) }}ms まとめて ${time { app.llmEngine.scoreManyTexts("", long) }}ms")
+    }
+
     @Test fun fixesRealMisrecognitions() = runBlocking {
         assumeTrue(app.llmEngine.isZenzAvailable())
         // 音声の「変換」と同じ入口。
