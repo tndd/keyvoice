@@ -46,10 +46,13 @@ interface ImeEditorBridge {
     fun selected(): String = ""
     fun following(): String = ""
     fun moveCursor(delta: Int) {}
-    fun replacePrecedingText(deleteLength: Int, replacement: String) {
+    /** カーソルの直前を置き換える。入力欄が受け付けなければ false。 */
+    fun replacePrecedingText(deleteLength: Int, replacement: String): Boolean {
         repeat(deleteLength) { deleteBackward() }
         commitText(replacement)
+        return true
     }
+    fun notifyUser(message: String) {}
 }
 
 /**
@@ -164,7 +167,8 @@ class ImeController(
 
     private var currentSettings: KeyVoiceSettings = KeyVoiceSettings()
     private var llmJob: Job? = null
-    private val voice = VoiceInserts(_uiState, scope, polishVoice, dictationVariants, ::replacePrecedingExact)
+    private val voice = VoiceInserts(_uiState, scope, polishVoice, dictationVariants, ::replacePrecedingExact,
+        { editorBridge?.notifyUser(it) })
     private val selection = SelectionReconverter(
         _uiState, scope, converter, { editorBridge }, { currentSettings },
         zenzConvertCandidates, reconvertSelectionLlm, ::replacePrecedingExact, onPersistHistory,
@@ -765,6 +769,7 @@ class ImeController(
 
     fun convertDictationChunk() = voice.convertDictationChunk()
     fun chooseDictationVariant(text: String) = voice.chooseDictationVariant(text)
+    fun closeDictationVariants() = voice.closeDictationVariants()
     fun dismissDictationChunk() = voice.dismissDictationChunk()
     fun togglePolishLastVoiceInsert() = voice.togglePolish()
     fun dismissLastVoiceInsert() = voice.dismiss()
@@ -810,8 +815,7 @@ class ImeController(
         if (bridge.selected().isNotEmpty()) return false
         val preceding = bridge.getPrecedingContext(expectedSuffix.length)
         if (preceding != expectedSuffix) return false
-        bridge.replacePrecedingText(expectedSuffix.length, replacement)
-        return true
+        return bridge.replacePrecedingText(expectedSuffix.length, replacement)
     }
 
     /**

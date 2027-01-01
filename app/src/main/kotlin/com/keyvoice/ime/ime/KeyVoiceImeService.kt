@@ -434,6 +434,7 @@ class KeyVoiceImeService :
                             performHaptic()
                             controller.chooseDictationVariant(it)
                         },
+                        onCloseDictationVariants = controller::closeDictationVariants,
                         onDismissDictation = controller::dismissDictationChunk,
                         onToggleDictation = {
                             performHaptic()

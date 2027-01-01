@@ -21,7 +21,7 @@ internal class EditorConnection(val target: InputConnection) : InputConnection b
         return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 val surrounding = target.getSurroundingText(before, after, 0) ?: return null
-                fromSurrounding(surrounding.text, surrounding.offset, surrounding.selectionStart, surrounding.selectionEnd)
+                fromSurrounding(surrounding.text, offsetOf(surrounding), surrounding.selectionStart, surrounding.selectionEnd)
             } else {
                 // API 30 以下では hintMaxChars 指定による先頭切り詰めを避け、制限なしで取得する。
                 fromExtracted(target.getExtractedText(ExtractedTextRequest(), 0) ?: return null)
@@ -45,7 +45,7 @@ internal class EditorConnection(val target: InputConnection) : InputConnection b
             val start = value.selectionStart
             val end = value.selectionEnd
             return if (start == end) {
-                SelectionUpdate(fromSurrounding(value.text, value.offset, start, end)?.cursor, null)
+                SelectionUpdate(fromSurrounding(value.text, offsetOf(value), start, end)?.cursor, null)
             } else {
                 SelectionUpdate(null, fromSurroundingSelection(value.text, start, end, context, context))
             }
@@ -62,6 +62,17 @@ internal class EditorConnection(val target: InputConnection) : InputConnection b
             null
         }
         return SelectionUpdate(position, selection)
+    }
+
+    /**
+     * 周辺テキストの先頭の位置。Compose や Chrome など既定の実装をそのまま使う入力欄は -1 を返すため、
+     * その場合だけ全文の取得で位置を補う。
+     */
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.S)
+    private fun offsetOf(value: android.view.inputmethod.SurroundingText): Int {
+        if (value.offset >= 0 || value.selectionStart != value.selectionEnd) return value.offset
+        val cursor = fromExtracted(target.getExtractedText(ExtractedTextRequest(), 0) ?: return -1)?.cursor ?: return -1
+        return cursor - value.selectionEnd
     }
 
     fun cursor() = snapshot(0, 0)?.cursor

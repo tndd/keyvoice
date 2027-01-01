@@ -87,8 +87,9 @@ internal class EditorHistory {
         sealed = true
     }
 
+    /** 入力欄へ反映できたら true。カーソル位置を返さない入力欄では、履歴を残さずに反映する。 */
     fun apply(ic: EditorConnection, deleted: Int, inserted: String, track: Boolean = true,
-              snapshot: EditorConnection.Snapshot? = if (track && (composingStart == null || deleted > 0)) ic.snapshot(deleted + CONTEXT, 0) else null) {
+              snapshot: EditorConnection.Snapshot? = if (track && (composingStart == null || deleted > 0)) ic.snapshot(deleted + CONTEXT, 0) else null): Boolean {
         val composing = composingStart
         var selected = ""
         var pos = if (track) (if (deleted > 0) snapshot?.cursor else composing ?: snapshot?.cursor) else null
@@ -97,28 +98,36 @@ internal class EditorHistory {
             selected = ic.getSelectedText(0)?.toString().orEmpty()
             if (selected.isNotEmpty()) pos = ic.selectionStart()
         }
-        val before = snapshot?.before(deleted + CONTEXT)
+        val before = if (snapshot != null || deleted == 0) snapshot?.before(deleted + CONTEXT)
+            else ic.getTextBeforeCursor(deleted, 0)?.toString()
         val old = if (deleted > 0) before?.takeLast(deleted).orEmpty() else selected
-        if (track && deleted > 0 && old.length != deleted) return
+        if (track && deleted > 0 && old.length != deleted) return false
         val start = pos?.let { it - deleted }
         val end = start?.plus(inserted.length)
         ic.beginBatchEdit()
         try {
-            if (deleted > 0 && !ic.deleteSurroundingText(deleted, 0)) return detach()
-            if ((inserted.isNotEmpty() || deleted == 0) && !ic.commitText(inserted, 1)) return detach()
+            if (deleted > 0 && !ic.deleteSurroundingText(deleted, 0) ||
+                (inserted.isNotEmpty() || deleted == 0) && !ic.commitText(inserted, 1)) {
+                detach()
+                return false
+            }
         } finally {
             ic.endBatchEdit()
         }
         composingStart = null
         expected = end
-        if (start == null || end == null || inserted.length + old.length > MAX_TEXT) return detach()
-        val after = ic.snapshot(inserted.length + CONTEXT, CONTEXT) ?: return detach()
-        val around = after.before(inserted.length + CONTEXT)
-        if (after.cursor != end || !around.endsWith(inserted)) return detach()
-        if (old.isEmpty() && inserted.isEmpty()) return
+        val after = if (start == null || inserted.length + old.length > MAX_TEXT) null
+            else ic.snapshot(inserted.length + CONTEXT, CONTEXT)
+        val around = after?.before(inserted.length + CONTEXT)
+        if (start == null || after == null || around == null || after.cursor != end || !around.endsWith(inserted)) {
+            detach()
+            return true
+        }
+        if (old.isEmpty() && inserted.isEmpty()) return true
         val typing = composing == null && old.isEmpty() && inserted.isNotBlank() &&
             inserted.codePointCount(0, inserted.length) == 1
         record(Edit(start, old, inserted, around.dropLast(inserted.length), after.after(CONTEXT), typing))
+        return true
     }
 
     fun undo(ic: EditorConnection): Result {

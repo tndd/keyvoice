@@ -92,9 +92,13 @@ data class ImeUiState(
         get() = hasSegments || composingKana.isNotEmpty() || pendingRomaji.isNotEmpty()
 }
 
-/** 連続音声入力で直前に入力したひと区切り。[open] は変換候補の一覧を開いている状態。 */
+/**
+ * 連続音声入力で直前に入力したひと区切り。[text] は入力欄にある文、[raw] は最初に認識した文。
+ * [open] は変換候補の一覧を開いている状態。
+ */
 data class DictationChunk(
     val text: String,
+    val raw: String = text,
     val open: Boolean = false,
     /** null は未生成。開いている間の null は生成中。 */
     val variants: List<String>? = null,

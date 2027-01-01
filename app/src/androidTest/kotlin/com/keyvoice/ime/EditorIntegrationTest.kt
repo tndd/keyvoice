@@ -337,4 +337,21 @@ class EditorIntegrationTest {
             assertEquals("前の語です", text())
         }
     }
+
+    /** カーソル位置を一切返さない入力欄では、履歴を残さずに直前の文だけを差し替える。 */
+    @Test fun replacesWithoutCursorPosition() {
+        instrumentation.runOnMainSync {
+            val edit = EditText(instrumentation.targetContext)
+            val ic = EditorConnection(object : InputConnectionWrapper(edit.onCreateInputConnection(EditorInfo()), false) {
+                override fun getSurroundingText(beforeLength: Int, afterLength: Int, flags: Int): SurroundingText? = null
+                override fun getExtractedText(request: ExtractedTextRequest, flags: Int): ExtractedText? = null
+            })
+            val history = EditorHistory()
+            history.apply(ic, 0, "今日は会議です。")
+            assertEquals(true, history.apply(ic, 8, "今日は、会議です。"))
+            assertEquals("今日は、会議です。", edit.text.toString())
+            assertEquals(false, history.apply(ic, 20, "短い"))
+            assertEquals("今日は、会議です。", edit.text.toString())
+        }
+    }
 }

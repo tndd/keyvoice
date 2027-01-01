@@ -421,7 +421,7 @@ class KeyboardProbeTest {
             // 直前の区切りを「変換」で作り直せる。一覧を閉じても本文は変わらない。
             tap("変換")
             val generated = SystemClock.uptimeMillis() + 60_000
-            while (find("候補をタップして差し替え") == null && find("別の候補はありません") == null) {
+            while (find("タップで差し替え（確率の高い順）") == null && find("別の候補はありません") == null) {
                 check(SystemClock.uptimeMillis() < generated) { "変換候補が出ない" }
                 Thread.sleep(200)
                 if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()

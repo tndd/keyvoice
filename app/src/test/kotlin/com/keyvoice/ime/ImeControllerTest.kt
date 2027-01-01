@@ -82,10 +82,13 @@ class ImeControllerTest {
             override fun deleteBackward() {}
             override fun sendEnterAction() {}
             override fun getPrecedingContext(maxChars: Int) = committed.toString().takeLast(maxChars)
-            override fun replacePrecedingText(deleteLength: Int, replacement: String) {
+            override fun replacePrecedingText(deleteLength: Int, replacement: String): Boolean {
                 committed.setLength(committed.length - deleteLength)
                 committed.append(replacement)
+                return true
             }
+            var message = ""
+            override fun notifyUser(message: String) { this.message = message }
         }
         val controller = ImeController(
             converter = KanaKanjiConverter(TrieDictionary.loadBundled()), scope = this,
@@ -101,6 +104,17 @@ class ImeControllerTest {
 
         controller.chooseDictationVariant("意思が固い。")
         assertEquals("はい。意思が固い。", bridge.committed.toString())
+        // 選んだ後も同じ候補から選び直せ、原文にも戻せる。
+        controller.convertDictationChunk()
+        assertEquals(listOf("意思が固い。"), controller.uiState.value.dictationChunk?.variants)
+        controller.chooseDictationVariant("医師が固い。")
+        assertEquals("はい。医師が固い。", bridge.committed.toString())
+        // 入力欄の文面が変わっていたら書き換えず、理由を知らせる。
+        bridge.committed.append("追記")
+        controller.chooseDictationVariant("意思が固い。")
+        assertEquals("はい。医師が固い。追記", bridge.committed.toString())
+        assertTrue(bridge.message.isNotEmpty())
+        controller.onDictationText("次。")
         controller.onFlickChar('あ')
         assertEquals(null, controller.uiState.value.dictationChunk)
     }
@@ -787,7 +801,7 @@ class ImeControllerTest {
             override fun sendEnterAction() {}
             override fun selected(): String = error("extra selected IPC")
             override fun getPrecedingContext(maxChars: Int): String = error("extra preceding IPC")
-            override fun replacePrecedingText(deleteLength: Int, replacement: String) = error("extra replace IPC")
+            override fun replacePrecedingText(deleteLength: Int, replacement: String): Boolean = error("extra replace IPC")
         }
         assertEquals("世界", controller.previewDelete(2, preceding = "こんにちは世界", unselected = true))
         var deleted = 0

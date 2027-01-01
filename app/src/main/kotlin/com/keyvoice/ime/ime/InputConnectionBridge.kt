@@ -79,10 +79,12 @@ internal class InputConnectionBridge(
         if (before.isNotEmpty()) history.apply(ic, before.length - before.step(before.length, -1), "", snapshot = data)
     }
 
-    override fun replacePrecedingText(deleteLength: Int, replacement: String) {
-        val ic = editor() ?: return
-        history.apply(ic, deleteLength, replacement)
+    override fun replacePrecedingText(deleteLength: Int, replacement: String): Boolean {
+        val ic = editor() ?: return false
+        return history.apply(ic, deleteLength, replacement)
     }
+
+    override fun notifyUser(message: String) = showMessage(message)
 
     override fun sendEnterAction() {
         val ic = editor() ?: return

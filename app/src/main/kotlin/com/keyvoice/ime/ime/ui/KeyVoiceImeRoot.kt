@@ -99,6 +99,7 @@ fun KeyVoiceImeRoot(
     onToggleDictation: () -> Unit,
     onConvertDictation: () -> Unit = {},
     onChooseDictation: (String) -> Unit = {},
+    onCloseDictationVariants: () -> Unit = {},
     onDismissDictation: () -> Unit = {},
     onStartVoice: () -> Unit,
     onStopVoice: () -> Unit,
@@ -481,7 +482,7 @@ fun KeyVoiceImeRoot(
                         DictationVariantsPanel(
                             chunk = chunk,
                             onChoose = onChooseDictation,
-                            onClose = onDismissDictation,
+                            onClose = onCloseDictationVariants,
                             modifier = Modifier.matchParentSize().zIndex(1f),
                         )
                     }
