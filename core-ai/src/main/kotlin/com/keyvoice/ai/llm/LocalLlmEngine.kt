@@ -127,12 +127,22 @@ class LocalLlmEngine(
     suspend fun scoreTexts(leftContext: String, texts: List<String>): List<Float?> =
         scoreAll("\uEE02" + zenzText(leftContext).takeLast(32), texts.map(::zenzText))
 
-    private suspend fun scoreAll(prefix: String, texts: List<String>): List<Float?> = withContext(Dispatchers.Default) {
+    /** [scoreTexts] と同じ値を、一部だけが違う多くの文について速く求める。 */
+    suspend fun scoreManyTexts(leftContext: String, texts: List<String>): List<Float?> {
+        val prefix = "\uEE02" + zenzText(leftContext).takeLast(32)
+        // 途中でやめられるよう、ほどよく区切る。
+        return texts.map(::zenzText).chunked(SCORE_CHUNK).flatMap { scoreAll(prefix, it, LlamaNative::nativeScoreBatch) }
+    }
+
+    private suspend fun scoreAll(
+        prefix: String, texts: List<String>,
+        score: (Long, String, String) -> String = LlamaNative::nativeScoreTexts,
+    ): List<Float?> = withContext(Dispatchers.Default) {
         val unknown = List<Float?>(texts.size) { null }
         if (!LlamaNative.isAvailable || texts.isEmpty()) return@withContext unknown
         zenzMutex.withLock {
             if (!ensureZenzLoadedLocked()) return@withLock unknown
-            val scores = LlamaNative.nativeScoreTexts(
+            val scores = score(
                 zenzHandle, prefix, texts.joinToString("\u001E") { it.replace("\u001E", "") },
             ).split('\u001E').map { it.toFloatOrNull()?.takeIf(Float::isFinite) }
             if (scores.size == texts.size) scores else unknown
@@ -375,6 +385,7 @@ class LocalLlmEngine(
         const val BEAM_WIDTH = 8
         /** 読みの復元で残す候補の数。8 では正しい読みを落としやすく、24 にしてもほぼ変わらない。 */
         private const val RESTORE_WIDTH = 16
+        private const val SCORE_CHUNK = 60
 
         private fun readingPrefix(leftContext: String): String {
             val context = zenzText(leftContext).takeLast(32)

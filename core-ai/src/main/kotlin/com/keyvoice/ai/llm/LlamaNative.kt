@@ -60,6 +60,9 @@ object LlamaNative {
     /** \u001E 区切りの各文が [prefix] に続く対数確率を、同じ区切りで返す。 */
     external fun nativeScoreTexts(handle: Long, prefix: String, texts: String): String
 
+    /** [nativeScoreTexts] と同じ値をまとめて計算する。一部だけが違う文を多く比べるときに速い。 */
+    external fun nativeScoreBatch(handle: Long, prefix: String, texts: String): String
+
     /** 字の抜けや取り違えを含むカタカナの [reading] から、本来の読みの候補を推定する。[flick] なら12キーの打ち間違いとみなす。形式は [nativeCompleteBeam] と同じ。 */
     external fun nativeRestoreReading(handle: Long, prefix: String, reading: String, beamWidth: Int, flick: Boolean): String
 

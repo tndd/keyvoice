@@ -686,6 +686,112 @@ std::string runScoreTexts(LlamaSession *session, const std::string &prefix, cons
     return joined;
 }
 
+// runScoreTexts と同じ値を、多くの文についてまとめて求める。全部の文に共通する書き出しは1回だけ計算する。
+std::string runScoreBatch(LlamaSession *session, const std::string &prefix, const std::string &texts) {
+    std::lock_guard<std::mutex> lock(session->mu);
+    const int32_t n_vocab = llama_vocab_n_tokens(session->vocab);
+    auto tokenize = [&](const std::string &text) {
+        std::vector<llama_token> tokens(text.size() + 8);
+        const int n = llama_tokenize(session->vocab, text.c_str(), static_cast<int32_t>(text.size()),
+                                     tokens.data(), static_cast<int32_t>(tokens.size()), true, true);
+        tokens.resize(static_cast<size_t>(std::max(n, 0)));
+        return tokens;
+    };
+    std::vector<std::vector<llama_token>> items;
+    for (size_t begin = 0; begin <= texts.size();) {
+        const size_t end = std::min(texts.find('\x1E', begin), texts.size());
+        items.push_back(tokenize(prefix + texts.substr(begin, end - begin)));
+        begin = end + 1;
+    }
+    const std::vector<llama_token> head = tokenize(prefix);
+    size_t shared = items[0].size();
+    for (const auto &tokens : items) {
+        size_t same = 0;
+        while (same < shared && same < tokens.size() && tokens[same] == items[0][same]) ++same;
+        // 続きが1つもない文を作らない。
+        shared = std::min(same, tokens.empty() ? 0 : tokens.size() - 1);
+    }
+    const size_t capacity = static_cast<size_t>(session->n_ctx);
+    const int lanes = static_cast<int>(llama_n_seq_max(session->ctx)) - 1;
+    if (shared == 0 || shared >= capacity || lanes < 1) return "";
+    size_t start = 0;
+    while (start < head.size() && start < shared && head[start] == items[0][start]) ++start;
+    start = std::max<size_t>(start, 1);
+
+    llama_memory_t mem = llama_get_memory(session->ctx);
+    llama_memory_clear(mem, true);
+    llama_batch batch = llama_batch_init(session->n_ctx, 0, 1);
+    auto add = [&](llama_token token, size_t position, llama_seq_id seq, bool output) {
+        const int slot = batch.n_tokens++;
+        batch.token[slot] = token;
+        batch.pos[slot] = static_cast<llama_pos>(position);
+        batch.n_seq_id[slot] = 1;
+        batch.seq_id[slot][0] = seq;
+        batch.logits[slot] = output;
+    };
+    // index 番目の出力で、token が続く対数確率。正規化の値は同じ出力で使い回す。
+    auto normalizer = [&](const float *logits) {
+        const float top = *std::max_element(logits, logits + n_vocab);
+        double sum = 0.0;
+        for (int32_t t = 0; t < n_vocab; ++t) sum += std::exp(logits[t] - top);
+        return top + std::log(sum);
+    };
+    batch.n_tokens = 0;
+    for (size_t i = 0; i < shared; ++i) add(items[0][i], i, 0, i + 1 >= start);
+    if (llama_decode(session->ctx, batch) != 0) {
+        llama_batch_free(batch);
+        return "";
+    }
+    double common = 0.0;
+    for (size_t i = start; i < shared; ++i) {
+        const float *logits = llama_get_logits_ith(session->ctx, static_cast<int32_t>(i - 1));
+        common += logits[items[0][i]] - normalizer(logits);
+    }
+    const float *last = llama_get_logits_ith(session->ctx, static_cast<int32_t>(shared - 1));
+    const double lastNorm = normalizer(last);
+    const std::vector<float> next(last, last + n_vocab);
+
+    std::vector<double> scores(items.size(), std::nan(""));
+    for (size_t from = 0; from < items.size();) {
+        batch.n_tokens = 0;
+        size_t to = from;
+        std::vector<int> offsets;
+        while (to < items.size() && static_cast<int>(to - from) < lanes) {
+            const size_t rest = items[to].size() - shared;
+            if (shared + static_cast<size_t>(batch.n_tokens) + rest > capacity) break;
+            const auto seq = static_cast<llama_seq_id>(to - from + 1);
+            llama_memory_seq_cp(mem, 0, seq, -1, -1);
+            offsets.push_back(batch.n_tokens);
+            // 最後の字の後ろは使わないので計算しない。
+            for (size_t i = 0; i + 1 < rest; ++i) add(items[to][shared + i], shared + i, seq, true);
+            ++to;
+        }
+        if (to == from) { // 長すぎる文は測らない。
+            ++from;
+            continue;
+        }
+        const bool decoded = batch.n_tokens == 0 || llama_decode(session->ctx, batch) == 0;
+        for (size_t item = from; decoded && item < to; ++item) {
+            double score = common + next[items[item][shared]] - lastNorm;
+            for (size_t i = shared + 1; i < items[item].size(); ++i) {
+                const int index = offsets[item - from] + static_cast<int>(i - shared - 1);
+                const float *logits = llama_get_logits_ith(session->ctx, index);
+                score += logits[items[item][i]] - normalizer(logits);
+            }
+            scores[item] = score;
+        }
+        for (size_t item = from; item < to; ++item) llama_memory_seq_rm(mem, static_cast<llama_seq_id>(item - from + 1), -1, -1);
+        from = to;
+    }
+    llama_batch_free(batch);
+    std::string joined;
+    for (size_t i = 0; i < scores.size(); ++i) {
+        if (i > 0) joined.push_back('\x1E');
+        joined.append(std::to_string(scores[i]));
+    }
+    return joined;
+}
+
 // かなの打ち間違い・聞き違いの起こりやすさ。行か段が同じ字は近く、濁点や小書きだけの違いはさらに近い。
 struct KanaShape { int row; int column; };
 
@@ -1101,6 +1207,16 @@ Java_com_keyvoice_ai_llm_LlamaNative_nativeScoreTexts(
         JNIEnv *env, jobject, jlong handle, jstring jPrefix, jstring jTexts) {
     if (handle == 0) return env->NewStringUTF("");
     const std::string output = runScoreTexts(
+            reinterpret_cast<LlamaSession *>(handle),
+            jstringToStdString(env, jPrefix), jstringToStdString(env, jTexts));
+    return env->NewStringUTF(output.c_str());
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_keyvoice_ai_llm_LlamaNative_nativeScoreBatch(
+        JNIEnv *env, jobject, jlong handle, jstring jPrefix, jstring jTexts) {
+    if (handle == 0) return env->NewStringUTF("");
+    const std::string output = runScoreBatch(
             reinterpret_cast<LlamaSession *>(handle),
             jstringToStdString(env, jPrefix), jstringToStdString(env, jTexts));
     return env->NewStringUTF(output.c_str());
