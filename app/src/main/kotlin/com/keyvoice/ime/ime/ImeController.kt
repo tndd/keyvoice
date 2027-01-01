@@ -71,6 +71,8 @@ class ImeController(
     polishVoice: suspend (rawText: String) -> PolishResult? = { null },
     private val reconvertSelectionLlm: suspend (selected: String, left: String, right: String) -> List<String> = { _, _, _ -> emptyList() },
     dictationVariants: suspend (String) -> List<String> = { emptyList() },
+    dictationSuspects: suspend (String) -> List<Suspect> = { emptyList() },
+    rewriteDictation: suspend (String) -> String? = { null },
     private val onPersistHistory: suspend () -> Unit = {},
 ) {
     private val _uiState = MutableStateFlow(ImeUiState())
@@ -167,8 +169,8 @@ class ImeController(
 
     private var currentSettings: KeyVoiceSettings = KeyVoiceSettings()
     private var llmJob: Job? = null
-    private val voice = VoiceInserts(_uiState, scope, polishVoice, dictationVariants, ::replacePrecedingExact,
-        { editorBridge?.notifyUser(it) })
+    private val voice = VoiceInserts(_uiState, scope, polishVoice, dictationVariants, dictationSuspects,
+        rewriteDictation, ::precedes, ::replacePrecedingExact, { editorBridge?.notifyUser(it) })
     private val selection = SelectionReconverter(
         _uiState, scope, converter, { editorBridge }, { currentSettings },
         zenzConvertCandidates, reconvertSelectionLlm, ::replacePrecedingExact, onPersistHistory,
@@ -760,11 +762,16 @@ class ImeController(
     }
 
     /** 連続音声入力の区切りを入力し、後から変換できるように覚える。 */
-    fun onDictationText(text: String) {
+    fun onDictationText(text: String, raw: String = text) {
         paste(text)
         if (_uiState.value.isPasswordField || text.isEmpty()) return
-        voice.rememberDictation(text)
+        voice.rememberDictation(text, raw)
     }
+
+    fun startDictationSession() = voice.startDictationSession()
+    fun finishDictationSession() = voice.finishDictationSession()
+    fun openRewrite() = voice.openRewrite()
+    fun chooseRewrite(text: String) = voice.chooseRewrite(text)
 
     fun convertDictationChunk() = voice.convertDictationChunk()
     fun chooseDictationVariant(text: String) = voice.chooseDictationVariant(text)
@@ -808,6 +815,8 @@ class ImeController(
     fun onSelectReconvertCandidate(candidate: Candidate) = selection.onSelectReconvertCandidate(candidate)
     fun undoLastSelectionReconvert() = selection.undoLastSelectionReconvert()
     fun clearSelectionReconvert() = selection.clearSelectionReconvert()
+
+    private fun precedes(text: String) = editorBridge?.getPrecedingContext(text.length) == text
 
     private fun replacePrecedingExact(expectedSuffix: String, replacement: String): Boolean {
         val bridge = editorBridge ?: return false

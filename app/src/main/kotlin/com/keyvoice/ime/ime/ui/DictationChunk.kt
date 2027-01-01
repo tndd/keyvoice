@@ -31,6 +31,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.style.TextDecoration
+import com.keyvoice.ime.ime.DictationRewrite
 import com.keyvoice.ime.ime.DictationChunk
 import com.keyvoice.ime.ui.KeyVoiceIcons
 
@@ -40,6 +45,7 @@ internal fun DictationChunkStrip(
     chunk: DictationChunk,
     dictating: Boolean,
     onConvert: () -> Unit,
+    onOpenRewrite: () -> Unit,
     onToggleDictation: () -> Unit,
     onVoicePanel: () -> Unit,
     onUndo: () -> Unit,
@@ -48,17 +54,51 @@ internal fun DictationChunkStrip(
     val colors = KeyVoiceColors
     Row(Modifier.fillMaxWidth().height(42.dp).background(colors.surfaceBar), verticalAlignment = Alignment.CenterVertically) {
         ToolbarAction(Icons.Rounded.Close, "音声の区切りを閉じる", onClick = onDismiss)
-        // 長い区切りは、直したいことの多い末尾を見せる。
-        val shown = if (chunk.text.length > 14) "…" + chunk.text.takeLast(13) else chunk.text
-        Text(shown, Modifier.weight(1f).clickable(onClick = onConvert), color = colors.textPrimary,
-            maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Box(Modifier.padding(horizontal = 6.dp).clip(RoundedCornerShape(14.dp)).background(colors.primaryContainer)
-            .clickable(onClick = onConvert).padding(horizontal = 16.dp, vertical = 7.dp)) {
-            Text("変換", color = colors.primaryAccent, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+        Text(preview(chunk, colors.secondaryAccent), Modifier.weight(1f).clickable(onClick = onConvert),
+            color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        chunk.rewrite?.let {
+            if (it.text == null) Text("整形中…", Modifier.padding(horizontal = 6.dp), color = colors.textSecondary, fontSize = 12.sp)
+            else StripButton("整形案", onOpenRewrite)
         }
+        // 全文を差し替えた後は、直前の区切りだけを作り直せない。
+        if (chunk.rewrite?.applied != true) StripButton("変換", onConvert)
         ToolbarAction(Icons.AutoMirrored.Rounded.Undo, "元に戻す", onClick = onUndo)
         ToolbarAction(KeyVoiceIcons.VoiceWave, if (dictating) "音声入力を終了" else "音声入力",
             highlighted = dictating, onLongClick = onVoicePanel, onClick = onToggleDictation)
+    }
+}
+
+/** 長い区切りは末尾を見せる。気になる箇所があれば、その前後を見せて色を付ける。 */
+private fun preview(chunk: DictationChunk, color: Color): AnnotatedString {
+    val suspect = chunk.suspects.firstOrNull()
+    val from = if (chunk.text.length <= PREVIEW_CHARS) 0
+    else if (suspect == null) chunk.text.length - PREVIEW_CHARS
+    else (suspect.start - PREVIEW_CHARS / 3).coerceIn(0, chunk.text.length - PREVIEW_CHARS)
+    val to = minOf(from + PREVIEW_CHARS, chunk.text.length)
+    return buildAnnotatedString {
+        if (from > 0) append("…")
+        val offset = length - from
+        append(chunk.text.substring(from, to))
+        for (item in chunk.suspects) {
+            val start = maxOf(item.start, from)
+            val end = minOf(item.end, to)
+            if (start < end) addStyle(
+                SpanStyle(color = color, fontWeight = FontWeight.Bold, textDecoration = TextDecoration.Underline),
+                start + offset, end + offset,
+            )
+        }
+        if (to < chunk.text.length) append("…")
+    }
+}
+
+private const val PREVIEW_CHARS = 13
+
+@Composable
+private fun StripButton(label: String, onClick: () -> Unit) {
+    val colors = KeyVoiceColors
+    Box(Modifier.padding(horizontal = 3.dp).clip(RoundedCornerShape(14.dp)).background(colors.primaryContainer)
+        .clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 7.dp)) {
+        Text(label, color = colors.primaryAccent, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
     }
 }
 
@@ -81,13 +121,56 @@ internal fun DictationVariantsPanel(
             }, Modifier.weight(1f), color = colors.textSecondary, fontSize = 12.sp)
             ToolbarAction(Icons.Rounded.Close, "変換候補を閉じる", onClick = onClose)
         }
+        // 読点を自動で入れたときは、入力した時点の文にも戻れるようにする。
+        val options = (listOfNotNull(chunk.source.takeIf { it != chunk.raw }) + variants.orEmpty())
+            .distinct().filter { it != chunk.raw }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            // 気になる箇所は、そこだけを直せるようにする。
+            items(chunk.suspects) { suspect ->
+                val before = chunk.text.substring(0, suspect.start).takeLast(8)
+                val after = chunk.text.substring(suspect.end).take(8)
+                val word = chunk.text.substring(suspect.start, suspect.end)
+                VariantRow(buildAnnotatedString {
+                    append("この語だけ直す　$before")
+                    withStyle(SpanStyle(color = colors.secondaryAccent, fontWeight = FontWeight.Bold)) {
+                        append("$word → ${suspect.replacement}")
+                    }
+                    append(after)
+                }, false) { onChoose(chunk.text.replaceRange(suspect.start, suspect.end, suspect.replacement)) }
+            }
             // 差し替えた後は、スクロールしなくても原文へ戻せるよう先頭に置く。
             if (chunk.raw != chunk.text) item { OriginalRow(chunk, onChoose) }
-            items(variants.orEmpty()) { value ->
+            items(options) { value ->
                 VariantRow(markDifferences(value, listOf(chunk.raw)), value == chunk.text) { onChoose(value) }
             }
             if (chunk.raw == chunk.text) item { OriginalRow(chunk, onChoose) }
+        }
+    }
+}
+
+/** 話し終えた全文を整えた案と、元の文を切り替える。 */
+@Composable
+internal fun DictationRewritePanel(
+    rewrite: DictationRewrite,
+    onChoose: (String) -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = KeyVoiceColors
+    val text = rewrite.text ?: return
+    Column(modifier.background(colors.background).pointerInput(Unit) { detectTapGestures {} }.padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("全文を整えた案（タップで差し替え）", Modifier.weight(1f), color = colors.textSecondary, fontSize = 12.sp)
+            ToolbarAction(Icons.Rounded.Close, "整形案を閉じる", onClick = onClose)
+        }
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            item {
+                VariantRow(markDifferences(text, listOf(rewrite.source)), rewrite.applied) { onChoose(text) }
+            }
+            item {
+                VariantRow(AnnotatedString("原文　${rewrite.source}"), !rewrite.applied) { onChoose(rewrite.source) }
+            }
         }
     }
 }

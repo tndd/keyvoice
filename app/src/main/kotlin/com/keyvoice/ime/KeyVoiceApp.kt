@@ -184,6 +184,16 @@ class KeyVoiceApp : Application() {
         return speechVariants(raw, context, model)
     }
 
+    /** 話し終えた全文をAIで整えた案。候補として出すだけで、自動では差し替えない。 */
+    internal suspend fun rewriteDictation(text: String, context: SpeechContext): String? {
+        val settings = settingsRepository.settingsFlow.first()
+        // 候補はタップするまで入らないため、自動整形をオフにしていても導入済みのモデルで作る。
+        val model = resolveOnDemandPolishModel(
+            if (settings.polish == PolishMode.RULES) PolishMode.RAW else settings.polish
+        )
+        return speechPostProcessor.process(text, model, settings.polishStyle, context).text
+    }
+
     fun dictation(
         onActive: (Boolean) -> Unit, onText: (String) -> Unit,
         onMessage: (String) -> Unit, onFinished: () -> Unit,

@@ -67,7 +67,7 @@ class CorrectionSession(
     fun context(raw: String, alt: String): SpeechContext {
         val ic = bridge ?: return SpeechContext()
         if (ime.uiState.value.isPasswordField) return SpeechContext()
-        return words.context(raw, alt.ifBlank { preview }, ic.getPrecedingContext(48).removeSuffix(raw), ic.following())
+        return words.context(raw, alt.ifBlank { preview }, ic.getPrecedingContext(48 + raw.length).removeSuffix(raw).takeLast(48), ic.following())
     }
 
     fun openVoice(text: String, alternate: String) {

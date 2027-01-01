@@ -92,13 +92,36 @@ data class ImeUiState(
 }
 
 /**
- * 連続音声入力で直前に入力したひと区切り。[text] は入力欄にある文、[raw] は最初に認識した文。
- * [open] は変換候補の一覧を開いている状態。
+ * 連続音声入力で直前に入力したひと区切り。[text] は入力欄にある文、[source] は入力した時点の文、
+ * [raw] は認識した文。読点を自動で入れた場合は [source] と [raw] が異なる。
  */
 data class DictationChunk(
     val text: String,
     val raw: String = text,
+    val source: String = text,
+    /** 変換候補の一覧を開いている。 */
     val open: Boolean = false,
     /** null は未生成。開いている間の null は生成中。 */
     val variants: List<String>? = null,
-)
+    /** 別の表記のほうが自然な箇所。 */
+    val suspects: List<Suspect> = emptyList(),
+    /** 話し終えた全文をAIで整えた案。 */
+    val rewrite: DictationRewrite? = null,
+) {
+    /** 一覧を開いている間は、次の区切りを入力せずに待つ。 */
+    val isPanelOpen get() = open || rewrite?.open == true
+}
+
+/** [DictationChunk.text] の [start] から [end] の手前までは [replacement] のほうが自然。 */
+data class Suspect(val start: Int, val end: Int, val replacement: String)
+
+/** [source] は話した全文、[text] は整えた案で、null は作成中。 */
+data class DictationRewrite(
+    val source: String,
+    val text: String? = null,
+    val applied: Boolean = false,
+    val open: Boolean = false,
+) {
+    /** いま入力欄にある全文。 */
+    val current get() = if (applied) text.orEmpty() else source
+}
