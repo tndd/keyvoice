@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,19 +25,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
-import com.keyvoice.ime.ime.DictationRewrite
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.keyvoice.ime.ime.DictationChunk
+import com.keyvoice.ime.ime.DictationRewrite
 import com.keyvoice.ime.ui.KeyVoiceIcons
 
 /** 直前に音声入力した区切りと「変換」を出すバー。音声入力の開始・終了は隠さない。 */
@@ -54,8 +56,12 @@ internal fun DictationChunkStrip(
     val colors = KeyVoiceColors
     Row(Modifier.fillMaxWidth().height(42.dp).background(colors.surfaceBar), verticalAlignment = Alignment.CenterVertically) {
         ToolbarAction(Icons.Rounded.Close, "音声の区切りを閉じる", onClick = onDismiss)
-        Text(preview(chunk, colors.secondaryAccent), Modifier.weight(1f).clickable(onClick = onConvert),
-            color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        BoxWithConstraints(Modifier.weight(1f).clickable(onClick = onConvert)) {
+            // ボタンの数と画面の幅で入る字数が変わるため、実際の幅から決める。
+            val fit = (maxWidth / with(LocalDensity.current) { PREVIEW_SIZE.toDp() }).toInt()
+            Text(preview(chunk, fit.coerceAtLeast(3), colors.secondaryAccent), color = colors.textPrimary,
+                fontSize = PREVIEW_SIZE, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
         chunk.rewrite?.let {
             if (it.text == null) Text("整形中…", Modifier.padding(horizontal = 6.dp), color = colors.textSecondary, fontSize = 12.sp)
             else StripButton("整形案", onOpenRewrite)
@@ -68,17 +74,27 @@ internal fun DictationChunkStrip(
     }
 }
 
-/** 長い区切りは末尾を見せる。気になる箇所があれば、その前後を見せて色を付ける。 */
-private fun preview(chunk: DictationChunk, color: Color): AnnotatedString {
+private val PREVIEW_SIZE = 15.sp
+
+/** 長い区切りは末尾を見せる。気になる箇所があれば、そこが切れないように見せて色を付ける。 */
+private fun preview(chunk: DictationChunk, fit: Int, color: Color): AnnotatedString {
+    val text = chunk.text
     val suspect = chunk.suspects.firstOrNull()
-    val from = if (chunk.text.length <= PREVIEW_CHARS) 0
-    else if (suspect == null) chunk.text.length - PREVIEW_CHARS
-    else (suspect.start - PREVIEW_CHARS / 3).coerceIn(0, chunk.text.length - PREVIEW_CHARS)
-    val to = minOf(from + PREVIEW_CHARS, chunk.text.length)
+    // 省略記号の分を残す。
+    val size = if (text.length <= fit) text.length else (fit - 1).coerceAtLeast(2)
+    val from = when {
+        text.length <= fit -> 0
+        suspect == null -> text.length - size
+        else -> {
+            val lead = (size - 1 - (suspect.end - suspect.start)).coerceIn(0, 3)
+            (suspect.start - lead).coerceIn(0, text.length - size)
+        }
+    }
+    val to = from + size
     return buildAnnotatedString {
         if (from > 0) append("…")
         val offset = length - from
-        append(chunk.text.substring(from, to))
+        append(text.substring(from, to))
         for (item in chunk.suspects) {
             val start = maxOf(item.start, from)
             val end = minOf(item.end, to)
@@ -87,11 +103,9 @@ private fun preview(chunk: DictationChunk, color: Color): AnnotatedString {
                 start + offset, end + offset,
             )
         }
-        if (to < chunk.text.length) append("…")
+        if (to < text.length) append("…")
     }
 }
-
-private const val PREVIEW_CHARS = 13
 
 @Composable
 private fun StripButton(label: String, onClick: () -> Unit) {
@@ -116,7 +130,7 @@ internal fun DictationVariantsPanel(
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(when {
                 variants == null -> "変換候補を作成中…"
-                variants.isEmpty() -> "別の候補はありません"
+                variants.isEmpty() && chunk.suspects.isEmpty() -> "別の候補はありません"
                 else -> "タップで差し替え（確率の高い順）"
             }, Modifier.weight(1f), color = colors.textSecondary, fontSize = 12.sp)
             ToolbarAction(Icons.Rounded.Close, "変換候補を閉じる", onClick = onClose)
@@ -169,7 +183,10 @@ internal fun DictationRewritePanel(
                 VariantRow(markDifferences(text, listOf(rewrite.source)), rewrite.applied) { onChoose(text) }
             }
             item {
-                VariantRow(AnnotatedString("原文　${rewrite.source}"), !rewrite.applied) { onChoose(rewrite.source) }
+                // 省かれる部分は原文の側で分かるようにする。
+                VariantRow(AnnotatedString("原文　") + markDifferences(rewrite.source, listOf(text)), !rewrite.applied) {
+                    onChoose(rewrite.source)
+                }
             }
         }
     }
