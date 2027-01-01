@@ -1,12 +1,9 @@
 package com.keyvoice.ime.ime.ui
 
-import androidx.compose.animation.core.animateOffsetAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,7 +11,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -25,7 +21,6 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardReturn
 import androidx.compose.material.icons.rounded.ArrowLeft
 import androidx.compose.material.icons.rounded.ArrowRight
 import androidx.compose.material.icons.rounded.SpaceBar
-import com.keyvoice.ime.ui.KeyVoiceIcons
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -34,18 +29,13 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
@@ -53,27 +43,12 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.keyvoice.converter.SwipePoint
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
-import kotlin.math.abs
+import com.keyvoice.ime.ui.KeyVoiceIcons
 import kotlin.math.hypot
-import kotlin.math.roundToInt
-
-private data class ActiveFlickOverlay(
-    val spec: FlickKeySpec,
-    val direction: FlickDirection,
-    val keyCenterInContainer: Offset,
-    val pressedAt: Long,
-)
 
 private val flickGrid: List<List<FlickKeySpec>> = listOf(
     listOf(
@@ -587,419 +562,11 @@ private fun FlickKeyButton(
     }
 }
 
-@Composable
-private fun FlickTriangle(direction: FlickDirection, modifier: Modifier) {
-    val colors = KeyVoiceColors
-    val fill = if (colors.isDark) colors.primaryAccent else lerp(colors.primaryAccent, colors.keyPressed, 0.25f)
-    val path = remember { Path() }
-    Canvas(modifier) {
-        // 選択方向の辺を底辺にし、直線を残して三つの頂点だけを丸める。
-        val inset = 3.dp.toPx()
-        val halfWidth = center.x - inset
-        val halfHeight = center.y - inset
-        val base = center + Offset(direction.x * halfWidth, direction.y * halfHeight)
-        val side = Offset(direction.y * halfWidth, -direction.x * halfHeight)
-        val a = base - side
-        val b = base + side
-        val cut = 4.dp.toPx()
-        fun toward(from: Offset, to: Offset): Offset {
-            val delta = to - from
-            return from + delta * (cut / delta.getDistance())
-        }
-        fun corner(previous: Offset, point: Offset, next: Offset) {
-            val start = toward(point, previous)
-            val end = toward(point, next)
-            path.lineTo(start.x, start.y)
-            path.quadraticTo(point.x, point.y, end.x, end.y)
-        }
-        path.reset()
-        path.moveTo(base.x, base.y)
-        corner(base, b, center)
-        corner(b, center, a)
-        corner(center, a, base)
-        path.close()
-        drawPath(path, fill)
-    }
-}
-
 private fun findHitKanaKey(position: Offset, keyRects: Map<Int, Rect>): Int? {
     for ((idx, rect) in keyRects) {
         if (rect.contains(position)) return idx
     }
     return null
-}
-
-internal data class GestureOptions(
-    val diameter: Int = 114, val opacity: Int = 100, val distance: Int = 100,
-    val threshold: Int = 20, val haptic: Boolean = true,
-    val guideDelayMs: Int = 500,
-    val repeatDelayMs: Int = 800,
-    val previewDelete: (Int) -> String = { "" },
-    val deleteRange: (String) -> Unit = {},
-    val repeatDelete: () -> Unit = {},
-    val afterTick: () -> Unit = {},
-)
-internal val LocalGestures = androidx.compose.runtime.compositionLocalOf { GestureOptions() }
-
-private val arrows = FlickKeySpec('•', '◀', '▲', '▶', '▼')
-
-@Composable
-private fun directionTick(): () -> Unit {
-    val view = androidx.compose.ui.platform.LocalView.current
-    val enabled = LocalGestures.current.haptic
-    return {
-        if (enabled) view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
-    }
-}
-private val dialShadowPadding = 8.dp
-
-@Composable
-private fun FlickDial(
-    overlay: ActiveFlickOverlay,
-    rowHeight: Dp,
-    rowGap: Dp,
-) {
-    // 下端をキー中心からちょうど1段上に置く。最上段でもIME領域の外に描画する。
-    val waitMs = LocalGestures.current.guideDelayMs
-    var ready by remember(overlay.pressedAt, waitMs) {
-        mutableStateOf(waitMs <= 0 || overlay.pressedAt + waitMs <= android.os.SystemClock.uptimeMillis())
-    }
-    androidx.compose.runtime.LaunchedEffect(overlay.pressedAt, waitMs) {
-        if (ready) return@LaunchedEffect
-        delay((overlay.pressedAt + waitMs - android.os.SystemClock.uptimeMillis()).coerceAtLeast(0L))
-        ready = true
-    }
-    if (!ready) return
-    val options = LocalGestures.current
-    val dialDiameter = options.diameter.dp
-    val offset = with(LocalDensity.current) {
-        val center = overlay.keyCenterInContainer
-        val pitch = (rowHeight.roundToPx() + rowGap.roundToPx()) * options.distance / 100
-        val diameter = dialDiameter.roundToPx()
-        val padding = dialShadowPadding.roundToPx()
-        IntOffset(
-            (center.x - diameter / 2f).roundToInt() - padding,
-            center.y.roundToInt() - pitch - diameter - padding,
-        )
-    }
-    Popup(
-        popupPositionProvider = object : androidx.compose.ui.window.PopupPositionProvider {
-            override fun calculatePosition(
-                anchorBounds: androidx.compose.ui.unit.IntRect,
-                windowSize: androidx.compose.ui.unit.IntSize,
-                layoutDirection: androidx.compose.ui.unit.LayoutDirection,
-                popupContentSize: androidx.compose.ui.unit.IntSize,
-            ) = IntOffset(
-                (anchorBounds.left + offset.x).coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0)),
-                anchorBounds.top + offset.y,
-            )
-        },
-        properties = PopupProperties(
-            focusable = false,
-            dismissOnClickOutside = false,
-            clippingEnabled = false,
-        ),
-    ) {
-        DialFace(overlay)
-    }
-}
-
-@Composable
-private fun DialFace(overlay: ActiveFlickOverlay) {
-    val colors = KeyVoiceColors
-    val options = LocalGestures.current
-    val dialDiameter = options.diameter.dp
-    val scale = options.diameter / 114f
-    val active = overlay.direction
-    val position by animateOffsetAsState(
-        targetValue = Offset(active.x.toFloat(), active.y.toFloat()),
-        animationSpec = tween(95),
-        label = "フリック方向",
-    )
-    val radius = 20f + 22f * position.getDistance()
-    Box(
-        modifier = Modifier
-            .padding(dialShadowPadding)
-            .size(dialDiameter)
-            .shadow(8.dp, CircleShape, clip = true)
-            .background(colors.popupSurface.copy(alpha = options.opacity / 100f), CircleShape),
-        contentAlignment = Alignment.Center,
-    ) {
-        Canvas(Modifier.matchParentSize()) {
-            drawCircle(
-                colors.primaryAccent,
-                radius = (radius * scale).dp.toPx(),
-                center = center + position * (56 * scale).dp.toPx(),
-            )
-        }
-        for (direction in FlickDirection.entries) {
-            val selected = direction == active
-            val label = Offset(direction.x * 36f, direction.y * 36f)
-            val highlighted = (label - position * 56f).getDistance() < radius
-            Box(
-                Modifier.offset((direction.x * 36 * scale).dp, (direction.y * 36 * scale).dp).size((40 * scale).dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = overlay.spec.charFor(direction).toString(),
-                    color = if (highlighted) colors.onPrimaryAccent else colors.textPrimary,
-                    fontSize = ((if (selected) 23 else 15) * scale).sp,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-internal fun ActionKeyBox(
-    onClick: () -> Unit,
-    editing: com.keyvoice.ime.ime.CorrectionSession? = null,
-    onHold: (() -> Unit)? = null,
-    modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(10.dp),
-    background: Color = KeyVoiceColors.actionKey,
-    pressedBackground: Color = KeyVoiceColors.actionKeyPressed,
-    content: @Composable () -> Unit,
-) {
-    val scope = rememberCoroutineScope()
-    val hold by rememberUpdatedState(onHold)
-    val currentOnClick by rememberUpdatedState(onClick)
-    var pressed by remember { mutableStateOf(false) }
-
-    Box(
-        modifier = modifier
-            .clip(shape)
-            .background(if (pressed) pressedBackground else background)
-            .pointerInput(Unit) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    pressed = true
-                    var held = false
-                    val timer = if (editing != null || hold != null) scope.launch {
-                        delay(450)
-                        held = true
-                        if (editing != null) editing.propose() else hold?.invoke()
-                    } else null
-                    try {
-                        if (editing == null) {
-                            if (waitForUpOrCancellation() != null && !held) currentOnClick()
-                        } else {
-                            var anchor = down.position
-                            var moved = false
-                            while (true) {
-                                val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                                if (change.isConsumed) break
-                                if (!change.pressed) {
-                                    if (moved) editing.release() else if (!held) currentOnClick()
-                                    break
-                                }
-                                val delta = change.position - anchor
-                                val dx = (delta.x / 26.dp.toPx()).toInt()
-                                val dy = (delta.y / 23.dp.toPx()).toInt()
-                                if (!held && (dx != 0 || dy != 0)) {
-                                    timer?.cancel()
-                                    moved = true
-                                    anchor = change.position
-                                    editing.move(dx, dy)
-                                    change.consume()
-                                }
-                            }
-                        }
-                    } finally {
-                        timer?.cancel()
-                        pressed = false
-                    }
-                }
-            },
-        contentAlignment = Alignment.Center,
-    ) {
-        content()
-    }
-}
-
-@Composable
-internal fun LongPressActionKeyBox(
-    onClick: () -> Unit,
-    onLongPress: () -> Unit,
-    modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(10.dp),
-    background: Color = KeyVoiceColors.actionKey,
-    pressedBackground: Color = KeyVoiceColors.actionKeyPressed,
-    content: @Composable () -> Unit,
-) {
-    val scope = rememberCoroutineScope()
-    val currentOnClick by rememberUpdatedState(onClick)
-    val currentOnLongPress by rememberUpdatedState(onLongPress)
-    var pressed by remember { mutableStateOf(false) }
-
-    Box(
-        modifier = modifier
-            .clip(shape)
-            .background(if (pressed) pressedBackground else background)
-            .pointerInput(Unit) {
-                awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false)
-                    pressed = true
-                    var longPressed = false
-                    val lpJob = scope.launch {
-                        delay(350L)
-                        longPressed = true
-                        currentOnLongPress()
-                    }
-                    try {
-                        val up = waitForUpOrCancellation()
-                        if (up != null && !longPressed) {
-                            currentOnClick()
-                        }
-                    } finally {
-                        lpJob.cancel()
-                        pressed = false
-                    }
-                }
-            },
-        contentAlignment = Alignment.Center,
-    ) {
-        content()
-    }
-}
-
-@Composable
-internal fun RepeatableActionKeyBox(
-    onTrigger: () -> Unit,
-    modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(10.dp),
-    background: Color = KeyVoiceColors.actionKey,
-    pressedBackground: Color = KeyVoiceColors.actionKeyPressed,
-    content: @Composable () -> Unit,
-) {
-    val scope = rememberCoroutineScope()
-    val currentOnTrigger by rememberUpdatedState(onTrigger)
-    val options by rememberUpdatedState(LocalGestures.current)
-    var pressed by remember { mutableStateOf(false) }
-    var preview by remember { mutableStateOf("") }
-    Box(
-        modifier.clip(shape).background(if (pressed) pressedBackground else background)
-            .pointerInput(Unit) {
-                val step = 16.dp.toPx()
-                awaitEachGesture {
-                    val down = awaitFirstDown()
-                    down.consume()
-                    pressed = true
-                    val gesture = DeleteGesture()
-                    val job = scope.launch {
-                        delay(360)
-                        if (!gesture.hold()) return@launch
-                        while (isActive) {
-                            options.repeatDelete()
-                            delay(60)
-                        }
-                    }
-                    try {
-                        while (true) {
-                            val c = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                            if (c.isConsumed) break
-                            c.consume()
-                            val n = ((down.position.x - c.position.x) / step).toInt().coerceIn(0, 64)
-                            if (gesture.drag(n)) {
-                                job.cancel()
-                                preview = if (n > 0) options.previewDelete(n) else ""
-                            }
-                            if (!c.pressed) {
-                                if (gesture.tap()) currentOnTrigger()
-                                else if (preview.isNotEmpty()) options.deleteRange(preview)
-                                break
-                            }
-                        }
-                    } finally {
-                        job.cancel()
-                        pressed = false
-                        preview = ""
-                    }
-                }
-            },
-        contentAlignment = Alignment.Center,
-    ) {
-        content()
-        if (preview.isNotEmpty()) Popup(alignment = Alignment.TopEnd, offset = IntOffset(0, -160)) {
-            Text(preview, Modifier.background(Color(0xffa22536)).padding(10.dp), color = Color.White)
-        }
-    }
-}
-
-@Composable
-internal fun CursorKeyBox(
-    direction: Int,
-    onMove: (Int, Boolean) -> Unit,
-    modifier: Modifier = Modifier,
-    content: @Composable () -> Unit,
-) {
-    val colors = KeyVoiceColors
-    val move by rememberUpdatedState(onMove)
-    val options = LocalGestures.current
-    val tick = directionTick()
-    val scope = rememberCoroutineScope()
-    var pressedAt by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
-    var pressed by remember { mutableStateOf(false) }
-    var active by remember { mutableStateOf<FlickDirection?>(null) }
-    var center by remember { mutableStateOf(Offset.Zero) }
-    Box(
-        modifier.onGloballyPositioned { center = Offset(it.size.width / 2f, it.size.height / 2f) }
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (pressed) colors.actionKeyPressed else colors.actionKey)
-            .pointerInput(direction, options.threshold, options.haptic, options.repeatDelayMs) {
-                val threshold = options.threshold.dp.toPx()
-                awaitEachGesture {
-                    val down = awaitFirstDown()
-                    down.consume()
-                    pressedAt = down.uptimeMillis
-                    pressed = true
-                    active = FlickDirection.CENTER
-                    val gesture = CursorGesture(direction, size.width, 14.dp.toPx())
-                    val feedback = DirectionFeedback()
-                    val hold = scope.launch {
-                        delay(options.repeatDelayMs.toLong())
-                        while (isActive) {
-                            if (!gesture.hold()) break
-                            // 反復開始後はガイド・方向矢印を閉じ、フリック操作と競合させない。
-                            active = null
-                            move(direction, false)
-                            delay(80)
-                        }
-                    }
-                    try {
-                        while (true) {
-                            val c = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                            if (c.isConsumed) break
-                            c.consume()
-                            val displacement = c.position - down.position
-                            val next = resolveFlickDirection(arrows, displacement.x, displacement.y, threshold)
-                            if (next != FlickDirection.CENTER) hold.cancel()
-                            if (!gesture.isRepeating && next != active) {
-                                if (feedback.transition(active ?: FlickDirection.CENTER, next, c.uptimeMillis)) tick()
-                                active = next
-                            }
-                            gesture.update(next, displacement.x, !c.pressed)?.let {
-                                if (feedback.notified) options.afterTick()
-                                move(it.delta, it.vertical)
-                            }
-                            if (!c.pressed) break
-                        }
-                    } finally {
-                        hold.cancel()
-                        pressed = false
-                        active = null
-                    }
-                }
-            },
-        contentAlignment = Alignment.Center,
-    ) {
-        content()
-        active?.let {
-            FlickDial(ActiveFlickOverlay(arrows, it, center, pressedAt), with(LocalDensity.current) { center.y.toDp() * 2 }, 4.dp)
-            if (it != FlickDirection.CENTER) FlickTriangle(it, Modifier.matchParentSize())
-        }
-    }
 }
 
 @Composable
