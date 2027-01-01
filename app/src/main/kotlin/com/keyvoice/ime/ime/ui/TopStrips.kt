@@ -23,8 +23,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Redo
-import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material.icons.rounded.Close
@@ -43,8 +41,8 @@ import com.keyvoice.ime.ime.ImeUiState
 internal val ToolbarItem.icon: ImageVector
     get() = when (this) {
         ToolbarItem.MENU -> Icons.Rounded.GridView
-        ToolbarItem.UNDO -> Icons.AutoMirrored.Rounded.Undo
-        ToolbarItem.REDO -> Icons.AutoMirrored.Rounded.Redo
+        ToolbarItem.UNDO -> KeyVoiceIcons.Undo
+        ToolbarItem.REDO -> KeyVoiceIcons.Redo
         ToolbarItem.CLIPBOARD -> Icons.Rounded.ContentPaste
         ToolbarItem.EMOJI -> Icons.Rounded.SentimentSatisfied
         ToolbarItem.SETTINGS -> Icons.Rounded.Settings

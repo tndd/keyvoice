@@ -16,7 +16,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -63,12 +62,13 @@ internal fun DictationChunkStrip(
                 fontSize = PREVIEW_SIZE, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         chunk.rewrite?.let {
-            if (it.text == null) Text("整形中…", Modifier.padding(horizontal = 6.dp), color = colors.textSecondary, fontSize = 12.sp)
+            if (it.awaitingTap) StripButton("整形", onOpenRewrite)
+            else if (it.text == null) Text("整形中…", Modifier.padding(horizontal = 6.dp), color = colors.textSecondary, fontSize = 12.sp)
             else StripButton("整形案", onOpenRewrite)
         }
         // 全文を差し替えた後は、直前の区切りだけを作り直せない。
         if (chunk.rewrite?.applied != true) StripButton("変換", onConvert)
-        ToolbarAction(Icons.AutoMirrored.Rounded.Undo, "元に戻す", onClick = onUndo)
+        ToolbarAction(KeyVoiceIcons.Undo, "元に戻す", onClick = onUndo)
         ToolbarAction(KeyVoiceIcons.VoiceWave, if (dictating) "音声入力を終了" else "音声入力",
             highlighted = dictating, onLongClick = onVoicePanel, onClick = onToggleDictation)
     }

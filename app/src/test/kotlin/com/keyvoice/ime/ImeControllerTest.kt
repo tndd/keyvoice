@@ -135,6 +135,32 @@ class ImeControllerTest {
     }
 
     @Test
+    fun manualRewriteWaitsForTapAndUsesCorrectedText() = runTest {
+        val calls = mutableListOf<String>()
+        val controller = ImeController(
+            converter = KanaKanjiConverter(TrieDictionary.loadBundled()), scope = this,
+            dictationVariants = { calls += "候補"; emptyList() },
+            dictationSuspects = { calls += "検出"; emptyList() },
+            rewriteDictation = { calls += it; "整形済み" },
+        )
+        controller.editorBridge = DictationBridge()
+        controller.applySettings(KeyVoiceSettings(detectSuspects = false))
+        controller.startDictationSession()
+        controller.onDictationText("それ意外。")
+        controller.finishDictationSession()
+        testScheduler.advanceUntilIdle()
+        assertEquals(true, controller.uiState.value.dictationChunk?.rewrite?.awaitingTap)
+        controller.chooseDictationVariant("それ以外。")
+        testScheduler.advanceUntilIdle()
+        assertEquals(emptyList<String>(), calls)
+        controller.openRewrite()
+        controller.openRewrite()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("それ以外。"), calls)
+        assertEquals(true, controller.uiState.value.dictationChunk?.rewrite?.open)
+    }
+
+    @Test
     fun wholeDictationIsRewrittenOnlyWhenChosen() = runTest {
         val bridge = DictationBridge()
         val sources = mutableListOf<String>()
@@ -147,6 +173,7 @@ class ImeControllerTest {
         controller.startDictationSession()
         controller.onDictationText("一つ目。")
         controller.onDictationText("二つ目。")
+        controller.applySettings(KeyVoiceSettings(autoRewrite = true))
         controller.finishDictationSession()
         testScheduler.advanceUntilIdle()
 
@@ -172,6 +199,7 @@ class ImeControllerTest {
         controller.editorBridge = DictationBridge()
         controller.startDictationSession()
         controller.onDictationText("一つ目。")
+        controller.applySettings(KeyVoiceSettings(autoRewrite = true))
         controller.finishDictationSession()
         controller.convertDictationChunk()
         testScheduler.advanceUntilIdle()
@@ -194,6 +222,7 @@ class ImeControllerTest {
         controller.onDictationText("一つ目。")
         bridge.commitText("手入力")
         controller.onDictationText("二つ目。")
+        controller.applySettings(KeyVoiceSettings(autoRewrite = true))
         controller.finishDictationSession()
         testScheduler.advanceUntilIdle()
 

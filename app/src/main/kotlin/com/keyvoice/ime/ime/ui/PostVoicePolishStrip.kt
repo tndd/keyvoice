@@ -1,5 +1,6 @@
 package com.keyvoice.ime.ime.ui
 
+import com.keyvoice.ime.ui.KeyVoiceIcons
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -11,7 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Icon
@@ -66,7 +66,7 @@ internal fun PostVoicePolishStrip(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Icon(
-                    imageVector = if (lastVoiceInsert.isPolishedApplied) Icons.AutoMirrored.Rounded.Undo else Icons.Rounded.AutoAwesome,
+                    imageVector = if (lastVoiceInsert.isPolishedApplied) KeyVoiceIcons.Undo else Icons.Rounded.AutoAwesome,
                     contentDescription = null,
                     tint = if (lastVoiceInsert.isPolishedApplied) colors.textPrimary else colors.secondaryAccent,
                     modifier = Modifier.size(13.dp),
