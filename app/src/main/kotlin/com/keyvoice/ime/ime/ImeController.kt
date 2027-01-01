@@ -71,6 +71,8 @@ class ImeController(
     polishVoice: suspend (rawText: String) -> PolishResult? = { null },
     private val reconvertSelectionLlm: suspend (selected: String, left: String, right: String) -> List<String> = { _, _, _ -> emptyList() },
     dictationVariants: suspend (String) -> List<String> = { emptyList() },
+    dictationGuesses: suspend (String) -> List<String> = { emptyList() },
+    learnGuess: (raw: String, chosen: String, undo: Boolean) -> Unit = { _, _, _ -> },
     dictationSuspects: suspend (String) -> List<Suspect> = { emptyList() },
     rewriteDictation: suspend (String) -> String? = { null },
     private val onPersistHistory: suspend () -> Unit = {},
@@ -170,7 +172,8 @@ class ImeController(
     private var currentSettings: KeyVoiceSettings = KeyVoiceSettings()
     private var llmJob: Job? = null
     private val voice = VoiceInserts(_uiState, scope, polishVoice, dictationVariants, dictationSuspects,
-        rewriteDictation, ::precedes, ::replacePrecedingExact, { editorBridge?.notifyUser(it) })
+        rewriteDictation, ::precedes, ::replacePrecedingExact, { editorBridge?.notifyUser(it) },
+        dictationGuesses, learnGuess)
     private val selection = SelectionReconverter(
         _uiState, scope, converter, { editorBridge }, { currentSettings },
         zenzConvertCandidates, reconvertSelectionLlm, ::replacePrecedingExact, onPersistHistory,

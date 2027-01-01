@@ -98,11 +98,28 @@ class KeyVoiceApp : Application() {
 
     fun updateWord(reading: String, text: String, remove: Boolean) {
         val dict = converter.dictionary
-        if (remove) dict.forget(reading, text) else dict.recordSelection(reading, text)
+        // 自分で登録した語は、よく使う語として扱う。
+        if (remove) dict.forget(reading, text) else repeat(2) { dict.recordSelection(reading, text) }
         persistWords()
     }
 
     private val japaneseReader by lazy { JapaneseReader() }
+    private val guesses by lazy { SpeechGuesses(llmEngine, japaneseReader, converter.dictionary::exportUserHistory) }
+
+    /** 認識が崩れた文から推測した、本来の文の候補。 */
+    internal suspend fun speechGuesses(raw: String, before: String): List<String> =
+        withContext(Dispatchers.Default) { guesses.find(raw, before) }
+
+    /** 選ばれた推測から、使った語を覚える。[undo] なら取り消す。 */
+    internal fun learnGuess(raw: String, chosen: String, undo: Boolean) {
+        val words = guesses.wordsToLearn(raw, chosen)
+        if (words.isEmpty()) return
+        val dict = converter.dictionary
+        for ((reading, surface) in words) {
+            if (undo) dict.undoLearning(reading, surface) else dict.recordSelection(reading, surface)
+        }
+        persistWords()
+    }
 
     /**
      * 認識結果の文全体の変換候補。かな漢字変換モデルがあれば、漢字を捨てて読みから変換し直し、
@@ -263,6 +280,7 @@ class KeyVoiceApp : Application() {
         allowReplay: Boolean = false,
         autoPolishByDefault: Boolean = false,
         context: (String, String) -> SpeechContext = { _, alt -> SpeechContext(alternate = alt) },
+        onGuessChosen: (String, String) -> Unit = { _, _ -> },
     ) = VoiceSessionController(
         context = this,
         asrEngine = asrEngine,
@@ -279,6 +297,8 @@ class KeyVoiceApp : Application() {
                     )
                     speechVariants(raw, context(raw, alt), model)
                 },
+                guesses = { raw, alt -> speechGuesses(raw, context(raw, alt).before) },
+                onGuessChosen = onGuessChosen,
                 autoPolish = settings.polish != PolishMode.RAW,
             ) { raw, alt ->
                 when (settings.polish) {

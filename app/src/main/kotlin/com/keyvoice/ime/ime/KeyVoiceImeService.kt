@@ -229,6 +229,8 @@ class KeyVoiceImeService :
                 app.persistWords()
             },
             dictationVariants = { raw -> app.dictationVariants(raw, edits.context(raw, "")) },
+            dictationGuesses = { raw -> app.speechGuesses(raw, edits.context(raw, "").before) },
+            learnGuess = app::learnGuess,
             rewriteDictation = { text ->
                 try {
                     app.rewriteDictation(text, edits.context(text, ""))
@@ -256,7 +258,9 @@ class KeyVoiceImeService :
         edits = CorrectionSession(controller, app.converter, serviceScope,
             app::reconvertSelectionWithLlm, app::editByVoice, app::persistWords, app::chooseCandidate)
         clipboard.addPrimaryClipChangedListener(clipListener)
-        voiceController = app.voiceController(autoPolishByDefault = false, context = edits::context)
+        voiceController = app.voiceController(autoPolishByDefault = false, context = edits::context) { raw, chosen ->
+            if (controller.uiState.value.allowLearning) app.learnGuess(raw, chosen, undo = false)
+        }
         edits.record = {
             cancelDictation()
             voiceController.startListening()

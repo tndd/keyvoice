@@ -120,6 +120,38 @@ class ImeControllerTest {
         assertEquals(null, controller.uiState.value.dictationChunk)
     }
 
+    @Test
+    fun chosenGuessIsLearnedAndUnlearnedWhenRevoked() = runTest {
+        val learned = mutableListOf<String>()
+        val controller = ImeController(
+            converter = KanaKanjiConverter(TrieDictionary.loadBundled()), scope = this,
+            dictationVariants = { listOf("規模の設定") },
+            dictationGuesses = { listOf("キーボードの設定", "規模の設定") },
+            learnGuess = { raw, chosen, undo -> learned += "$raw→$chosen${if (undo) " 取消" else ""}" },
+        )
+        controller.editorBridge = DictationBridge()
+        controller.onDictationText("きぼどの設定")
+        controller.convertDictationChunk()
+        testScheduler.advanceUntilIdle()
+        // 変換候補にある文は、推測として重ねて出さない。
+        assertEquals(listOf("キーボードの設定"), controller.uiState.value.dictationChunk?.guesses)
+
+        controller.chooseDictationVariant("規模の設定")
+        assertEquals(emptyList<String>(), learned)
+        controller.chooseDictationVariant("キーボードの設定")
+        controller.chooseDictationVariant("きぼどの設定")
+        assertEquals(listOf("きぼどの設定→キーボードの設定", "きぼどの設定→キーボードの設定 取消"), learned)
+
+        // 学習を禁じる入力欄では覚えない。
+        learned.clear()
+        controller.onStartInput(isPassword = false, isNumericOrAscii = false, allowLearning = false)
+        controller.onDictationText("きぼどの設定")
+        controller.convertDictationChunk()
+        testScheduler.advanceUntilIdle()
+        controller.chooseDictationVariant("キーボードの設定")
+        assertEquals(emptyList<String>(), learned)
+    }
+
     private class DictationBridge : ImeEditorBridge {
         val committed = StringBuilder()
         override fun setComposingText(text: String) {}

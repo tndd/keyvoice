@@ -19,11 +19,16 @@ internal class VoiceInserts(
     private val precedes: (String) -> Boolean,
     private val replacePrecedingExact: (expected: String, replacement: String) -> Boolean,
     private val notifyUser: (String) -> Unit = {},
+    private val dictationGuesses: suspend (String) -> List<String> = { emptyList() },
+    private val learnGuess: (raw: String, chosen: String, undo: Boolean) -> Unit = { _, _, _ -> },
 ) {
     private var polishJob: Job? = null
     private var chunkJob: Job? = null
     private var suspectJob: Job? = null
     private var rewriteJob: Job? = null
+    private var guessJob: Job? = null
+    /** 推測を選んで覚えた文。別の候補に選び直したら取り消す。 */
+    private var learnedGuess: String? = null
     /** 今回の音声入力で、カーソルの前へ続けて入れた本文。 */
     private var session = ""
 
@@ -89,7 +94,14 @@ internal class VoiceInserts(
         val chunk = _uiState.value.dictationChunk ?: return
         if (chunk.open || chunk.rewrite?.applied == true) return
         updateChunk { it.copy(open = true) }
-        prepareVariants()
+        val variants = prepareVariants()
+        if (chunk.guesses != null || guessJob?.isActive == true) return
+        // 推測は時間がかかるので、変換候補を先に見せる。
+        guessJob = scope.launch {
+            variants?.join()
+            val guesses = orNull { dictationGuesses(chunk.source) }.orEmpty()
+            updateChunk { if (it.source == chunk.source) it.copy(guesses = guesses - it.variants.orEmpty().toSet()) else it }
+        }
     }
 
     /** 候補がなければ作り始める。選び直すときは、最初に入力した文の候補をそのまま使う。 */
@@ -108,6 +120,9 @@ internal class VoiceInserts(
         if (text == chunk.text) return closeDictationVariants()
         if (!replace(chunk.text, text)) return
         session = if (session.endsWith(chunk.text)) session.dropLast(chunk.text.length) + text else text
+        learnedGuess?.let { learnGuess(chunk.source, it, true) }
+        learnedGuess = text.takeIf { it in chunk.guesses.orEmpty() && _uiState.value.allowLearning }
+        learnedGuess?.let { learnGuess(chunk.source, it, false) }
         updateChunk { it.copy(text = text, open = false, suspects = emptyList()) }
         findSuspects(text)
         // 整える対象の全文が変わったので作り直す。
@@ -131,6 +146,8 @@ internal class VoiceInserts(
         chunkJob?.cancel()
         suspectJob?.cancel()
         rewriteJob?.cancel()
+        guessJob?.cancel()
+        learnedGuess = null
         _uiState.update { it.copy(dictationChunk = null) }
     }
 

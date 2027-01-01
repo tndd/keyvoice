@@ -103,6 +103,8 @@ data class DictationChunk(
     val open: Boolean = false,
     /** null は未生成。開いている間の null は生成中。 */
     val variants: List<String>? = null,
+    /** 認識が崩れたとみて推測した文。null は未生成か生成中。 */
+    val guesses: List<String>? = null,
     /** 別の表記のほうが自然な箇所。 */
     val suspects: List<Suspect> = emptyList(),
     /** 話し終えた全文をAIで整えた案。 */
