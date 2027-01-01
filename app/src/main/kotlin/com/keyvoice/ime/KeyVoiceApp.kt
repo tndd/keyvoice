@@ -108,6 +108,10 @@ class KeyVoiceApp : Application() {
     internal suspend fun speechGuesses(raw: String, before: String): List<String> =
         withContext(Dispatchers.Default) { guesses.find(raw, before) }
 
+    /** 12キーの打ち間違いを直した、読みと表記の候補。 */
+    internal suspend fun typedGuesses(reading: String, before: String): List<Pair<String, String>> =
+        withContext(Dispatchers.Default) { guesses.typed(reading, before) }
+
     /** 選ばれた推測から、使った語を覚える。[undo] なら取り消す。 */
     internal fun learnGuess(raw: String, chosen: String, undo: Boolean) {
         val words = guesses.wordsToLearn(raw, chosen)

@@ -30,4 +30,20 @@ internal object CandidateCoordinator {
             selectedCandidateIndex = 0,
         )
     }
+
+    /** 打ち間違いを直した候補（読みと表記）を、先頭の候補を動かさずに足す。 */
+    fun addGuesses(state: ImeUiState, reading: String, guesses: List<Pair<String, String>>): ImeUiState {
+        if (reading != state.lookupReading || state.isPasswordField) return state
+        val known = state.candidates.mapTo(mutableSetOf()) { it.text }
+        val extra = guesses.filter { known.add(it.second) }.map { (fixed, text) ->
+            Candidate(text = text, reading = fixed, score = 0, source = CandidateSource.GUESS)
+        }
+        if (extra.isEmpty()) return state
+        val at = if (state.isCandidateCycling || state.userCycledCandidate) state.candidates.size
+            else minOf(BEFORE_GUESSES, state.candidates.size)
+        return state.copy(candidates = state.candidates.take(at) + extra + state.candidates.drop(at))
+    }
+
+    /** 3番目より後ろでは、候補欄の端で切れて気づきにくい。 */
+    private const val BEFORE_GUESSES = 1
 }

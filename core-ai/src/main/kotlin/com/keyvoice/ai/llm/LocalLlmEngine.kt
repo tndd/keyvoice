@@ -142,14 +142,17 @@ class LocalLlmEngine(
     /**
      * 字の抜け・取り違えを含む読みから、本来の読みの候補を推定する。[ScoredText.text] はカタカナで、
      * [ScoredText.score] は [scoreReadings] の値から崩れ方の重みを引いたもの。元の読みは含めない。
+     * [flick] なら聞き違いではなく、12キーの打ち間違いとして重みを付ける。
      */
-    suspend fun restoreReading(reading: String, leftContext: String): List<ScoredText> = withContext(Dispatchers.Default) {
+    suspend fun restoreReading(
+        reading: String, leftContext: String, flick: Boolean = false,
+    ): List<ScoredText> = withContext(Dispatchers.Default) {
         if (!LlamaNative.isAvailable || reading.isBlank()) return@withContext emptyList()
         zenzMutex.withLock {
             if (!ensureZenzLoadedLocked()) return@withLock emptyList()
             parseBeamOutputs(
                 LlamaNative.nativeRestoreReading(
-                    zenzHandle, readingPrefix(leftContext), hiraganaToKatakana(reading), RESTORE_WIDTH,
+                    zenzHandle, readingPrefix(leftContext), hiraganaToKatakana(reading), RESTORE_WIDTH, flick,
                 ),
             )
         }

@@ -26,10 +26,12 @@ class KeyboardProbeTest {
     private val field get() = activity.field
     private fun main(action: () -> Unit) = instrumentation.runOnMainSync(action)
 
-    private fun find(name: String): Rect? {
+    private fun find(name: String): Rect? = find { it == name }
+
+    private fun find(match: (String) -> Boolean): Rect? {
         fun visit(node: AccessibilityNodeInfo?): Rect? {
             if (node == null) return null
-            if (node.text?.toString() == name || node.contentDescription?.toString() == name) {
+            if (listOfNotNull(node.text, node.contentDescription).any { match(it.toString()) }) {
                 return Rect().also { node.getBoundsInScreen(it) }
             }
             for (i in 0 until node.childCount) visit(node.getChild(i))?.let { return it }
@@ -587,6 +589,33 @@ class KeyboardProbeTest {
             com.keyvoice.ai.asr.MicrophoneTestSource.source = null
             runBlocking { app.settingsRepository.update { it.copy(clipMinutes = 60, enableZenzLlm = true) } }
         }
+    }
+
+    /** 12キーで打ち間違えたまま手を止めると候補欄に推測が出て、選ぶと直した文が入る。 */
+    @Test fun typedGuess() = probe {
+        runBlocking { app.settingsRepository.update { it.copy(enableZenzLlm = true, enableFuzzyTyping = true) } }
+        launch("")
+        // おぬせいへんかぬ（「ん」を「ぬ」と打ち間違えた形）
+        for ((name, x, y) in listOf(
+            Triple("あ", 0, 1), Triple("な", 0, -1), Triple("さ", 1, 0), Triple("あ", -1, 0),
+            Triple("は", 1, 0), Triple("わ", 0, -1), Triple("か", 0, 0), Triple("な", 0, -1),
+        )) touch(key(name), x, y)
+        waitFor("composing") { var value = ""; main { value = field.text.toString() }; value == "おぬせいへんかぬ" }
+        val started = SystemClock.uptimeMillis()
+        var guess: Rect? = null
+        waitFor("guess") {
+            // 候補欄が後から出たとき、古い画面情報が残っていることがある。
+            if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
+            guess = find { "もしかして" in it && "音声変換" in it } ?: find("音声変換")
+            guess != null
+        }
+        android.util.Log.i("KVPROBE", "推測が出るまで ${SystemClock.uptimeMillis() - started}ms")
+        automation.takeScreenshot()?.let { shot ->
+            app.cacheDir.resolve("typed-guess.png").outputStream().use { shot.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        touch(checkNotNull(guess))
+        waitFor("commit") { var value = ""; main { value = field.text.toString() }; value == "音声変換" }
+        app.updateWord("おんせいへんかん", "音声変換", remove = true)
     }
 
     @Test fun gestures() = probe {

@@ -2,6 +2,7 @@
 #include <android/log.h>
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <map>
 #include <mutex>
 #include <string>
@@ -724,6 +725,28 @@ float substitutionCost(const KanaShape &a, const KanaShape &b) {
     return a.row == b.row || a.column == b.column ? 5.0f : 9.0f;
 }
 
+// 12キーのフリックの打ち間違い。キーの近さと、弾く向き（0 中央・1 左・2 上・3 右・4 下）で決める。
+float flickCost(const std::string &typed, const std::string &intended) {
+    struct Flick { int key; int direction; };
+    auto locate = [](const std::string &kana) -> Flick {
+        if (kana == "ヲ") return {9, 1};
+        if (kana == "ン") return {9, 2};
+        if (kana == "ー") return {9, 3};
+        const KanaShape &shape = kanaShapes().at(kana);
+        return {shape.row, shape.column};
+    };
+    const Flick a = locate(typed), b = locate(intended);
+    // 濁点・半濁点・小書きの付け忘れ。
+    if (a.key == b.key && a.direction == b.direction) return 2.5f;
+    if (a.key == b.key) return a.direction == 0 || b.direction == 0 ? 4.0f : 5.0f;
+    // わ行のキーは、最下段の中央にある。
+    auto row = [](int key) { return key == 9 ? 3 : key / 3; };
+    auto column = [](int key) { return key == 9 ? 1 : key % 3; };
+    const int distance = std::abs(row(a.key) - row(b.key)) + std::abs(column(a.key) - column(b.key));
+    if (a.direction != b.direction) return distance == 1 ? 8.0f : 10.0f;
+    return distance == 1 ? 4.5f : distance == 2 ? 6.0f : 8.0f;
+}
+
 std::vector<std::string> splitUtf8(const std::string &text) {
     std::vector<std::string> out;
     for (size_t i = 0; i < text.size();) {
@@ -738,8 +761,9 @@ std::vector<std::string> splitUtf8(const std::string &text) {
 // 字の抜け・余分・取り違えを含むカタカナの読み observed から、本来の読みの候補を推定する。
 // 読みとしての自然さ（zenz が prefix に続けて読みを出す確率）から、崩れ方の重みを引いた点で探索する。
 // かな以外の文字は変えない。返り値は runBeamCompletion と同じ形式で、元の読みは含めない。
+// flick なら12キーの打ち間違い、そうでなければ聞き違いとして重みを付ける。
 std::string runRestoreReading(
-        LlamaSession *session, const std::string &prefix, const std::string &observed, jint beamWidth) {
+        LlamaSession *session, const std::string &prefix, const std::string &observed, jint beamWidth, bool flick) {
     std::lock_guard<std::mutex> lock(session->mu);
     const int width = std::min<int>(beamWidth, static_cast<int>(llama_n_seq_max(session->ctx)));
     const std::vector<std::string> input = splitUtf8(observed);
@@ -823,8 +847,10 @@ std::string runRestoreReading(
                 for (const auto &k : kana) {
                     const float score = base + logits[k.token];
                     if (readable) {
-                        const bool same = k.text == input[static_cast<size_t>(at)];
-                        offer(path.text + k.text, at + 1, score - (same ? 0.0f : substitutionCost(shape, k.shape)), p, k.token);
+                        const std::string &seen = input[static_cast<size_t>(at)];
+                        const float cost = k.text == seen ? 0.0f
+                                : flick ? flickCost(seen, k.text) : substitutionCost(shape, k.shape);
+                        offer(path.text + k.text, at + 1, score - cost, p, k.token);
                     }
                     if (skipped == 0) offer(path.text + k.text, at, score - RESTORE_MISSING, p, k.token);
                 }
@@ -1082,11 +1108,11 @@ Java_com_keyvoice_ai_llm_LlamaNative_nativeScoreTexts(
 
 JNIEXPORT jstring JNICALL
 Java_com_keyvoice_ai_llm_LlamaNative_nativeRestoreReading(
-        JNIEnv *env, jobject, jlong handle, jstring jPrefix, jstring jReading, jint beamWidth) {
+        JNIEnv *env, jobject, jlong handle, jstring jPrefix, jstring jReading, jint beamWidth, jboolean flick) {
     if (handle == 0) return env->NewStringUTF("");
     const std::string output = runRestoreReading(
             reinterpret_cast<LlamaSession *>(handle),
-            jstringToStdString(env, jPrefix), jstringToStdString(env, jReading), beamWidth);
+            jstringToStdString(env, jPrefix), jstringToStdString(env, jReading), beamWidth, flick == JNI_TRUE);
     return env->NewStringUTF(output.c_str());
 }
 

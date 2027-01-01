@@ -3,6 +3,7 @@ package com.keyvoice.ime
 import com.keyvoice.ai.llm.LocalLlmEngine
 import com.keyvoice.converter.CandidateText
 import com.keyvoice.converter.JapaneseReader
+import com.keyvoice.converter.KanaUtils
 import com.keyvoice.converter.RegisteredWords
 
 /**
@@ -30,6 +31,26 @@ internal class SpeechGuesses(
             if (result.size == MAX_GUESSES) break
         }
         return result
+    }
+
+    /**
+     * 12キーで打った未確定の読みから、打ち間違える前の読みと表記を推測する。
+     * 打ちかけの読みは元から不自然に見えるため、はっきり自然になるものだけを返す。
+     */
+    suspend fun typed(reading: String, before: String): List<Pair<String, String>> {
+        if (reading.length !in MIN_TYPED..MAX_CLAUSE || !reading.all(KanaUtils::isKana) || !engine.isZenzAvailable()) return emptyList()
+        val context = before.takeLast(CONTEXT)
+        val own = engine.scoreReadings(listOf(reading), context).single() ?: return emptyList()
+        val clause = Clause(reading.indices, reading, context, own)
+        return engine.restoreReading(reading, context, flick = true)
+            .map { Guess(clause, JapaneseReader.toHiragana(it.text), it.score - own) }
+            .plus(fromDictionary(reading, clause))
+            // 末尾に字を足しただけのものは、打ち間違いではなく打ちかけの続き。
+            .filter { it.score >= TYPED_MARGIN && (it.word != null || !it.reading.startsWith(reading)) }.sortedByDescending { it.score }.take(MAX_TYPED)
+            .mapNotNull { guess ->
+                val fixed = guess.word?.let { guess.reading.replaceRange(it.range, it.reading) } ?: guess.reading
+                convert(guess)?.let { fixed to it }
+            }.distinctBy { it.second }
     }
 
     /** 崩れていそうな、読みとして不自然な区切り。 */
@@ -93,6 +114,9 @@ internal class SpeechGuesses(
         const val MIN_CLAUSE = 3
         const val MAX_CLAUSE = 40
         const val CONTEXT = 32
+        const val MIN_TYPED = 4
+        const val MAX_TYPED = 2
+        const val TYPED_MARGIN = 3f
         const val ONCE_BONUS = 4f
         const val FREQUENT_BONUS = 9f
         const val EXACT_BONUS = 12f

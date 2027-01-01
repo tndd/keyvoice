@@ -68,6 +68,7 @@ class ImeController(
     private val zenzConvertCandidates: suspend (reading: String, leftContext: String) -> List<String> = { reading, leftCtx ->
         listOfNotNull(zenzConvert(reading, leftCtx))
     },
+    private val typedGuesses: suspend (reading: String, leftContext: String) -> List<Pair<String, String>> = { _, _ -> emptyList() },
     polishVoice: suspend (rawText: String) -> PolishResult? = { null },
     private val reconvertSelectionLlm: suspend (selected: String, left: String, right: String) -> List<String> = { _, _, _ -> emptyList() },
     dictationVariants: suspend (String) -> List<String> = { emptyList() },
@@ -759,7 +760,9 @@ class ImeController(
         }
         llmJob?.cancel()
         val pending = state.trailing.takeUnless { candidate.text == state.rawRomajiBuffer }.orEmpty()
-        commitSegment(Segment(if (session.swipe) candidate.reading else state.lookupReading, candidate.text, session.swipe),
+        // 推測を選んだら、打ち間違えた読みではなく直した読みで覚える。
+        val ownReading = session.swipe || candidate.source == CandidateSource.GUESS
+        commitSegment(Segment(if (ownReading) candidate.reading else state.lookupReading, candidate.text, session.swipe),
             state.allowLearning && candidate.source != CandidateSource.LITERAL)
         if (pending.isNotEmpty()) updateComposingAndConvert("", pending, pending)
     }
@@ -971,6 +974,13 @@ class ImeController(
                 render(next.displayComposing)
             }
             _uiState.value = next
+
+            if (next.layoutMode != KeyboardLayoutMode.FLICK_12KEY || !currentSettings.enableFuzzyTyping || session.swipe) return@launch
+            // 推測は重いので、打つ手が止まってから始める。
+            delay(GUESS_PAUSE_MS)
+            val guesses = runCatching { typedGuesses(reading, leftContext) }.getOrDefault(emptyList())
+            kotlin.coroutines.coroutineContext.ensureActive()
+            _uiState.update { CandidateCoordinator.addGuesses(it, reading, guesses) }
         }
     }
 
@@ -989,5 +999,10 @@ class ImeController(
                 (cand.source == CandidateSource.CONVENTIONAL && cand.reading == reading)
         }
         return preferred?.text ?: reading
+    }
+
+    private companion object {
+        /** 通常の候補を出してから、打ち間違いの推測を始めるまでの待ち時間。 */
+        const val GUESS_PAUSE_MS = 400L
     }
 }

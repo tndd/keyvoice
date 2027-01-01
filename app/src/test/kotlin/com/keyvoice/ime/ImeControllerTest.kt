@@ -638,6 +638,57 @@ class ImeControllerTest {
     }
 
     @Test
+    fun typedGuessAppearsAfterPauseAndLearnsTheFixedReading() = runTest {
+        val converter = KanaKanjiConverter(TrieDictionary.loadBundled())
+        val asked = mutableListOf<String>()
+        val controller = ImeController(
+            converter = converter,
+            scope = this,
+            typedGuesses = { reading, _ -> asked += reading; listOf("おんせいへんかん" to "音声変換") },
+        )
+        val bridge = FakeBridge()
+        controller.editorBridge = bridge
+        controller.applySettings(KeyVoiceSettings())
+        controller.updateCapabilities(asrReady = true, zenzReady = true)
+
+        "おぬせいへんかぬ".forEach { controller.onFlickChar(it); advanceTimeBy(300) }
+        assertTrue("打っている間は推測しない: $asked", asked.isEmpty())
+        val before = controller.uiState.value.candidates.map { it.text }
+        advanceTimeBy(1000)
+
+        val candidates = controller.uiState.value.candidates
+        val guess = candidates.single { it.source == CandidateSource.GUESS }
+        assertEquals(listOf("おぬせいへんかぬ"), asked)
+        assertEquals("先頭の候補は動かさない", before.first(), candidates.first().text)
+        assertEquals(guess, candidates[1])
+        assertEquals("もしかして", guess.badge)
+
+        controller.onSelectCandidate(guess)
+        assertEquals("音声変換", bridge.committed.toString())
+        assertTrue(converter.dictionary.userBoost("おんせいへんかん", "音声変換") > 0)
+        assertEquals(0, converter.dictionary.userBoost("おぬせいへんかぬ", "音声変換"))
+    }
+
+    @Test
+    fun typedGuessIsNotAskedOutsideFlickOrWhenTurnedOff() = runTest {
+        for ((layout, fuzzy) in listOf(KeyboardLayoutMode.QWERTY_JP to true, KeyboardLayoutMode.FLICK_12KEY to false)) {
+            var asked = false
+            val controller = ImeController(
+                converter = KanaKanjiConverter(TrieDictionary.loadBundled()),
+                scope = this,
+                typedGuesses = { _, _ -> asked = true; emptyList() },
+            )
+            controller.editorBridge = FakeBridge()
+            controller.applySettings(KeyVoiceSettings(enableFuzzyTyping = fuzzy))
+            controller.updateCapabilities(asrReady = true, zenzReady = true)
+            controller.setLayoutMode(layout)
+            "おぬせいへんかぬ".forEach { controller.onFlickChar(it) }
+            advanceTimeBy(2000)
+            assertTrue("$layout $fuzzy", !asked)
+        }
+    }
+
+    @Test
     fun instantVoiceCommitSupportsOptionalPolishAndRevert() = runTest {
         val converter = KanaKanjiConverter(TrieDictionary.loadBundled())
         val bridge = FakeBridge()
