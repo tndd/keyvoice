@@ -569,6 +569,62 @@ std::string runBeamCompletion(
     return joined;
 }
 
+// 各文の対数確率（prefix に続けて現れる確率）を、文章として自然かどうかの比較に使う。
+// texts は \x1E 区切り。測れなかった文は "nan" を返す。
+std::string runScoreTexts(LlamaSession *session, const std::string &prefix, const std::string &texts) {
+    std::lock_guard<std::mutex> lock(session->mu);
+    const int32_t n_vocab = llama_vocab_n_tokens(session->vocab);
+    auto tokenize = [&](const std::string &text) {
+        std::vector<llama_token> tokens(text.size() + 8);
+        const int n = llama_tokenize(session->vocab, text.c_str(), static_cast<int32_t>(text.size()),
+                                     tokens.data(), static_cast<int32_t>(tokens.size()), true, true);
+        tokens.resize(static_cast<size_t>(std::max(n, 0)));
+        return tokens;
+    };
+    const std::vector<llama_token> head = tokenize(prefix);
+    llama_memory_t mem = llama_get_memory(session->ctx);
+    llama_batch batch = llama_batch_init(session->n_ctx, 0, 1);
+    std::string joined;
+    size_t begin = 0;
+    while (begin <= texts.size()) {
+        const size_t end = std::min(texts.find('\x1E', begin), texts.size());
+        const std::vector<llama_token> tokens = tokenize(prefix + texts.substr(begin, end - begin));
+        begin = end + 1;
+        if (!joined.empty()) joined.push_back('\x1E');
+        size_t start = 0;
+        while (start < head.size() && start < tokens.size() && head[start] == tokens[start]) ++start;
+        start = std::max<size_t>(start, 1);
+        if (tokens.size() <= start || tokens.size() > static_cast<size_t>(session->n_ctx)) {
+            joined.append("nan");
+            continue;
+        }
+        llama_memory_clear(mem, true);
+        batch.n_tokens = static_cast<int32_t>(tokens.size());
+        for (size_t i = 0; i < tokens.size(); ++i) {
+            batch.token[i] = tokens[i];
+            batch.pos[i] = static_cast<llama_pos>(i);
+            batch.n_seq_id[i] = 1;
+            batch.seq_id[i][0] = 0;
+            batch.logits[i] = i + 1 >= start && i + 1 < tokens.size();
+        }
+        if (llama_decode(session->ctx, batch) != 0) {
+            joined.append("nan");
+            continue;
+        }
+        double score = 0.0;
+        for (size_t i = start; i < tokens.size(); ++i) {
+            const float *logits = llama_get_logits_ith(session->ctx, static_cast<int32_t>(i - 1));
+            const float top = *std::max_element(logits, logits + n_vocab);
+            double sum = 0.0;
+            for (int32_t t = 0; t < n_vocab; ++t) sum += std::exp(logits[t] - top);
+            score += logits[tokens[i]] - top - std::log(sum);
+        }
+        joined.append(std::to_string(score));
+    }
+    llama_batch_free(batch);
+    return joined;
+}
+
 } // namespace
 
 extern "C" {
@@ -740,6 +796,16 @@ Java_com_keyvoice_ai_llm_LlamaNative_nativeCompleteBeam(
             maxTokens,
             jstringToStdString(env, jStopSeq),
             beamWidth);
+    return env->NewStringUTF(output.c_str());
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_keyvoice_ai_llm_LlamaNative_nativeScoreTexts(
+        JNIEnv *env, jobject, jlong handle, jstring jPrefix, jstring jTexts) {
+    if (handle == 0) return env->NewStringUTF("");
+    const std::string output = runScoreTexts(
+            reinterpret_cast<LlamaSession *>(handle),
+            jstringToStdString(env, jPrefix), jstringToStdString(env, jTexts));
     return env->NewStringUTF(output.c_str());
 }
 

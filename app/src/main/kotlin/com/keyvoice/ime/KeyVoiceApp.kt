@@ -6,6 +6,8 @@ import com.keyvoice.ai.asr.VoiceConfiguration
 import com.keyvoice.ai.asr.VoiceSessionController
 import com.keyvoice.ime.ime.CorrectionText
 import com.keyvoice.ai.llm.LocalLlmEngine
+import com.keyvoice.ai.llm.PunctuationVariants
+import com.keyvoice.ai.llm.ScoredText
 import com.keyvoice.ai.llm.SpeechContext
 import com.keyvoice.ai.llm.PolishResult
 import com.keyvoice.ai.llm.SpeechTextPostProcessor
@@ -105,14 +107,34 @@ class KeyVoiceApp : Application() {
     private suspend fun sentenceVariants(raw: String, context: SpeechContext): List<String> =
         withContext(Dispatchers.Default) {
             val proposals = llmEngine.convertSentenceCandidates(japaneseReader.reading(raw), context.before)
-            val kept = mutableListOf<Pair<String, List<JapaneseReader.Token>>>()
-            for (text in listOf(context.alternate) + proposals) {
-                if (text.isBlank() || text == raw) continue
-                val tokens = japaneseReader.tokens(text)
-                if (kept.none { CandidateText.isNotationVariant(it.second, tokens) }) kept += text to tokens
+            val top = proposals.firstOrNull()?.text.orEmpty()
+            val (rawScore, topScore, alternateScore) =
+                llmEngine.scoreTexts(context.before, listOf(raw, top, context.alternate)).map { it ?: 0f }
+            // 変換の候補も読点の候補も、認識した文と比べた自然さの増減にそろえて並べる。
+            val conversions = listOf(ScoredText(context.alternate, alternateScore - rawScore)) +
+                proposals.map { ScoredText(it.text, topScore - rawScore + it.score) }
+            val kept = mutableListOf<Pair<ScoredText, List<JapaneseReader.Token>>>()
+            for (item in conversions) {
+                if (item.text.isBlank() || item.text == raw) continue
+                val tokens = japaneseReader.tokens(item.text)
+                if (kept.none { CandidateText.isNotationVariant(it.second, tokens) }) kept += item to tokens
             }
-            kept.take(5).map { it.first }
+            (kept.take(5).map { it.first } + punctuationVariants(raw, context.before))
+                .sortedByDescending { it.score }.map { it.text }.distinct()
         }
+
+    /** 読点の位置だけを変えた候補。変えた箇所を含む文だけを比べ、長い文でも待たせない。 */
+    private suspend fun punctuationVariants(raw: String, before: String): List<ScoredText> {
+        val edits = PunctuationVariants.edits(raw, japaneseReader.commaPositions(raw))
+        val gains = edits.groupBy { PunctuationVariants.window(raw, it) }.flatMap { (range, group) ->
+            val sentence = raw.substring(range)
+            val changed = group.map { it.copy(at = it.at - range.first).applyTo(sentence) }
+            val scores = llmEngine.scoreTexts(before + raw.take(range.first), listOf(sentence) + changed)
+            val base = scores.first() ?: return@flatMap emptyList()
+            group.zip(scores.drop(1)).mapNotNull { (edit, score) -> score?.let { edit to it - base } }
+        }
+        return PunctuationVariants.combine(raw, gains, max = 5)
+    }
 
     // 変換モデルがない場合は辞書の同音語を示す。AIの出力は候補番号に限定する。
     private suspend fun dictionaryVariants(raw: String, context: SpeechContext, model: ModelId?): List<String> {

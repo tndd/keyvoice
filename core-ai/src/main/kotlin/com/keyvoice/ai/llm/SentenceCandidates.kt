@@ -1,9 +1,11 @@
 package com.keyvoice.ai.llm
 
+/** 文とその対数確率。値は同じ基準で比べるときだけ意味を持つ。 */
+data class ScoredText(val text: String, val score: Float)
+
 /** 区切りごとの変換候補を、全文の候補に組み立てる。 */
 internal object SentenceCandidates {
-    data class Option(val text: String, val score: Float)
-    data class Segment(val options: List<Option>, val delimiter: String)
+    data class Segment(val options: List<ScoredText>, val delimiter: String)
 
     private val delimiters = "、。，．！？!?\n"
 
@@ -50,8 +52,8 @@ internal object SentenceCandidates {
         return result
     }
 
-    /** 先頭は各区切りの最有力。以降は1か所だけ差し替え、確率の落ち込みが小さい順に並べる。 */
-    fun combine(segments: List<Segment>, max: Int): List<String> {
+    /** 先頭は各区切りの最有力。以降は1か所だけ差し替え、確率の落ち込みが小さい順に並べる。[ScoredText.score] は先頭からの落ち込み。 */
+    fun combine(segments: List<Segment>, max: Int): List<ScoredText> {
         if (segments.isEmpty() || max <= 0) return emptyList()
         fun join(index: Int, choice: Int) = segments.indices.joinToString("") { i ->
             val options = segments[i].options
@@ -61,6 +63,7 @@ internal object SentenceCandidates {
             val options = segments[i].options
             (1 until options.size).map { Triple(i, it, options[0].score - options[it].score) }
         }.sortedBy { it.third }
-        return (listOf(join(-1, 0)) + replacements.map { join(it.first, it.second) }).distinct().take(max)
+        return (listOf(ScoredText(join(-1, 0), 0f)) + replacements.map { ScoredText(join(it.first, it.second), -it.third) })
+            .distinctBy { it.text }.take(max)
     }
 }

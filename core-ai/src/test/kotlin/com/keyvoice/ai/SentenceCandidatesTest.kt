@@ -1,7 +1,7 @@
 package com.keyvoice.ai
 
 import com.keyvoice.ai.llm.SentenceCandidates
-import com.keyvoice.ai.llm.SentenceCandidates.Option
+import com.keyvoice.ai.llm.ScoredText as Option
 import com.keyvoice.ai.llm.SentenceCandidates.Segment
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -27,8 +27,9 @@ class SentenceCandidatesTest {
         )
         assertEquals(
             listOf("記者は、帰社した。", "記者は、帰社下。", "汽車は、帰社した。"),
-            SentenceCandidates.combine(segments, 5),
+            SentenceCandidates.combine(segments, 5).map { it.text },
         )
+        assertEquals(listOf(0f, -1f, -2f), SentenceCandidates.combine(segments, 5).map { it.score })
         assertEquals(1, SentenceCandidates.combine(segments, 1).size)
     }
 }

@@ -29,7 +29,23 @@ class JapaneseReader {
         }
     }
 
+    /** 読点を打てる語の切れ目。付属語や記号の直前、名詞どうしの間は含めない。 */
+    fun commaPositions(text: String): List<Int> {
+        val tokens = tokenizer.tokenize(text)
+        val result = mutableListOf<Int>()
+        var end = 0
+        for ((token, next) in tokens.zipWithNext()) {
+            end += token.surface.length
+            if (next.partOfSpeechLevel1 in DEPENDENT || next.partOfSpeechLevel2 in setOf("接尾", "非自立")) continue
+            if (token.partOfSpeechLevel1 in CLAUSE_END || token.partOfSpeechLevel2 == "副詞可能") result += end
+        }
+        return result
+    }
+
     companion object {
+        private val DEPENDENT = setOf("助詞", "助動詞", "記号")
+        private val CLAUSE_END = setOf("助詞", "助動詞", "動詞", "形容詞", "副詞", "接続詞", "感動詞", "フィラー")
+
         fun isKanji(char: Char) = char in '一'..'鿿' || char in '㐀'..'䶿' || char == '々'
 
         fun toHiragana(text: String) = buildString {
