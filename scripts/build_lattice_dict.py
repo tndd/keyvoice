@@ -5,9 +5,9 @@ base_dict.tsv（単語候補・予測・曖昧補正用）はそのまま使い�
 先に build_base_dict.py を実行しておくこと。
 
 出力（core-converter/src/main/resources/dict/、すべてビッグエンディアン）:
-  connection.bin  int32 右ID数 R, int32 左ID数 L, int32 名詞の右ID, int32 名詞の左ID, int16[R*L]
+  connection.dat  int32 右ID数 R, int32 左ID数 L, int32 名詞の右ID, int32 名詞の左ID, int16[R*L]
                   ID は使っているものだけに詰め直す。0 は文頭・文末。
-  lattice.bin     int32 読み数 N, int32[N+1] 各読みの開始位置, 本体
+  lattice.dat     int32 読み数 N, int32[N+1] 各読みの開始位置, 本体
                   読みは UTF-16 の符号順。1件分は
                   u8 読みの字数, u16[] 読み, u8 語数,
                   語ごとに u8 表記の UTF-8 バイト数, 表記, u16 左ID, u16 右ID, u16 コスト
@@ -54,6 +54,7 @@ def fetch(name: str, source: pathlib.Path | None) -> list[str]:
         return resp.read().decode("utf-8").splitlines()
 
 
+# 拡張子を .bin にすると APK に無圧縮で入る（app の noCompress）ので .dat にする。
 def main() -> int:
     # 引数にダウンロード済みのディレクトリを渡すと、そこから読む。
     source = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else None
@@ -118,7 +119,7 @@ def main() -> int:
     matrix = array.array("h", (int(lines[1 + r * size + l]) for r in rids for l in lids))
     if sys.byteorder == "little":
         matrix.byteswap()
-    (DICT_DIR / "connection.bin").write_bytes(struct.pack(">iiii", len(rids), len(lids), rid_map[noun_id], lid_map[noun_id]) + matrix.tobytes())
+    (DICT_DIR / "connection.dat").write_bytes(struct.pack(">iiii", len(rids), len(lids), rid_map[noun_id], lid_map[noun_id]) + matrix.tobytes())
 
     body = bytearray()
     offsets = []
@@ -136,7 +137,7 @@ def main() -> int:
             attached = major == "助動詞" or sub in ("接尾", "接続助詞")
             body += struct.pack(">HHH", lid_map[lid], rid_map[rid], cost | (0x8000 if attached else 0))
     offsets.append(len(body))
-    (DICT_DIR / "lattice.bin").write_bytes(
+    (DICT_DIR / "lattice.dat").write_bytes(
         struct.pack(">i", len(offsets) - 1) + struct.pack(f">{len(offsets)}i", *offsets) + body
     )
 

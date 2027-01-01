@@ -97,14 +97,14 @@ internal class LatticeDictionary private constructor(
         val EMPTY = LatticeDictionary(ShortArray(0), 0, 0, 0, ByteBuffer.wrap(ByteArray(8)), 0)
 
         val bundled: LatticeDictionary by lazy {
-            val matrix = ByteBuffer.wrap(resource("dict/connection.bin"))
+            val matrix = ByteBuffer.wrap(resource("dict/connection.dat"))
             val rightSize = matrix.int
             val leftSize = matrix.int
             val nounRightId = matrix.int
             val nounLeftId = matrix.int
             val connections = ShortArray(rightSize * leftSize)
             matrix.asShortBuffer().get(connections)
-            val data = ByteBuffer.wrap(resource("dict/lattice.bin"))
+            val data = ByteBuffer.wrap(resource("dict/lattice.dat"))
             LatticeDictionary(connections, leftSize, nounRightId, nounLeftId, data, data.getInt(0))
         }
 
