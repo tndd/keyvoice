@@ -139,15 +139,12 @@ class KanaKanjiConverter(
         return withSymbols(withKanaForms(ranked, reading, request.maxCandidates), reading)
     }
 
-    // 句読点は打ったままを先頭にする。一覧の読みは通常の変換1件の後ろへ、件数を絞らず並べる。
+    // 句読点は打ったまま、括弧は「」を先頭にする。記号と絵文字は言葉そのものの後ろへ、件数を絞らず並べる。
     private fun withSymbols(ranked: List<Candidate>, reading: String): List<Candidate> {
         val symbols = SymbolCandidates.forReading(reading)
         if (symbols.isEmpty()) return ranked
-        val head = if (SymbolCandidates.isPunctuation(reading)) {
-            listOf(Candidate(reading, reading, 0, CandidateSource.LITERAL))
-        } else {
-            ranked.take(1)
-        }
+        val head = SymbolCandidates.headword(reading)
+            ?.let { listOf(Candidate(it, reading, 0, CandidateSource.LITERAL)) }.orEmpty()
         val list = symbols.mapIndexed { index, text -> Candidate(text, reading, 100 + index, CandidateSource.LITERAL) }
         return (head + list + ranked).distinctBy { it.text }
     }

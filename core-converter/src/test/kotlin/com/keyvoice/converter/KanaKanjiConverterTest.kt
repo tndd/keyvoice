@@ -146,6 +146,9 @@ class KanaKanjiConverterTest {
     @Test fun listsBracketsSymbolsAndEmoji() {
         fun texts(reading: String) = converter.convert(ConversionRequest(reading = reading)).map { it.text }
         assertTrue(texts("かっこ").containsAll(listOf("「」", "“”", "（）")))
+        assertEquals("「」", texts("かっこ").first())
+        assertEquals("記号", texts("きごう").first())
+        assertEquals("絵文字", texts("えもじ").first())
         assertTrue(texts("きごう").containsAll(listOf("記号", "※", "→")))
         assertTrue(texts("えもじ").size > 300)
         assertEquals("。", texts("。").first())

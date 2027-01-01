@@ -30,6 +30,13 @@ object SymbolCandidates {
 
     fun isPunctuation(text: String): Boolean = text in punctuation
 
+    internal fun headword(reading: String): String? = when {
+        isPunctuation(reading) -> reading
+        reading == "きごう" -> "記号"
+        reading == "えもじ" -> "絵文字"
+        else -> null
+    }
+
     fun isBracketPair(text: String): Boolean = text in brackets
 
     internal fun forReading(reading: String): List<String> = when (reading) {
