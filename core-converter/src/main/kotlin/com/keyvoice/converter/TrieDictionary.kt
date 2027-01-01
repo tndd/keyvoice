@@ -193,8 +193,10 @@ class TrieDictionary {
 
         return collected
             .sortedBy { entry ->
-                val lengthPenalty = (entry.reading.length - prefix.length) * PREDICT_LENGTH_COST
-                entry.cost + lengthPenalty - userBoost(entry.reading, entry.surface)
+                val boost = userBoost(entry.reading, entry.surface)
+                // 選んだことのある語は、長さで不利にしない。
+                val lengthPenalty = if (boost > 0) 0 else (entry.reading.length - prefix.length) * PREDICT_LENGTH_COST
+                entry.cost + lengthPenalty - boost
             }
             .distinctBy { it.surface }
             .take(limit)
