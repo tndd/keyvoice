@@ -99,6 +99,7 @@ fun KeyVoiceImeRoot(
     onToggleDictation: () -> Unit,
     onConvertDictation: () -> Unit = {},
     onChooseDictation: (String) -> Unit = {},
+    onCloseDictationVariants: () -> Unit = {},
     onDismissDictation: () -> Unit = {},
     onStartVoice: () -> Unit,
     onStopVoice: () -> Unit,
@@ -172,6 +173,7 @@ fun KeyVoiceImeRoot(
                 HorizontalDivider(color = colors.divider, thickness = 1.dp)
 
                 val toolbarActions = ToolbarActions(
+                    menu = { showClips = false; showEmoji = false; showMenu = true },
                     undo = undo,
                     redo = redo,
                     clipboard = { pruneClips(); showEmoji = false; showMenu = false; showClips = true },
@@ -262,7 +264,6 @@ fun KeyVoiceImeRoot(
                             IdleTopStrip(
                                 state, clips,
                                 quickClip = quickClip, paste = paste, dismissQuick = dismissQuick,
-                                openMenu = { showClips = false; showEmoji = false; showMenu = true },
                                 actions = toolbarActions,
                             )
                         }
@@ -481,7 +482,7 @@ fun KeyVoiceImeRoot(
                         DictationVariantsPanel(
                             chunk = chunk,
                             onChoose = onChooseDictation,
-                            onClose = onDismissDictation,
+                            onClose = onCloseDictationVariants,
                             modifier = Modifier.matchParentSize().zIndex(1f),
                         )
                     }

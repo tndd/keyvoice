@@ -623,7 +623,7 @@ private fun TranscriptReview(
 
 /** 候補どうしで食い違う語に色を付け、確認する箇所を示す。 */
 @Composable
-private fun markDifferences(text: String, others: List<String>): AnnotatedString {
+internal fun markDifferences(text: String, others: List<String>): AnnotatedString {
     val color = KeyVoiceColors.secondaryAccent
     val ranges = remember(text, others) { CandidateText.differences(text, others) }
     return buildAnnotatedString {

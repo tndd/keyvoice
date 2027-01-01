@@ -42,6 +42,7 @@ import com.keyvoice.ime.ime.ImeUiState
 
 internal val ToolbarItem.icon: ImageVector
     get() = when (this) {
+        ToolbarItem.MENU -> Icons.Rounded.GridView
         ToolbarItem.UNDO -> Icons.AutoMirrored.Rounded.Undo
         ToolbarItem.REDO -> Icons.AutoMirrored.Rounded.Redo
         ToolbarItem.CLIPBOARD -> Icons.Rounded.ContentPaste
@@ -82,8 +83,9 @@ internal fun ToolbarAction(
     }
 }
 
-/** ツールバーと機能一覧で共通の操作。 */
+/** ツールバーとメニューで共通の操作。 */
 internal class ToolbarActions(
+    val menu: () -> Unit,
     val undo: () -> Unit,
     val redo: () -> Unit,
     val clipboard: () -> Unit,
@@ -93,6 +95,7 @@ internal class ToolbarActions(
     val voicePanel: () -> Unit,
 ) {
     fun run(item: ToolbarItem) = when (item) {
+        ToolbarItem.MENU -> menu()
         ToolbarItem.UNDO -> undo()
         ToolbarItem.REDO -> redo()
         ToolbarItem.CLIPBOARD -> clipboard()
@@ -106,7 +109,7 @@ internal class ToolbarActions(
 internal fun IdleTopStrip(
     state: ImeUiState, clips: List<String>,
     quickClip: String?, paste: (String) -> Unit, dismissQuick: () -> Unit,
-    openMenu: () -> Unit, actions: ToolbarActions,
+    actions: ToolbarActions,
 ) {
     val colors = KeyVoiceColors
     Row(Modifier.fillMaxWidth().height(42.dp).background(colors.surfaceBar),
@@ -130,9 +133,6 @@ internal fun IdleTopStrip(
             Text("パスワード入力", color = colors.hintText)
             ToolbarAction(Icons.Rounded.Settings, "設定", onClick = actions.settings)
             return@Row
-        }
-        if (state.showMenuButton) {
-            ToolbarAction(Icons.Rounded.GridView, "機能一覧", modifier = Modifier.weight(1f), onClick = openMenu)
         }
         state.toolbar.forEach { item ->
             val dictating = item == ToolbarItem.VOICE && state.isDictating
@@ -163,14 +163,14 @@ internal fun ToolbarMenuPanel(
 ) {
     val colors = KeyVoiceColors
     val entries: List<Triple<ImageVector, String, () -> Unit>> =
-        ToolbarItem.entries.map { item -> Triple(item.icon, item.label) { onPick(item) } } + listOf(
+        (ToolbarItem.entries - ToolbarItem.MENU).map { item -> Triple(item.icon, item.label) { onPick(item) } } + listOf(
             Triple(KeyVoiceIcons.VoiceWaveSimple, "音声パネル", onVoicePanel),
             Triple(Icons.Rounded.Height, "高さ調整", onHeightAdjust),
         )
     Column(modifier.background(colors.surfaceBar)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("機能一覧", Modifier.weight(1f).padding(start = 12.dp), color = colors.textPrimary)
-            ToolbarAction(Icons.Rounded.Close, "機能一覧を閉じる", onClick = onClose)
+            Text(ToolbarItem.MENU.label, Modifier.weight(1f).padding(start = 12.dp), color = colors.textPrimary)
+            ToolbarAction(Icons.Rounded.Close, "メニューを閉じる", onClick = onClose)
         }
         LazyVerticalGrid(GridCells.Adaptive(88.dp), Modifier.fillMaxWidth().weight(1f)) {
             items(entries.size) { index ->

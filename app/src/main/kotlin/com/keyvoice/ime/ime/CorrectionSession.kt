@@ -246,7 +246,11 @@ class CorrectionSession(
         ime.dismissLastVoiceInsert()
         ime.clearSelectionReconvert()
         val ic = bridge ?: return
-        if (s.selected) ic.commitText(replacement) else ic.replacePrecedingText(s.text.length, replacement)
+        if (s.selected) ic.commitText(replacement)
+        else if (!ic.replacePrecedingText(s.text.length, replacement)) {
+            ic.notifyUser("この入力欄では差し替えられません")
+            return clear()
+        }
         if (undo && learned.isNotEmpty()) {
             learned.forEach { (key, surface) -> converter.dictionary.undoLearning(key, surface) }
             persist()

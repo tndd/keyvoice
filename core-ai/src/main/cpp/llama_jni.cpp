@@ -569,6 +569,76 @@ std::string runBeamCompletion(
     return joined;
 }
 
+// 各文の対数確率（prefix に続けて現れる確率）を、文章として自然かどうかの比較に使う。
+// texts は \x1E 区切り。測れなかった文は "nan" を返す。
+std::string runScoreTexts(LlamaSession *session, const std::string &prefix, const std::string &texts) {
+    std::lock_guard<std::mutex> lock(session->mu);
+    const int32_t n_vocab = llama_vocab_n_tokens(session->vocab);
+    auto tokenize = [&](const std::string &text) {
+        std::vector<llama_token> tokens(text.size() + 8);
+        const int n = llama_tokenize(session->vocab, text.c_str(), static_cast<int32_t>(text.size()),
+                                     tokens.data(), static_cast<int32_t>(tokens.size()), true, true);
+        tokens.resize(static_cast<size_t>(std::max(n, 0)));
+        return tokens;
+    };
+    const std::vector<llama_token> head = tokenize(prefix);
+    llama_memory_t mem = llama_get_memory(session->ctx);
+    llama_batch batch = llama_batch_init(session->n_ctx, 0, 1);
+    llama_memory_clear(mem, true);
+    std::string joined;
+    size_t begin = 0;
+    // 直前に測った文と同じ書き出しは計算し直さない。logProbs[i] は i 番目の文字の対数確率。
+    std::vector<llama_token> previous;
+    std::vector<double> logProbs;
+    while (begin <= texts.size()) {
+        const size_t end = std::min(texts.find('\x1E', begin), texts.size());
+        const std::vector<llama_token> tokens = tokenize(prefix + texts.substr(begin, end - begin));
+        begin = end + 1;
+        if (!joined.empty()) joined.push_back('\x1E');
+        size_t start = 0;
+        while (start < head.size() && start < tokens.size() && head[start] == tokens[start]) ++start;
+        start = std::max<size_t>(start, 1);
+        if (tokens.size() <= start || tokens.size() > static_cast<size_t>(session->n_ctx)) {
+            joined.append("nan");
+            continue;
+        }
+        size_t same = 0;
+        while (same < previous.size() && same < tokens.size() && previous[same] == tokens[same]) ++same;
+        // 食い違う文字の確率は1つ前の文字の出力から求めるため、そこから計算する。
+        size_t from = same > 0 ? std::min(same, tokens.size() - 1) - (same < tokens.size() ? 1 : 0) : 0;
+        if (from > 0 && !llama_memory_seq_rm(mem, 0, static_cast<llama_pos>(from), -1)) from = 0;
+        if (from == 0) llama_memory_clear(mem, true);
+        logProbs.resize(tokens.size(), 0.0);
+        batch.n_tokens = static_cast<int32_t>(tokens.size() - from);
+        for (size_t i = from; i < tokens.size(); ++i) {
+            const size_t slot = i - from;
+            batch.token[slot] = tokens[i];
+            batch.pos[slot] = static_cast<llama_pos>(i);
+            batch.n_seq_id[slot] = 1;
+            batch.seq_id[slot][0] = 0;
+            batch.logits[slot] = i + 1 >= start && i + 1 < tokens.size();
+        }
+        if (llama_decode(session->ctx, batch) != 0) {
+            previous.clear();
+            joined.append("nan");
+            continue;
+        }
+        previous = tokens;
+        for (size_t i = std::max(start, from + 1); i < tokens.size(); ++i) {
+            const float *logits = llama_get_logits_ith(session->ctx, static_cast<int32_t>(i - 1 - from));
+            const float top = *std::max_element(logits, logits + n_vocab);
+            double sum = 0.0;
+            for (int32_t t = 0; t < n_vocab; ++t) sum += std::exp(logits[t] - top);
+            logProbs[i] = logits[tokens[i]] - top - std::log(sum);
+        }
+        double score = 0.0;
+        for (size_t i = start; i < tokens.size(); ++i) score += logProbs[i];
+        joined.append(std::to_string(score));
+    }
+    llama_batch_free(batch);
+    return joined;
+}
+
 } // namespace
 
 extern "C" {
@@ -740,6 +810,16 @@ Java_com_keyvoice_ai_llm_LlamaNative_nativeCompleteBeam(
             maxTokens,
             jstringToStdString(env, jStopSeq),
             beamWidth);
+    return env->NewStringUTF(output.c_str());
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_keyvoice_ai_llm_LlamaNative_nativeScoreTexts(
+        JNIEnv *env, jobject, jlong handle, jstring jPrefix, jstring jTexts) {
+    if (handle == 0) return env->NewStringUTF("");
+    const std::string output = runScoreTexts(
+            reinterpret_cast<LlamaSession *>(handle),
+            jstringToStdString(env, jPrefix), jstringToStdString(env, jTexts));
     return env->NewStringUTF(output.c_str());
 }
 

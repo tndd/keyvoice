@@ -44,7 +44,9 @@ class SettingsRepository(
         val DEFAULT_LAYOUT = stringPreferencesKey("default_layout")
         val WIDE_LAYOUT = stringPreferencesKey("wide_layout")
         val LANDSCAPE_KEYS_LEFT = booleanPreferencesKey("landscape_keys_left")
+        // TOOLBAR と SHOW_MENU_BUTTON は、以前の版の設定を引き継ぐ読み取りだけに使う。
         val TOOLBAR = stringPreferencesKey("toolbar_items")
+        val TOOLBAR_ORDER = stringPreferencesKey("toolbar_order")
         val SHOW_MENU_BUTTON = booleanPreferencesKey("show_menu_button")
         val KEYBOARD_HEIGHT = stringPreferencesKey("keyboard_height")
         val FLICK_DISTANCE = intPreferencesKey("flick_distance_dp")
@@ -93,8 +95,8 @@ class SettingsRepository(
                 ?.let { runCatching { KeyboardLayoutMode.valueOf(it) }.getOrNull() }
                 ?: KeyboardLayoutMode.FLICK_12KEY,
             landscapeKeysLeft = prefs[Keys.LANDSCAPE_KEYS_LEFT] ?: false,
-            toolbar = ToolbarItem.parse(prefs[Keys.TOOLBAR]),
-            showMenuButton = prefs[Keys.SHOW_MENU_BUTTON] ?: true,
+            toolbar = prefs[Keys.TOOLBAR_ORDER]?.let(ToolbarItem::parse)
+                ?: ToolbarItem.parseLegacy(prefs[Keys.TOOLBAR], prefs[Keys.SHOW_MENU_BUTTON] ?: true),
             wideLayout = prefs[Keys.WIDE_LAYOUT]
                 ?.let { runCatching { WideLayoutMode.valueOf(it) }.getOrNull() }
                 ?: WideLayoutMode.FLICK_WITH_VOICE_DOCK,
@@ -154,8 +156,7 @@ class SettingsRepository(
             prefs[Keys.MEMORY_POLICY] = updated.memoryPolicy.name
             prefs[Keys.WIDE_LAYOUT] = updated.wideLayout.name
             prefs[Keys.LANDSCAPE_KEYS_LEFT] = updated.landscapeKeysLeft
-            prefs[Keys.TOOLBAR] = updated.toolbar.joinToString(",") { it.name }
-            prefs[Keys.SHOW_MENU_BUTTON] = updated.showMenuButton
+            prefs[Keys.TOOLBAR_ORDER] = updated.toolbar.joinToString(",") { it.name }
             prefs[Keys.KEYBOARD_HEIGHT] = updated.keyboardHeight.name
             prefs[Keys.START_IN_VOICE_MODE] = updated.startInVoiceMode
             prefs[Keys.HAPTIC_FEEDBACK] = updated.hapticFeedback

@@ -96,7 +96,7 @@ class LocalLlmEngine(
         hiraganaReading: String,
         leftContext: String = "",
         maxCandidates: Int = BEAM_WIDTH,
-    ): List<String> = withContext(Dispatchers.Default) {
+    ): List<ScoredText> = withContext(Dispatchers.Default) {
         if (!LlamaNative.isAvailable || hiraganaReading.isBlank()) return@withContext emptyList()
         zenzMutex.withLock {
             if (!ensureZenzLoadedLocked()) return@withLock emptyList()
@@ -114,17 +114,34 @@ class LocalLlmEngine(
                 )
                 context += (options.firstOrNull()?.text ?: reading) + delimiter
                 // 変換できない区切りは読みをそのまま残し、本文が欠けないようにする。
-                SentenceCandidates.Segment(options.ifEmpty { listOf(SentenceCandidates.Option(reading, 0f)) }, delimiter)
+                SentenceCandidates.Segment(options.ifEmpty { listOf(ScoredText(reading, 0f)) }, delimiter)
             }
             SentenceCandidates.combine(segments, maxCandidates)
         }
     }
 
-    private fun parseBeamOutputs(rawJoined: String): List<SentenceCandidates.Option> =
+    /**
+     * [leftContext] に続く文としてどれが自然かを、zenz の対数確率で測る。測れない文は null。
+     * zenz は左文脈を普通の文章として学習しているため、文脈の位置に置くと言語モデルとして使える。
+     */
+    suspend fun scoreTexts(leftContext: String, texts: List<String>): List<Float?> = withContext(Dispatchers.Default) {
+        val unknown = List<Float?>(texts.size) { null }
+        if (!LlamaNative.isAvailable || texts.isEmpty()) return@withContext unknown
+        zenzMutex.withLock {
+            if (!ensureZenzLoadedLocked()) return@withLock unknown
+            val scores = LlamaNative.nativeScoreTexts(
+                zenzHandle, "\uEE02" + zenzText(leftContext).takeLast(32),
+                texts.joinToString("\u001E") { zenzText(it).replace("\u001E", "") },
+            ).split('\u001E').map { it.toFloatOrNull()?.takeIf(Float::isFinite) }
+            if (scores.size == texts.size) scores else unknown
+        }
+    }
+
+    private fun parseBeamOutputs(rawJoined: String): List<ScoredText> =
         rawJoined.split('\u001E').mapNotNull { item ->
             val score = item.substringBefore('\u001F', "").toFloatOrNull() ?: return@mapNotNull null
             val text = cleanZenzOutput(item.substringAfter('\u001F')) ?: return@mapNotNull null
-            SentenceCandidates.Option(text, score)
+            ScoredText(text, score)
         }
 
     private fun ensureZenzLoadedLocked(): Boolean {
@@ -340,17 +357,16 @@ class LocalLlmEngine(
          */
         fun buildZenzPrompt(hiraganaReading: String, leftContext: String = ""): String {
             val katakana = hiraganaToKatakana(hiraganaReading.trim())
-            val sanitizedCtx = leftContext
-                .replace("\r", "")
-                .replace("\n", "")
-                .replace(' ', '\u3000')
-                .takeLast(32)
+            val sanitizedCtx = zenzText(leftContext).takeLast(32)
             return if (sanitizedCtx.isNotEmpty()) {
                 "\uEE02$sanitizedCtx\uEE00$katakana\uEE01"
             } else {
                 "\uEE00$katakana\uEE01"
             }
         }
+
+        private fun zenzText(text: String) =
+            text.replace("\r", "").replace("\n", "").replace(' ', '\u3000')
 
         fun cleanZenzOutput(raw: String): String? {
             val cleaned = raw

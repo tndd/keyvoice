@@ -83,4 +83,34 @@ class ConversionProbeTest {
             Log.i("KVPROBE", "$band ${sorted.size}件 中央値 ${sorted[sorted.size / 2]}ms 95% ${sorted[sorted.size * 95 / 100]}ms")
         }
     }
+
+    /**
+     * 文全体の候補の並べ方を比べる。`-e sentenceCases cases.tsv` で実行する。
+     * ビーム探索の確率、文としての自然さ、両者の平均のそれぞれで、正解が1位・3位以内に入る割合を出す。
+     */
+    @Test fun ranksSentenceCandidates() = runBlocking {
+        val name = InstrumentationRegistry.getArguments().getString("sentenceCases")
+        assumeTrue(name != null)
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as KeyVoiceApp
+        val hits = sortedMapOf<String, IntArray>()
+        for (case in app.filesDir.resolve(name!!).readLines().map { it.split('\t') }.filter { it[0].startsWith("ajimee") }) {
+            val context = case[2].takeLast(32)
+            val answers = case.drop(4).flatMap { it.split('\u241F', '\u001F') }.toSet()
+            val found = app.llmEngine.convertSentenceCandidates(case[3], context)
+            if (found.none { it.text in answers }) continue
+            val natural = app.llmEngine.scoreTexts(context, found.map { it.text }).map { it ?: -999f }
+            val orders = mapOf(
+                "ビーム" to found.map { it.score }, "自然さ" to natural,
+                "平均" to found.zip(natural) { a, b -> a.score + b },
+            )
+            for ((label, scores) in orders) {
+                val rank = found.indices.sortedByDescending { scores[it] }.indexOfFirst { found[it].text in answers }
+                val count = hits.getOrPut("${case[0]} $label") { IntArray(3) }
+                count[0]++
+                if (rank == 0) count[1]++
+                if (rank < 3) count[2]++
+            }
+        }
+        for ((label, n) in hits) Log.i("KVPROBE", "$label 正解を含む${n[0]}件 1位${n[1]} 3位以内${n[2]}")
+    }
 }

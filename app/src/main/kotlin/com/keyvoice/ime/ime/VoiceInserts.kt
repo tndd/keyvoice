@@ -15,6 +15,7 @@ internal class VoiceInserts(
     private val polishVoice: suspend (rawText: String) -> PolishResult?,
     private val dictationVariants: suspend (String) -> List<String>,
     private val replacePrecedingExact: (expected: String, replacement: String) -> Boolean,
+    private val notifyUser: (String) -> Unit = {},
 ) {
     private var polishJob: Job? = null
     private var chunkJob: Job? = null
@@ -28,16 +29,19 @@ internal class VoiceInserts(
         val chunk = _uiState.value.dictationChunk ?: return
         if (chunk.open) return
         _uiState.update { it.copy(dictationChunk = chunk.copy(open = true)) }
+        // 選び直すときは、最初に認識した文の候補をそのまま出す。
+        if (chunk.variants != null) return
+        chunkJob?.cancel()
         chunkJob = scope.launch {
             val variants = try {
-                dictationVariants(chunk.text)
+                dictationVariants(chunk.raw)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (_: Exception) {
                 emptyList()
             }
             _uiState.update { state ->
-                if (state.dictationChunk?.text != chunk.text) state
+                if (state.dictationChunk?.raw != chunk.raw) state
                 else state.copy(dictationChunk = state.dictationChunk.copy(variants = variants))
             }
         }
@@ -45,11 +49,21 @@ internal class VoiceInserts(
 
     fun chooseDictationVariant(text: String) {
         val chunk = _uiState.value.dictationChunk ?: return
-        dismissDictationChunk()
+        if (text == chunk.text) return closeDictationVariants()
         // 区切りの後ろが変わっていたら、別の場所を書き換えないように何もしない。
         if (replacePrecedingExact(chunk.text, text)) {
-            _uiState.update { it.copy(dictationChunk = DictationChunk(text)) }
+            _uiState.update { it.copy(dictationChunk = chunk.copy(text = text, open = false)) }
+        } else {
+            dismissDictationChunk()
+            notifyUser("入力欄の文面が変わっているため差し替えられません")
         }
+    }
+
+    /** 一覧だけを閉じ、差し替えの対象は残す。 */
+    fun closeDictationVariants() {
+        val chunk = _uiState.value.dictationChunk ?: return
+        if (chunk.variants == null) chunkJob?.cancel()
+        _uiState.update { it.copy(dictationChunk = chunk.copy(open = false)) }
     }
 
     fun dismissDictationChunk() {

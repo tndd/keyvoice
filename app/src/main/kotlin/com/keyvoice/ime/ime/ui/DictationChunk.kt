@@ -1,6 +1,7 @@
 package com.keyvoice.ime.ime.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -21,7 +22,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -72,19 +77,32 @@ internal fun DictationVariantsPanel(
             Text(when {
                 variants == null -> "変換候補を作成中…"
                 variants.isEmpty() -> "別の候補はありません"
-                else -> "候補をタップして差し替え"
+                else -> "タップで差し替え（確率の高い順）"
             }, Modifier.weight(1f), color = colors.textSecondary, fontSize = 12.sp)
             ToolbarAction(Icons.Rounded.Close, "変換候補を閉じる", onClick = onClose)
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            // 差し替えた後は、スクロールしなくても原文へ戻せるよう先頭に置く。
+            if (chunk.raw != chunk.text) item { OriginalRow(chunk, onChoose) }
             items(variants.orEmpty()) { value ->
-                Text(value, Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(colors.aiContainer)
-                    .clickable { onChoose(value) }.padding(12.dp), color = colors.textPrimary, fontSize = 16.sp)
+                VariantRow(markDifferences(value, listOf(chunk.raw)), value == chunk.text) { onChoose(value) }
             }
-            item {
-                Text("原文　${chunk.text}", Modifier.fillMaxWidth().clickable(onClick = onClose).padding(6.dp),
-                    color = colors.textPrimary, fontSize = 15.sp)
-            }
+            if (chunk.raw == chunk.text) item { OriginalRow(chunk, onChoose) }
         }
     }
+}
+
+@Composable
+private fun OriginalRow(chunk: DictationChunk, onChoose: (String) -> Unit) =
+    VariantRow(AnnotatedString("原文　${chunk.raw}"), chunk.raw == chunk.text) { onChoose(chunk.raw) }
+
+/** いま入力欄にある文には枠を付け、どれを選んでいるか分かるようにする。 */
+@Composable
+private fun VariantRow(text: AnnotatedString, current: Boolean, onClick: () -> Unit) {
+    val colors = KeyVoiceColors
+    val shape = RoundedCornerShape(14.dp)
+    Text(text, Modifier.fillMaxWidth().clip(shape).background(colors.aiContainer)
+        .border(1.5.dp, if (current) colors.primaryAccent else Color.Transparent, shape)
+        .semantics { selected = current }.clickable(onClick = onClick).padding(12.dp),
+        color = colors.textPrimary, fontSize = 16.sp)
 }

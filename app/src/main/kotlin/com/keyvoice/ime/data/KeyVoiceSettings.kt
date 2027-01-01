@@ -38,8 +38,9 @@ enum class KeyboardHeightLevel(val percent: Int, val label: String) {
     }
 }
 
-/** ツールバーに並べる機能。左端の機能一覧は別の設定で出し入れする。 */
+/** ツールバーに並べる機能。 */
 enum class ToolbarItem(val label: String) {
+    MENU("メニュー"),
     UNDO("元に戻す"),
     REDO("やり直す"),
     CLIPBOARD("クリップボード"),
@@ -52,6 +53,10 @@ enum class ToolbarItem(val label: String) {
         /** 保存値を読み取る。空文字はすべて非表示、未保存は既定の並び。 */
         fun parse(value: String?): List<ToolbarItem> = value?.split(',')
             ?.mapNotNull { name -> entries.find { it.name == name } }?.distinct() ?: entries
+
+        /** メニューが左端に固定で、別の設定で出し入れしていた頃の保存値を読み取る。 */
+        fun parseLegacy(value: String?, showMenu: Boolean): List<ToolbarItem> =
+            (if (showMenu) listOf(MENU) else emptyList()) + (parse(value) - MENU)
     }
 }
 
@@ -87,7 +92,6 @@ data class KeyVoiceSettings(
     val wideLayout: WideLayoutMode = WideLayoutMode.FLICK_WITH_VOICE_DOCK,
     val landscapeKeysLeft: Boolean = false,
     val toolbar: List<ToolbarItem> = ToolbarItem.entries,
-    val showMenuButton: Boolean = true,
     val keyboardHeight: KeyboardHeightLevel = KeyboardHeightLevel.STANDARD,
     val flickDistanceDp: Int = 20,
     val dialDiameter: Int = 114,
