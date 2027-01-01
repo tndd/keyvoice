@@ -9,6 +9,8 @@ internal object TinyAsr {
     private external fun freeTiny()
     private external fun decodeTiny(samples: FloatArray, live: Boolean, batch: Boolean)
     private val text = StringBuilder()
+    /** 内蔵の発話検出は、冒頭すぐに話し始めると最初の発話を落とす（100ms 以下で再現、300ms で解消）。 */
+    private const val LEADING_SILENCE = 8000
 
     fun load(dir: File) {
         try {
@@ -26,7 +28,9 @@ internal object TinyAsr {
     }
 
     fun recognize(samples: FloatArray): String = try {
-        decodeTiny(samples, live = false, batch = true)
+        val padded = FloatArray(LEADING_SILENCE + samples.size)
+        samples.copyInto(padded, LEADING_SILENCE)
+        decodeTiny(padded, live = false, batch = true)
         text.toString().replace("。.", "。").trim()
     } finally {
         text.clear()

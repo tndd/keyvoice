@@ -435,7 +435,7 @@ class KeyboardProbeTest {
             tap("決定")
             Thread.sleep(3000)
             tap("送信")
-            waitFor("panel send") { "資料" in text() }
+            waitFor("panel send") { "資料" in text() && "天気" in text() }
             android.util.Log.i("VoiceTest", "音声パネル " + text())
         } finally {
             com.keyvoice.ai.asr.MicrophoneTestSource.source = null
