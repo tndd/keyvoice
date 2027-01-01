@@ -162,6 +162,26 @@ class ImeControllerTest {
     }
 
     @Test
+    fun conversionCandidatesArePreparedBeforeRewriting() = runTest {
+        val order = mutableListOf<String>()
+        val controller = ImeController(
+            converter = KanaKanjiConverter(TrieDictionary.loadBundled()), scope = this,
+            dictationVariants = { order += "候補"; listOf("別の表記") },
+            rewriteDictation = { order += "整形"; null },
+        )
+        controller.editorBridge = DictationBridge()
+        controller.startDictationSession()
+        controller.onDictationText("一つ目。")
+        controller.finishDictationSession()
+        controller.convertDictationChunk()
+        testScheduler.advanceUntilIdle()
+
+        // 途中で「変換」を押しても、候補を作り直さない。
+        assertEquals(listOf("候補", "整形"), order)
+        assertEquals(listOf("別の表記"), controller.uiState.value.dictationChunk?.variants)
+    }
+
+    @Test
     fun textTypedBetweenChunksIsNotRewritten() = runTest {
         val bridge = DictationBridge()
         val sources = mutableListOf<String>()

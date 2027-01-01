@@ -50,6 +50,8 @@ internal class VoiceInserts(
         rewriteJob?.cancel()
         updateChunk { it.copy(rewrite = DictationRewrite(source)) }
         rewriteJob = scope.launch {
+            // 先に「変換」の候補を作る。整形モデルと同時に動かすと、候補が大きく遅れる。
+            prepareVariants()?.join()
             val result = orNull { rewriteDictation(source) }?.takeIf { it.isNotBlank() && it != source }
             updateChunk { chunk ->
                 if (chunk.rewrite?.source != source) chunk
@@ -87,13 +89,18 @@ internal class VoiceInserts(
         val chunk = _uiState.value.dictationChunk ?: return
         if (chunk.open || chunk.rewrite?.applied == true) return
         updateChunk { it.copy(open = true) }
-        // 選び直すときは、最初に入力した文の候補をそのまま出す。
-        if (chunk.variants != null) return
-        chunkJob?.cancel()
-        chunkJob = scope.launch {
+        prepareVariants()
+    }
+
+    /** 候補がなければ作り始める。選び直すときは、最初に入力した文の候補をそのまま使う。 */
+    private fun prepareVariants(): Job? {
+        val chunk = _uiState.value.dictationChunk ?: return null
+        if (chunk.variants != null) return null
+        chunkJob?.takeIf { it.isActive }?.let { return it }
+        return scope.launch {
             val variants = orNull { dictationVariants(chunk.source) }.orEmpty()
             updateChunk { if (it.source == chunk.source) it.copy(variants = variants) else it }
-        }
+        }.also { chunkJob = it }
     }
 
     fun chooseDictationVariant(text: String) {
@@ -117,7 +124,6 @@ internal class VoiceInserts(
 
     /** 一覧だけを閉じ、差し替えの対象は残す。 */
     fun closeDictationVariants() {
-        if (_uiState.value.dictationChunk?.variants == null) chunkJob?.cancel()
         updateChunk { it.copy(open = false, rewrite = it.rewrite?.copy(open = false)) }
     }
 

@@ -358,6 +358,17 @@ class KeyboardProbeTest {
         runBlocking { app.settingsRepository.update { it.copy(clipMinutes = 60, toolbar = ToolbarItem.entries) } }
     }
 
+    /** 変換候補の作成を待つ。端末が重いと、整形モデルと重なる間は数秒以上かかる。 */
+    private fun awaitVariants() {
+        val start = SystemClock.uptimeMillis()
+        while (find("タップで差し替え（確率の高い順）") == null && find("別の候補はありません") == null) {
+            check(SystemClock.uptimeMillis() < start + 60_000) { "変換候補が出ない" }
+            Thread.sleep(200)
+            if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
+        }
+        android.util.Log.i("VoiceTest", "変換候補まで ${SystemClock.uptimeMillis() - start}ms")
+    }
+
     /** 候補一覧の先頭の行。語だけを直す行は除く。 */
     private fun firstVariant(): Rect = panelRow("タップで差し替え（確率の高い順）") { !it.startsWith("この語だけ直す") }
 
@@ -433,6 +444,7 @@ class KeyboardProbeTest {
             Thread.sleep(1500)
             val dictated = text()
             tap("変換")
+            awaitVariants()
             touch(firstVariant())
             waitFor("variant applied") { text() != dictated }
             val replaced = text()
@@ -509,12 +521,7 @@ class KeyboardProbeTest {
             check(dictated.startsWith("か") && "会議" in dictated && "天気" in dictated) { dictated }
             // 直前の区切りを「変換」で作り直せる。一覧を閉じても本文は変わらない。
             tap("変換")
-            val generated = SystemClock.uptimeMillis() + 60_000
-            while (find("タップで差し替え（確率の高い順）") == null && find("別の候補はありません") == null) {
-                check(SystemClock.uptimeMillis() < generated) { "変換候補が出ない" }
-                Thread.sleep(200)
-                if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
-            }
+            awaitVariants()
             shot("variants.png")
             tap("変換候補を閉じる")
             check(text() == dictated) { "候補を閉じたら本文が変わった: ${text()}" }
