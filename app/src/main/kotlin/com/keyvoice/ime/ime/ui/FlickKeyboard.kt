@@ -1,5 +1,12 @@
 package com.keyvoice.ime.ime.ui
 
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -17,7 +24,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Backspace
-import androidx.compose.material.icons.automirrored.rounded.KeyboardReturn
 import androidx.compose.material.icons.rounded.ArrowLeft
 import androidx.compose.material.icons.rounded.ArrowRight
 import androidx.compose.material.icons.rounded.SpaceBar
@@ -335,12 +341,7 @@ fun FlickKeyboard(
                             fontWeight = FontWeight.Bold,
                         )
                     } else {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.KeyboardReturn,
-                            contentDescription = "改行",
-                            tint = colors.onPrimaryAccent,
-                            modifier = Modifier.size(21.dp),
-                        )
+                        EnterKeyIcon(Modifier.size(21.dp))
                     }
                 }
             }
@@ -425,6 +426,15 @@ private fun FlickKeyButton(
 
     Box(
         modifier = modifier
+            // 読み上げでは、フリックの文字を追加の操作として選べるようにする。
+            .clearAndSetSemantics {
+                role = Role.Button
+                contentDescription = spec.center.toString()
+                onClick { currentOnCommit(spec.center); true }
+                customActions = listOfNotNull(spec.left, spec.up, spec.right, spec.down).map { ch ->
+                    CustomAccessibilityAction(ch.toString()) { currentOnCommit(ch); true }
+                }
+            }
             .onGloballyPositioned { coords ->
                 val topLeft = coords.positionInRoot()
                 keyTopLeftRoot = topLeft

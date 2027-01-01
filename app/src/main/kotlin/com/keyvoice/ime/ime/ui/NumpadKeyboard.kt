@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Backspace
-import androidx.compose.material.icons.automirrored.rounded.KeyboardReturn
 import androidx.compose.material.icons.rounded.ArrowLeft
 import androidx.compose.material.icons.rounded.ArrowRight
 import androidx.compose.material.icons.rounded.SpaceBar
@@ -193,12 +192,7 @@ fun NumpadKeyboard(
                         pressedBackground = colors.primaryAccent.copy(alpha = 0.85f),
                         onClick = onEnter,
                     ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.KeyboardReturn,
-                            contentDescription = "改行",
-                            tint = colors.onPrimaryAccent,
-                            modifier = Modifier.size(21.dp),
-                        )
+                        EnterKeyIcon(Modifier.size(21.dp))
                     }
                 }
             }

@@ -1,5 +1,12 @@
 package com.keyvoice.ime.ime.ui
 
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -21,7 +28,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Backspace
-import androidx.compose.material.icons.automirrored.rounded.KeyboardReturn
 import androidx.compose.material.icons.rounded.KeyboardCapslock
 import com.keyvoice.ime.ui.KeyVoiceIcons
 import androidx.compose.material3.Icon
@@ -59,6 +65,10 @@ import kotlin.math.roundToInt
 private val qwertyRow1 = listOf('q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p')
 internal val qwertyHints = "qwertyuiopasdfghjklzxcvbnm"
     .zip("1234567890@#¥%&-+()*/:;!?_").toMap()
+
+/** 上フリックで入る文字。ローマ字配列の「-」は長音になる。 */
+internal fun qwertyHint(ch: Char, layout: KeyboardLayoutMode): Char =
+    qwertyHints.getValue(ch).let { if (it == '-' && layout == KeyboardLayoutMode.QWERTY_JP) 'ー' else it }
 
 internal fun isUpFlick(dx: Float, dy: Float, threshold: Float): Boolean =
     dy <= -threshold && kotlin.math.abs(dx) < -dy * 0.75f
@@ -118,6 +128,11 @@ fun QwertyKeyboard(
     val currentAlphaRootOffset by rememberUpdatedState(alphaAreaRootOffset)
     val currentOnQwertyChar by rememberUpdatedState(onQwertyChar)
     val currentOnDirectText by rememberUpdatedState(onDirectText)
+    val currentLayout by rememberUpdatedState(layoutMode)
+    // 長音は読みの一部なので、ローマ字の「-」として渡す。
+    fun enterHint(hint: Char) {
+        if (hint == 'ー') currentOnQwertyChar('-') else currentOnDirectText(hint.toString())
+    }
     val currentOnEnglishSwipe by rememberUpdatedState(onEnglishSwipe)
     val currentShiftActive by rememberUpdatedState(shiftActive)
 
@@ -142,7 +157,7 @@ fun QwertyKeyboard(
                         down.consume()
                         val center = rects.getValue(ch).center
                         val label = if (currentShiftActive) ch.uppercaseChar() else ch
-                        val hint = qwertyHints.getValue(ch)
+                        val hint = qwertyHint(ch, currentLayout)
                         activeSwipeKey = ch
                         keyPopPreview = KeyPopPreview(label.toString(), center)
                         val path = mutableListOf(down.position)
@@ -175,7 +190,7 @@ fun QwertyKeyboard(
                                             path.map { SwipePoint(it.x, it.y) },
                                             rects.mapValues { SwipePoint(it.value.center.x, it.value.center.y) },
                                         )
-                                        up -> currentOnDirectText(hint.toString())
+                                        up -> enterHint(hint)
                                         else -> currentOnQwertyChar(ch)
                                     }
                                     break
@@ -200,6 +215,9 @@ fun QwertyKeyboard(
                     shiftActive = shiftActive && layoutMode == KeyboardLayoutMode.QWERTY_EN,
                     activeSwipeKey = activeSwipeKey,
                     onMeasureKeyRoot = { ch, rect -> keyRectsInRoot[ch] = rect },
+                    layoutMode = layoutMode,
+                    onPress = { currentOnQwertyChar(it) },
+                    onHint = ::enterHint,
                     centerSlot = null,
                 )
 
@@ -211,6 +229,9 @@ fun QwertyKeyboard(
                     shiftActive = shiftActive && layoutMode == KeyboardLayoutMode.QWERTY_EN,
                     activeSwipeKey = activeSwipeKey,
                     onMeasureKeyRoot = { ch, rect -> keyRectsInRoot[ch] = rect },
+                    layoutMode = layoutMode,
+                    onPress = { currentOnQwertyChar(it) },
+                    onHint = ::enterHint,
                     centerSlot = if (splitMode) {
                         {
                             ActionKeyBox(
@@ -268,7 +289,9 @@ fun QwertyKeyboard(
                         }
                         CharKeyBox(
                             label = label,
-                            hint = qwertyHints[ch],
+                            hint = qwertyHint(ch, layoutMode),
+                            onPress = { currentOnQwertyChar(ch) },
+                            onHint = ::enterHint,
                             forcePressed = activeSwipeKey == ch,
                             onMeasureKeyRoot = { keyRectsInRoot[ch] = it },
                             modifier = Modifier
@@ -398,7 +421,7 @@ fun QwertyKeyboard(
 
             ActionKeyBox(
                 modifier = Modifier
-                    .weight(3.0f)
+                    .weight(if (layoutMode == KeyboardLayoutMode.QWERTY_JP) 2.2f else 3.0f)
                     .fillMaxHeight(),
                 shape = RoundedCornerShape(9.dp),
                 background = if (hasComposing) colors.primaryContainer else colors.keyBackground,
@@ -417,6 +440,16 @@ fun QwertyKeyboard(
                     fontSize = 12.sp,
                     fontWeight = if (hasComposing) FontWeight.Bold else FontWeight.Medium,
                 )
+            }
+
+            if (layoutMode == KeyboardLayoutMode.QWERTY_JP) ActionKeyBox(
+                modifier = Modifier
+                    .weight(0.9f)
+                    .fillMaxHeight(),
+                shape = RoundedCornerShape(9.dp),
+                onClick = { onDirectText("、") },
+            ) {
+                Text("、", color = colors.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.Medium)
             }
 
             ActionKeyBox(
@@ -467,12 +500,7 @@ fun QwertyKeyboard(
                         fontWeight = FontWeight.Bold,
                     )
                 } else {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.KeyboardReturn,
-                        contentDescription = "改行",
-                        tint = colors.onPrimaryAccent,
-                        modifier = Modifier.size(20.dp),
-                    )
+                    EnterKeyIcon(Modifier.size(20.dp))
                 }
             }
         }
@@ -487,6 +515,9 @@ private fun QwertyKeyRow(
     shiftActive: Boolean,
     activeSwipeKey: Char?,
     onMeasureKeyRoot: (Char, Rect) -> Unit,
+    layoutMode: KeyboardLayoutMode,
+    onPress: (Char) -> Unit,
+    onHint: (Char) -> Unit,
     centerSlot: (@Composable () -> Unit)?,
 ) {
     Row(
@@ -504,10 +535,12 @@ private fun QwertyKeyRow(
                 }
             }
             val label = if (shiftActive) ch.uppercaseChar().toString() else ch.toString()
-            val hint = qwertyHints[ch]
+            val hint = qwertyHint(ch, layoutMode)
             CharKeyBox(
                 label = label,
                 hint = hint,
+                onPress = { onPress(ch) },
+                onHint = onHint,
                 forcePressed = activeSwipeKey == ch,
                 onMeasureKeyRoot = { onMeasureKeyRoot(ch, it) },
                 modifier = Modifier
@@ -521,7 +554,9 @@ private fun QwertyKeyRow(
 @Composable
 private fun CharKeyBox(
     label: String,
-    hint: Char?,
+    hint: Char,
+    onPress: () -> Unit,
+    onHint: (Char) -> Unit,
     forcePressed: Boolean,
     onMeasureKeyRoot: (Rect) -> Unit,
     modifier: Modifier = Modifier,
@@ -532,6 +567,12 @@ private fun CharKeyBox(
 
     Box(
         modifier = modifier
+            .clearAndSetSemantics {
+                role = Role.Button
+                contentDescription = label
+                onClick { onPress(); true }
+                customActions = listOf(CustomAccessibilityAction(hint.toString()) { onHint(hint); true })
+            }
             .onGloballyPositioned { coords ->
                 val topLeft = coords.positionInRoot()
                 val rect = Rect(
@@ -546,16 +587,14 @@ private fun CharKeyBox(
             .background(if (pressed) colors.keyPressed else colors.keyBackground),
         contentAlignment = Alignment.Center,
     ) {
-        if (hint != null) {
-            Text(
-                text = hint.toString(),
-                color = colors.hintText,
-                fontSize = 9.sp,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 2.dp, end = 3.dp),
-            )
-        }
+        Text(
+            text = hint.toString(),
+            color = colors.hintText,
+            fontSize = 9.sp,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = 2.dp, end = 3.dp),
+        )
         Text(
             text = label,
             color = if (pressed) colors.primaryAccent else colors.textPrimary,

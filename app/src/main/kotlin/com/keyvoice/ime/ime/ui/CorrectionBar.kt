@@ -20,7 +20,13 @@ import com.keyvoice.ime.ime.CorrectionSession
 import com.keyvoice.ime.ime.VoiceAction
 
 @Composable
-internal fun CorrectionBar(edits: CorrectionSession, undo: () -> Unit = {}, redo: () -> Unit = {}) {
+internal fun CorrectionBar(
+    edits: CorrectionSession,
+    undo: () -> Unit = {},
+    redo: () -> Unit = {},
+    /** 直前の音声入力の全文を整形・復元する操作。 */
+    polish: Pair<String, () -> Unit>? = null,
+) {
     val s = edits.state ?: return
     val parts = rememberLazyListState()
     val options = rememberLazyListState()
@@ -47,6 +53,7 @@ internal fun CorrectionBar(edits: CorrectionSession, undo: () -> Unit = {}, redo
                 } }
                 item { EditItem("話し直す") { edits.start(VoiceAction.REPLACE) } }
             } else if (s.message.isEmpty() && !s.busy) item { Text("語をタップして修正", color = KeyVoiceColors.textPrimary, fontSize = 12.sp) }
+            if (polish != null) item { EditItem(polish.first, click = polish.second) }
             item { EditItem("AI候補") { edits.propose() } }
             item { EditItem("音声指示") { edits.start(VoiceAction.COMMAND) } }
         }
