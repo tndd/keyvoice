@@ -280,7 +280,6 @@ class SherpaOnnxAsrEngine(
         audio: ReceiveChannel<FloatArray>,
         silenceLimitSeconds: Int,
         onSilenceLimit: () -> Unit,
-        onLoaded: () -> Unit,
         onText: suspend (String) -> Unit,
     ) = withContext(Dispatchers.Default) {
         require(model != ModelId.NEMOTRON)
@@ -297,7 +296,6 @@ class SherpaOnnxAsrEngine(
                 sampleRate = 16000, numThreads = 1,
             ))
             try {
-                onLoaded()
                 var silent = 0
                 var limited = false
                 suspend fun drain() {

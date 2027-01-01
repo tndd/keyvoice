@@ -7,13 +7,14 @@ import androidx.core.content.ContextCompat
 import com.keyvoice.ai.model.ModelId
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
@@ -33,7 +34,7 @@ class ContinuousDictation(
     private var recording: AtomicBoolean? = null
     val isActive get() = recording?.get() == false
 
-    fun start(model: ModelId) {
+    fun start(selectModel: suspend () -> ModelId?) {
         if (isActive) return
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             onMessage("KeyVoice アプリからマイクを許可してください。")
@@ -41,43 +42,40 @@ class ContinuousDictation(
         }
         val stop = AtomicBoolean(false)
         recording = stop
-        onActive(true)
         val previous = job
         job = scope.launch {
             try {
-                // 直前の区切りを入力し終えてから次を始め、順序を保つ。
-                previous?.join()
-                run(model, stop)
+                captureDictation(stop, onStarted = {
+                    scope.launch { if (recording === stop && !stop.get()) onActive(true) }
+                }) { chunks ->
+                    // 録音を続けながら直前の認識を待ち、入力順を保つ。
+                    previous?.join()
+                    val model = checkNotNull(selectModel()) {
+                        "モデル管理から TinyASR などの音声認識モデルを導入してください"
+                    }
+                    recognize(model, chunks, stop)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 onMessage(e.message ?: "音声認識に失敗しました")
             } finally {
                 stop.set(true)
-                if (recording === stop) onActive(false)
-                onFinished()
+                if (recording === stop) {
+                    onActive(false)
+                    onFinished()
+                }
             }
         }
     }
 
-    private suspend fun run(model: ModelId, stop: AtomicBoolean) = coroutineScope {
-        val chunks = Channel<FloatArray>(Channel.UNLIMITED)
-        val loaded = CompletableDeferred<Unit>()
-        launch(Dispatchers.IO) {
-            loaded.await()
-            try {
-                readMicrophone(stop, Long.MAX_VALUE) { chunks.send(it) }
-            } finally {
-                chunks.close()
-            }
-        }
+    private suspend fun recognize(model: ModelId, chunks: ReceiveChannel<FloatArray>, stop: AtomicBoolean) {
         engine.recognizeUtterances(
             model, chunks, SILENCE_LIMIT_SECONDS,
             onSilenceLimit = {
                 stop.set(true)
                 scope.launch { onMessage("無音が続いたため音声入力を終了しました") }
             },
-            onLoaded = { loaded.complete(Unit) },
         ) { text ->
             withContext(Dispatchers.Main.immediate) {
                 ensureActive()
@@ -97,7 +95,8 @@ class ContinuousDictation(
     fun cancel() {
         val wasActive = isActive
         recording?.set(true)
-        job?.cancel()
+        // 再開直後は前の認識がまだ走っている。入力欄を離れる際は両方とも破棄する。
+        scope.coroutineContext.cancelChildren()
         if (wasActive) onActive(false)
     }
 
@@ -108,5 +107,29 @@ class ContinuousDictation(
 
     private companion object {
         const val SILENCE_LIMIT_SECONDS = 60
+    }
+}
+
+/** モデル準備中も冒頭から保存する。512サンプル単位で最大60秒分（約3.84 MB）。 */
+internal suspend fun captureDictation(
+    stop: AtomicBoolean,
+    onStarted: () -> Unit,
+    recognize: suspend (ReceiveChannel<FloatArray>) -> Unit,
+) = coroutineScope {
+    val chunks = Channel<FloatArray>(16000 * 60 / 512)
+    val recorder = launch(Dispatchers.IO) {
+        try {
+            readMicrophone(stop, Long.MAX_VALUE, onStarted) {
+                ensureActive()
+                check(chunks.trySend(it).isSuccess) { "音声認識が追いつかないため録音を停止しました" }
+            }
+        } finally {
+            chunks.close()
+        }
+    }
+    try {
+        recognize(chunks)
+    } finally {
+        recorder.cancel()
     }
 }
