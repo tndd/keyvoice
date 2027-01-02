@@ -93,6 +93,7 @@ fun KeyVoiceImeRoot(
     onEnter: () -> Unit,
     onShift: () -> Unit,
     onSelectCandidate: (Candidate) -> Unit,
+    onDeleteCandidate: (Candidate) -> Unit = {},
     onSelectReconvertCandidate: (Candidate) -> Unit,
     onTriggerSelectionLlmReconvert: () -> Unit,
     onUndoSelectionReconvert: () -> Unit,
@@ -150,7 +151,12 @@ fun KeyVoiceImeRoot(
             mutableStateOf(expandable && listing)
         }
         val chunkPanelOpen = state.dictationChunk?.isPanelOpen == true
+        // 長押しした候補。打ち進めるか、直す所が変わったら取りやめる。
+        var deleting by remember(state.inputSession, state.composingKana, state.tapped, state.dictationChunk?.text,
+            state.dictationChunk?.phrase?.start, state.selectionReconvert?.selectedText) { mutableStateOf<Candidate?>(null) }
+        val hold: (Candidate) -> Unit = { if (it.isDeletable) deleting = it }
         val closePanel: (() -> Unit)? = when {
+            deleting != null -> ({ deleting = null })
             showQuickMenu -> ({ showQuickMenu = false })
             showClips -> ({ showClips = false })
             showEmoji -> ({ showEmoji = false })
@@ -213,7 +219,9 @@ fun KeyVoiceImeRoot(
                     val selectionReconvert = state.selectionReconvert
                     val showSelectionStrip = !showCandidateStrip && selectionReconvert?.isVisible == true
 
+                    val target = deleting
                     when {
+                        target != null -> DeleteCandidateStrip(target.text, { deleting = null; onDeleteCandidate(target) }, { deleting = null })
                         showHeightAdjustBar -> {
                             ImeHeightAdjustStrip(
                                 currentPercent = activeHeightPercent,
@@ -247,6 +255,7 @@ fun KeyVoiceImeRoot(
                                 expanded = expanded,
                                 onToggle = { expanded = !expanded },
                                 onSelectCandidate = select,
+                                onHold = hold,
                                 onRevertLiveToHiragana = onRevertLiveToHiragana,
                             )
                         }
@@ -254,6 +263,7 @@ fun KeyVoiceImeRoot(
                             SelectionReconvertStrip(
                                 reconvert = selectionReconvert,
                                 onSelectCandidate = onSelectReconvertCandidate,
+                                onHold = hold,
                                 onTriggerLlm = onTriggerSelectionLlmReconvert,
                                 onUndo = onUndoSelectionReconvert,
                                 onDismiss = onDismissSelectionReconvert,
@@ -266,6 +276,7 @@ fun KeyVoiceImeRoot(
                                 dictating = state.isDictating,
                                 onConvert = onConvertDictation,
                                 onChoosePhrase = onChoosePhrase,
+                                onHold = hold,
                                 onCloseVariants = onCloseDictationVariants,
                                 onOpenRewrite = onOpenRewrite,
                                 onToggleDictation = onToggleDictation,
@@ -360,7 +371,7 @@ fun KeyVoiceImeRoot(
                         val panel = Modifier.matchParentSize().background(colors.surfaceBar)
                         // 記号・絵文字の一覧は格子に並べ、言葉の候補は長さに合わせて折り返す。
                         if (!listing) {
-                            CandidateFlow(shown, state.selectedCandidateIndex, select, panel)
+                            CandidateFlow(shown, state.selectedCandidateIndex, select, panel, hold)
                         } else {
                             LazyVerticalGrid(
                                 columns = GridCells.Adaptive(56.dp),
@@ -420,6 +431,7 @@ fun KeyVoiceImeRoot(
                             chunk = chunk,
                             onChoose = onChooseDictation,
                             onChoosePhrase = onChoosePhrase,
+                            onHold = hold,
                             modifier = Modifier.matchParentSize().zIndex(1f),
                         )
                     }
@@ -440,7 +452,7 @@ fun KeyVoiceImeRoot(
                         Row(Modifier.fillMaxWidth()) {
                             val side: @Composable RowScope.() -> Unit = {
                                 LandscapeSidePanel(state, keysHeight, topStrip, onSelectCandidate, onRevertLiveToHiragana,
-                                    Modifier.weight(1f))
+                                    Modifier.weight(1f), hold)
                             }
                             if (!state.landscapeKeysLeft) side()
                             keyboard(Modifier.width(minOf(COMPACT_KEYS_WIDTH_DP, configuration.screenWidthDp * 3 / 5).dp))

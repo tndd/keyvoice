@@ -435,6 +435,10 @@ class KeyVoiceImeService :
                             edits.clear()
                             controller.onSelectCandidate(cand)
                         },
+                        onDeleteCandidate = { cand ->
+                            performHaptic()
+                            controller.deleteCandidate(cand)
+                        },
                         onSelectReconvertCandidate = { cand ->
                             performHaptic()
                             edits.clear()

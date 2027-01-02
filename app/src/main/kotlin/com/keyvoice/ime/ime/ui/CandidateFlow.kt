@@ -1,6 +1,7 @@
 package com.keyvoice.ime.ime.ui
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -25,12 +26,14 @@ import com.keyvoice.converter.Candidate
  * 展開した言葉の候補。文字の長さに合わせた幅で左から詰め、行の余りは均等に配って端まで広げる。
  * [shown] は (候補一覧での位置, 候補)。
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun CandidateFlow(
     shown: List<Pair<Int, Candidate>>,
     selectedIndex: Int,
     onSelect: (Candidate) -> Unit,
     modifier: Modifier = Modifier,
+    onHold: (Candidate) -> Unit = {},
 ) {
     val colors = KeyVoiceColors
     // 候補が入れ替わったら先頭へ戻す。
@@ -46,7 +49,7 @@ internal fun CandidateFlow(
                                 drawLine(colors.divider, Offset(size.width, size.height * 0.25f),
                                     Offset(size.width, size.height * 0.75f), 1.dp.toPx())
                             }
-                            .clickable { onSelect(candidate) }
+                            .combinedClickable(onLongClick = { onHold(candidate) }) { onSelect(candidate) }
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                         contentAlignment = Alignment.Center,
                     ) {

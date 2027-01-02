@@ -16,6 +16,7 @@ import com.keyvoice.converter.KanaUtils
 internal fun PersonalWords() {
     val app = LocalContext.current.applicationContext as KeyVoiceApp
     val words by app.personalWords.collectAsState()
+    val hidden by app.hiddenWords.collectAsState()
     var open by remember { mutableStateOf(false) }
     TextButton(onClick = { open = true }) { Text("音声・打鍵の個人辞書（${words.size}件）") }
     if (!open) return
@@ -44,6 +45,15 @@ internal fun PersonalWords() {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("$r → $s", Modifier.weight(1f))
                         TextButton(onClick = { app.updateWord(r, s, true) }) { Text("削除") }
+                    }
+                }
+                if (hidden.isNotEmpty()) item {
+                    Text("候補から消した語", Modifier.padding(top = 12.dp), style = MaterialTheme.typography.titleSmall)
+                }
+                items(hidden) { (r, s) ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("$r → $s", Modifier.weight(1f))
+                        TextButton(onClick = { app.restoreWord(r, s) }) { Text("戻す") }
                     }
                 }
             }

@@ -88,13 +88,30 @@ class KeyVoiceApp : Application() {
 
     private val history = MutableStateFlow<List<Triple<String, String, Int>>>(emptyList())
     val personalWords = history.asStateFlow()
+    private val hidden = MutableStateFlow<List<Pair<String, String>>>(emptyList())
+    /** 候補から消した語。 */
+    val hiddenWords = hidden.asStateFlow()
     private val writes = Mutex()
 
     fun persistWords() {
-        history.value = converter.dictionary.exportUserHistory().sortedByDescending { it.third }
+        showWords()
         appScope.launch {
-            writes.withLock { settingsRepository.saveUserHistory(history.value) }
+            writes.withLock {
+                settingsRepository.saveUserHistory(history.value)
+                settingsRepository.saveHiddenWords(hidden.value)
+            }
         }
+    }
+
+    private fun showWords() {
+        history.value = converter.dictionary.exportUserHistory().sortedByDescending { it.third }
+        hidden.value = converter.dictionary.exportHidden().sortedBy { it.first }
+    }
+
+    /** 候補から消した語を、また候補に出す。 */
+    fun restoreWord(reading: String, text: String) {
+        converter.dictionary.unhide(reading, text)
+        persistWords()
     }
 
     fun updateWord(reading: String, text: String, remove: Boolean) {
@@ -104,7 +121,7 @@ class KeyVoiceApp : Application() {
         persistWords()
     }
 
-    internal val japaneseReader by lazy { JapaneseReader() }
+    internal val japaneseReader by lazy { JapaneseReader(converter::dictionary) }
     private val guesses by lazy {
         SpeechGuesses(llmEngine, japaneseReader, SimilarWords(converter.dictionary::allEntries), converter.dictionary::exportUserHistory)
     }
@@ -387,10 +404,12 @@ class KeyVoiceApp : Application() {
         // バックグラウンドで辞書とユーザー学習履歴を事前ウォームアップ
         appScope.launch {
             val history = settingsRepository.loadUserHistory()
+            val hiddenWords = settingsRepository.loadHiddenWords()
             val dict = converter.dictionary
             withContext(Dispatchers.Main) {
                 dict.importUserHistory(history)
-                this@KeyVoiceApp.history.value = dict.exportUserHistory().sortedByDescending { it.third }
+                dict.importHidden(hiddenWords)
+                showWords()
             }
         }
     }

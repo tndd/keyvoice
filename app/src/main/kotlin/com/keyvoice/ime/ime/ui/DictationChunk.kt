@@ -1,10 +1,14 @@
 package com.keyvoice.ime.ime.ui
 
+import com.keyvoice.converter.Candidate
+import com.keyvoice.converter.CandidateSource
 import com.keyvoice.converter.CandidateText
 import androidx.compose.runtime.remember
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,6 +44,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.keyvoice.ime.ime.DictationChunk
+import com.keyvoice.ime.ime.DictationPhrase
 import com.keyvoice.ime.ime.DictationRewrite
 import com.keyvoice.ime.ui.KeyVoiceIcons
 
@@ -54,6 +59,7 @@ internal fun DictationChunkStrip(
     onVoiceCommand: () -> Unit,
     onChoosePhrase: (String) -> Unit = {},
     onCloseVariants: () -> Unit = {},
+    onHold: (Candidate) -> Unit = {},
 ) {
     val colors = KeyVoiceColors
     Row(Modifier.fillMaxWidth().height(42.dp).background(colors.surfaceBar).padding(horizontal = 8.dp),
@@ -63,7 +69,9 @@ internal fun DictationChunkStrip(
         LaunchedEffect(chunk.phrase?.start, options.firstOrNull()) { list.scrollToItem(0) }
         LazyRow(Modifier.weight(1f), state = list, verticalAlignment = Alignment.CenterVertically) {
             // 先頭は今の表記。
-            items(options) { StripButton(it, strong = it == options.first()) { onChoosePhrase(it) } }
+            items(options) { option ->
+                StripButton(option, strong = option == options.first(), { chunk.phrase?.let { onHold(it.candidate(option)) } }) { onChoosePhrase(option) }
+            }
         }
         chunk.rewrite?.let {
             if (it.awaitingTap) StripButton("整形", strong = false, onClick = onOpenRewrite)
@@ -75,11 +83,14 @@ internal fun DictationChunkStrip(
     }
 }
 
+private fun DictationPhrase.candidate(text: String) = Candidate(text, reading, 0, CandidateSource.CONVENTIONAL)
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun StripButton(label: String, strong: Boolean = true, onClick: () -> Unit) {
+internal fun StripButton(label: String, strong: Boolean = true, onHold: (() -> Unit)? = null, onClick: () -> Unit) {
     val colors = KeyVoiceColors
     Box(Modifier.padding(horizontal = 3.dp).clip(RoundedCornerShape(14.dp)).background(if (strong) colors.primaryContainer else colors.actionKey)
-        .clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 7.dp)) {
+        .combinedClickable(onLongClick = onHold, onClick = onClick).padding(horizontal = 12.dp, vertical = 7.dp)) {
         Text(label, color = if (strong) colors.primaryAccent else colors.textPrimary, fontSize = 14.sp,
             fontWeight = if (strong) FontWeight.Bold else FontWeight.Normal, maxLines = 1)
     }
@@ -92,6 +103,7 @@ internal fun DictationVariantsPanel(
     onChoose: (String) -> Unit,
     modifier: Modifier = Modifier,
     onChoosePhrase: (String) -> Unit = {},
+    onHold: (Candidate) -> Unit = {},
 ) {
     val colors = KeyVoiceColors
     val variants = chunk.variants
@@ -106,7 +118,9 @@ internal fun DictationVariantsPanel(
             if (words.isNotEmpty() || chunk.suspects.isNotEmpty()) item { SectionHeader("語") }
             if (words.isNotEmpty()) item {
                 FlowRow(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    words.forEach { StripButton(it, strong = it == words.first()) { onChoosePhrase(it) } }
+                    words.forEach { word ->
+                        StripButton(word, strong = word == words.first(), { chunk.phrase?.let { onHold(it.candidate(word)) } }) { onChoosePhrase(word) }
+                    }
                 }
             }
             // 気になる箇所は、そこだけを直せるようにする。

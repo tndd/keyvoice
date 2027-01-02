@@ -68,13 +68,18 @@ class KanaKanjiConverter(
         ranked += predictions(reading, floor, ranked.minOfOrNull { it.score })
         if (request.enableFuzzy) ranked += typoCandidates(reading, request.rawRomaji, floor)
         // 読み全体を学習した候補を最優先にし、よく選ぶ順に並べる。
-        val sorted = ranked
+        val sorted = visible(reading, ranked)
             .sortedWith(compareByDescending<Candidate> { if (it.reading == reading) dictionary.userBoost(reading, it.text) else 0 }.thenBy { it.score })
             .distinctBy { it.text }
         val numbered = withArabicNumbers(sorted, paths, reading)
         val listed = (numbered + literals(reading, request.rawRomaji)).distinctBy { it.text }
         return withSymbols(withKanaForms(listed, reading, request.rawRomaji, request.maxCandidates), reading)
     }
+
+    /** [reading] を打ったときの [candidates] から、消した候補を除く。 */
+    fun visible(reading: String, candidates: List<Candidate>): List<Candidate> =
+        if (!dictionary.hasHidden) candidates
+        else candidates.filterNot { dictionary.isHidden(reading, it.text) || dictionary.isHidden(it.reading, it.text) }
 
     /** 読み全体が1語の候補。N-best に入りきらない同音語を補う。 */
     private fun wholeWords(reading: String): List<Candidate> =
@@ -177,7 +182,7 @@ class KanaKanjiConverter(
         llmCandidates: List<Candidate>,
     ): List<Candidate> {
         val known = baseCandidates.mapTo(mutableSetOf()) { it.text }
-        val extra = llmCandidates.filter { it.text.isNotBlank() && known.add(it.text) }
+        val extra = llmCandidates.filter { it.text.isNotBlank() && !dictionary.isHidden(it.reading, it.text) && known.add(it.text) }
         return baseCandidates.take(CONVENTIONAL_BEFORE_LLM) + extra + baseCandidates.drop(CONVENTIONAL_BEFORE_LLM)
     }
 

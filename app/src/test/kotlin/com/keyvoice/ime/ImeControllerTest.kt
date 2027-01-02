@@ -1381,4 +1381,27 @@ class ImeControllerTest {
         assertEquals(listOf("会社に", "行きました"), parts.map { it.text })
         assertEquals(listOf("かいしゃに", "いきました"), parts.map { it.reading })
     }
+
+    @Test fun `a held candidate is deleted from learning and the dictionary`() = runTest {
+        val converter = KanaKanjiConverter(TrieDictionary.loadBundled())
+        converter.learnSelection("ごへんかん", "ご変換")
+        var saved = 0
+        val c = ImeController(converter, this, onPersistHistory = { saved++ })
+        c.editorBridge = FakeBridge()
+        "ごへんかん".forEach(c::onFlickChar)
+        testScheduler.advanceUntilIdle()
+        val wrong = c.uiState.value.candidates.first()
+        assertEquals("ご変換", wrong.text)
+        c.deleteCandidate(wrong)
+        testScheduler.advanceUntilIdle()
+        assertEquals("誤変換", c.uiState.value.candidates.first().text)
+        assertTrue(c.uiState.value.candidates.none { it.text == "ご変換" })
+        assertTrue(converter.dictionary.exportUserHistory().isEmpty())
+        assertEquals(1, saved)
+        // かなの候補は消せない。
+        val kana = c.uiState.value.candidates.first { it.text == "ごへんかん" }
+        c.deleteCandidate(kana)
+        assertTrue(c.uiState.value.candidates.any { it.text == "ごへんかん" })
+        assertEquals("ごへんかん", c.uiState.value.composingKana)
+    }
 }

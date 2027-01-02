@@ -35,6 +35,11 @@ data class Candidate(
     val matchedReading: String? = null,
     val segments: List<Pair<String, String>> = emptyList(),
 ) {
+    /** 辞書や学習から消せる候補か。読みをかなで書いただけの候補は、いつでも打てるよう残す。 */
+    val isDeletable: Boolean
+        get() = reading.isNotEmpty() && source != CandidateSource.LITERAL && reading != EnglishSwipeDecoder.SWIPE_READING_TAG &&
+            KanaUtils.katakanaToHiragana(text) != KanaUtils.katakanaToHiragana(reading)
+
     val badge: String?
         get() = when (source) {
             CandidateSource.FUZZY_TYPO -> "曖"

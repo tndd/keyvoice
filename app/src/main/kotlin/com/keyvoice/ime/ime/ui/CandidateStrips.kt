@@ -1,8 +1,10 @@
 package com.keyvoice.ime.ime.ui
 
 import com.keyvoice.ime.ui.KeyVoiceIcons
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -32,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.keyvoice.converter.Candidate
@@ -47,6 +50,7 @@ internal fun OnDemandCandidateStrip(
     state: ImeUiState,
     onSelectCandidate: (Candidate) -> Unit,
     onRevertLiveToHiragana: () -> Unit,
+    onHold: (Candidate) -> Unit = {},
 ) {
     val colors = KeyVoiceColors
     val listState = rememberLazyListState()
@@ -112,6 +116,7 @@ internal fun OnDemandCandidateStrip(
                     candidate = candidate,
                     selected = index == state.selectedCandidateIndex &&
                         (state.isCandidateCycling || state.isLiveConversionEnabled || state.tapped != null || !state.hasComposing),
+                    onHold = { onHold(candidate) },
                     onClick = { onSelectCandidate(candidate) },
                 )
             }
@@ -135,6 +140,21 @@ internal fun ExpandButton(expanded: Boolean, onToggle: () -> Unit) {
     }
 }
 
+/** 長押しした候補を消すかを確かめる帯。 */
+@Composable
+internal fun DeleteCandidateStrip(text: String, onDelete: () -> Unit, onCancel: () -> Unit) {
+    val colors = KeyVoiceColors
+    Row(Modifier.fillMaxWidth().height(42.dp).background(colors.surfaceBar).padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text("「$text」", Modifier.weight(1f, fill = false), color = colors.textPrimary, fontSize = 14.sp, maxLines = 1,
+            overflow = TextOverflow.Ellipsis)
+        Text("を消しますか", color = colors.textPrimary, fontSize = 14.sp, maxLines = 1)
+        Spacer(Modifier.width(8.dp))
+        StripButton("消す", onClick = onDelete)
+        StripButton("やめる", strong = false, onClick = onCancel)
+    }
+}
+
 @Composable
 internal fun SelectionReconvertStrip(
     reconvert: SelectionReconvertState,
@@ -143,6 +163,7 @@ internal fun SelectionReconvertStrip(
     onUndo: () -> Unit,
     onDismiss: () -> Unit,
     mic: @Composable () -> Unit,
+    onHold: (Candidate) -> Unit = {},
 ) {
     val colors = KeyVoiceColors
     Row(
@@ -228,6 +249,7 @@ internal fun SelectionReconvertStrip(
                 CandidateChip(
                     candidate = cand,
                     selected = idx == 0,
+                    onHold = { onHold(cand) },
                     onClick = { onSelectCandidate(cand) },
                 )
             }
@@ -236,10 +258,12 @@ internal fun SelectionReconvertStrip(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun CandidateChip(
     candidate: Candidate,
     selected: Boolean,
+    onHold: () -> Unit = {},
     onClick: () -> Unit,
 ) {
     val colors = KeyVoiceColors
@@ -248,7 +272,7 @@ internal fun CandidateChip(
         modifier = Modifier
             .clip(shape)
             .background(if (selected) colors.primaryContainer else Color.Transparent)
-            .clickable(onClick = onClick)
+            .combinedClickable(onLongClick = onHold, onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

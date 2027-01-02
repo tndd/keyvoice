@@ -59,6 +59,7 @@ class SettingsRepository(
         val REPEAT_DELAY_MS = intPreferencesKey("repeatDelayMs")
         val CLIP_MINUTES = intPreferencesKey("clipMinutes")
         val USER_HISTORY = stringPreferencesKey("user_history_tsv")
+        val HIDDEN_WORDS = stringPreferencesKey("hidden_words_tsv")
     }
 
     val settingsFlow: Flow<KeyVoiceSettings> = store.data.combine(currentPanel) { prefs, screen -> readSettings(prefs, screen) }
@@ -181,6 +182,16 @@ class SettingsRepository(
                 null
             }
         }.toList()
+    }
+
+    /** 候補から消した語（読みと表記）。 */
+    suspend fun loadHiddenWords(): List<Pair<String, String>> =
+        store.data.first()[Keys.HIDDEN_WORDS].orEmpty().lineSequence().mapNotNull { line ->
+            line.split('\t').takeIf { it.size == 2 }?.let { it[0] to it[1] }
+        }.toList()
+
+    suspend fun saveHiddenWords(items: List<Pair<String, String>>) {
+        store.edit { it[Keys.HIDDEN_WORDS] = items.joinToString("\n") { (r, s) -> "$r\t$s" } }
     }
 
     suspend fun saveUserHistory(items: List<Triple<String, String, Int>>) {
