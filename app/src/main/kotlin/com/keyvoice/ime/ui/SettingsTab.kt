@@ -174,9 +174,16 @@ fun SettingsTab(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 SwitchRow(
                     title = "誤変換の可能性がある箇所を示す",
-                    subtitle = "連続入力の区切りごとに zenz で同音の別表記を調べます。Parakeet JA を導入すると、聞き直した結果とも比べます",
+                    subtitle = "連続入力の区切りごとに zenz で同音の別表記を調べます",
                     checked = settings.detectSuspects,
                     onCheckedChange = { v -> onUpdate { it.copy(detectSuspects = v) } },
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                SwitchRow(
+                    title = "別のモデルでも聞き直す",
+                    subtitle = "連続入力で聞き違えた語の直し先が増えます。Parakeet JA の導入が必要で、メモリを約1GB使います。空きが少ないときと省メモリ設定では動きません",
+                    checked = settings.secondHearing,
+                    onCheckedChange = { v -> onUpdate { it.copy(secondHearing = v) } },
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 SwitchRow(

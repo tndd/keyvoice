@@ -306,6 +306,7 @@ class ImeControllerTest {
             },
         )
         controller.editorBridge = DictationBridge()
+        controller.applySettings(KeyVoiceSettings(secondHearing = true))
         fun suspects() = controller.uiState.value.dictationChunk?.suspects?.map { it.replacement }
 
         controller.onDictationText("講演で落帯、", "講演で落帯")
@@ -322,6 +323,19 @@ class ImeControllerTest {
         controller.onDictationText("二つ目", "二つ目")
         testScheduler.advanceTimeBy(1500)
         assertEquals(listOf("公演", "落胎"), suspects())
+        testScheduler.advanceUntilIdle()
+
+        // 誤変換の検出とは別に切り替えられる。
+        heard.clear()
+        controller.applySettings(KeyVoiceSettings())
+        controller.onDictationText("三つ目の文")
+        testScheduler.advanceUntilIdle()
+        assertEquals(emptyList<String>(), heard)
+        assertEquals(listOf("公演", "落胎"), suspects())
+        controller.applySettings(KeyVoiceSettings(detectSuspects = false, secondHearing = true))
+        controller.onDictationText("四つ目の文")
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("虐待"), suspects())
         controller.dismissDictationChunk()
         testScheduler.advanceUntilIdle()
     }

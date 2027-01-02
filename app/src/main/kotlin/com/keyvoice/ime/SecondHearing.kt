@@ -47,7 +47,12 @@ internal class SecondHearing(
         latest?.second?.cancel()
         unload?.cancel()
         latest = raw to scope.async {
-            val model = model(used) ?: return@async null
+            val model = model(used)
+            if (model == null) {
+                // 使わなくなったら、読み込み済みの分を持ち続けない。
+                if (engine.isLoaded) engine.release()
+                return@async null
+            }
             try {
                 runCatching { engine.recognizeUtterance(model, samples) }.getOrNull()?.takeIf { it.isNotBlank() }
             } finally {
@@ -67,7 +72,7 @@ internal class SecondHearing(
 
     private suspend fun model(used: ModelId): ModelId? {
         val current = settings()
-        if (!current.detectSuspects || current.memoryPolicy == MemoryPolicy.LOW_MEMORY) return null
+        if (!current.secondHearing || current.memoryPolicy == MemoryPolicy.LOW_MEMORY) return null
         if (used == MODEL || !modelManager.isInstalled(MODEL)) return null
         val memory = ActivityManager.MemoryInfo()
         context.getSystemService(ActivityManager::class.java).getMemoryInfo(memory)
@@ -84,7 +89,7 @@ internal class SecondHearing(
     }
 
     private companion object {
-        /** 公開の録音100件では、TinyASR の誤り率 10.0% が、これとの食い違いを zenz に選ばせて 7.6% になった。 */
+        /** 公開の録音100件では、TinyASR の誤り率 10.0% が、これとの食い違いを zenz に選ばせて 7.1% になった。 */
         val MODEL = ModelId.PARAKEET
         const val REQUIRED_MEMORY = 1_000_000_000L
         const val UNLOAD_MS = 60_000L

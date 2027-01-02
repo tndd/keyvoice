@@ -117,11 +117,13 @@ internal class VoiceInserts(
 
     private fun findSuspects(text: String) {
         suspectJob?.cancel()
-        if (!settings().detectSuspects) return
+        val current = settings()
+        if (!current.detectSuspects && !current.secondHearing) return
         val raw = _uiState.value.dictationChunk?.raw ?: return
         suspectJob = scope.launch {
-            val found = orNull { dictationSuspects(text) }.orEmpty()
+            val found = if (current.detectSuspects) orNull { dictationSuspects(text) }.orEmpty() else emptyList()
             showSuspects(text, found)
+            if (!current.secondHearing) return@launch
             val heard = orNull { heardDifferently(text, raw) }.orEmpty()
             if (heard.isEmpty()) return@launch
             // 音声の裏付けがある聞き直しを優先する。

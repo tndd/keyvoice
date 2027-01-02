@@ -54,6 +54,7 @@ class SettingsRepository(
         val HAPTIC_FEEDBACK = booleanPreferencesKey("haptic_feedback")
         val AUTO_REWRITE = booleanPreferencesKey("auto_rewrite")
         val DETECT_SUSPECTS = booleanPreferencesKey("detect_suspects")
+        val SECOND_HEARING = booleanPreferencesKey("second_hearing")
         val AUTO_COMMA = booleanPreferencesKey("auto_comma")
         val GUIDE_DELAY_MS = intPreferencesKey("guideDelayMs")
         val REPEAT_DELAY_MS = intPreferencesKey("repeatDelayMs")
@@ -117,6 +118,7 @@ class SettingsRepository(
             hapticFeedback = prefs[Keys.HAPTIC_FEEDBACK] ?: true,
             autoRewrite = prefs[Keys.AUTO_REWRITE] ?: false,
             detectSuspects = prefs[Keys.DETECT_SUSPECTS] ?: true,
+            secondHearing = prefs[Keys.SECOND_HEARING] ?: false,
             autoComma = prefs[Keys.AUTO_COMMA] ?: true,
         )
     }
@@ -166,6 +168,7 @@ class SettingsRepository(
             prefs[Keys.HAPTIC_FEEDBACK] = updated.hapticFeedback
             prefs[Keys.AUTO_REWRITE] = updated.autoRewrite
             prefs[Keys.DETECT_SUSPECTS] = updated.detectSuspects
+            prefs[Keys.SECOND_HEARING] = updated.secondHearing
             prefs[Keys.AUTO_COMMA] = updated.autoComma
         }
     }
