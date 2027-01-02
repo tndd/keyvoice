@@ -461,27 +461,33 @@ fun KeyVoiceImeRoot(
                 if (!sideLayout) topStrip()
                 Box(Modifier.fillMaxWidth().clipToBounds()) {
                     if (expanded || slide.value > 0f) {
-                        LazyVerticalGrid(
-                            columns = GridCells.Adaptive(if (listing) 56.dp else 104.dp),
-                            modifier = Modifier.matchParentSize().background(colors.surfaceBar),
-                            contentPadding = PaddingValues(6.dp),
-                        ) {
-                            // 記号・絵文字向けの狭い列では、言葉の候補に複数列を使う。
-                            items(shown.size, span = { position ->
-                                val text = shown[position].second.text
-                                val wide = listing && text.length >= 3 && text !in EmojiCatalog.all
-                                GridItemSpan(if (wide) minOf(2, maxLineSpan) else 1)
-                            }) { position ->
-                                val (index, candidate) = shown[position]
-                                Box(
-                                    Modifier.fillMaxWidth().clickable { select(candidate) }.padding(12.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        candidate.text,
-                                        color = if (index == state.selectedCandidateIndex) colors.primaryAccent else colors.textPrimary,
-                                        fontSize = 16.sp,
-                                    )
+                        val panel = Modifier.matchParentSize().background(colors.surfaceBar)
+                        // 記号・絵文字の一覧は格子に並べ、言葉の候補は長さに合わせて折り返す。
+                        if (!listing) {
+                            CandidateFlow(shown, state.selectedCandidateIndex, select, panel)
+                        } else {
+                            LazyVerticalGrid(
+                                columns = GridCells.Adaptive(56.dp),
+                                modifier = panel,
+                                contentPadding = PaddingValues(6.dp),
+                            ) {
+                                // 記号・絵文字向けの狭い列では、言葉の候補に複数列を使う。
+                                items(shown.size, span = { position ->
+                                    val text = shown[position].second.text
+                                    val wide = text.length >= 3 && text !in EmojiCatalog.all
+                                    GridItemSpan(if (wide) minOf(2, maxLineSpan) else 1)
+                                }) { position ->
+                                    val (index, candidate) = shown[position]
+                                    Box(
+                                        Modifier.fillMaxWidth().clickable { select(candidate) }.padding(12.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            candidate.text,
+                                            color = if (index == state.selectedCandidateIndex) colors.primaryAccent else colors.textPrimary,
+                                            fontSize = 16.sp,
+                                        )
+                                    }
                                 }
                             }
                         }
