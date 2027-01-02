@@ -266,6 +266,7 @@ fun KeyVoiceImeRoot(
                                 chunk = state.dictationChunk,
                                 dictating = state.isDictating,
                                 onConvert = onConvertDictation,
+                                onChoose = onChooseDictation,
                                 onOpenRewrite = onOpenRewrite,
                                 onToggleDictation = onToggleDictation,
                                 onVoiceCommand = onVoiceCommand,

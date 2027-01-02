@@ -55,7 +55,7 @@ class DictationSuspectUiTest {
         compose.setContent {
             MaterialTheme {
                 Column(Modifier.width(344.dp).testTag("dictation")) {
-                    DictationChunkStrip(chunk, false, {}, {}, {}, {}, {})
+                    DictationChunkStrip(chunk, false, {}, {}, {}, {}, {}, {})
                     DictationVariantsPanel(chunk, { chosen = it }, {}, Modifier.height(240.dp))
                 }
             }

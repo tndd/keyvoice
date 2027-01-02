@@ -5,6 +5,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -48,6 +50,7 @@ internal fun DictationChunkStrip(
     chunk: DictationChunk,
     dictating: Boolean,
     onConvert: () -> Unit,
+    onChoose: (String) -> Unit,
     onOpenRewrite: () -> Unit,
     onToggleDictation: () -> Unit,
     onVoiceCommand: () -> Unit,
@@ -56,53 +59,23 @@ internal fun DictationChunkStrip(
     val colors = KeyVoiceColors
     Row(Modifier.fillMaxWidth().height(42.dp).background(colors.surfaceBar), verticalAlignment = Alignment.CenterVertically) {
         ToolbarAction(Icons.Rounded.Close, "音声の区切りを閉じる", onClick = onDismiss)
-        BoxWithConstraints(Modifier.weight(1f).clickable(onClick = onConvert)) {
-            // ボタンの数と画面の幅で入る字数が変わるため、実際の幅から決める。
-            val fit = (maxWidth / with(LocalDensity.current) { PREVIEW_SIZE.toDp() }).toInt()
-            Text(preview(chunk, fit.coerceAtLeast(3), colors.secondaryAccent), color = colors.textPrimary,
-                fontSize = PREVIEW_SIZE, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        // 長い文は帯で読めないため、本文は出さず、直せる語と操作だけを並べる。
+        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+            for (suspect in chunk.suspects) {
+                val word = chunk.text.substring(suspect.start, suspect.end)
+                StripButton("$word → ${suspect.replacement}") {
+                    onChoose(chunk.text.replaceRange(suspect.start, suspect.end, suspect.replacement))
+                }
+            }
+            // 全文を差し替えた後は、直前の区切りだけを作り直せない。
+            if (chunk.rewrite?.applied != true) StripButton("他の候補", onConvert)
+            chunk.rewrite?.let {
+                if (it.awaitingTap) StripButton("整形", onOpenRewrite)
+                else if (it.text == null) Text("整形中…", Modifier.padding(horizontal = 6.dp), color = colors.textSecondary, fontSize = 12.sp)
+                else StripButton("整形案", onOpenRewrite)
+            }
         }
-        chunk.rewrite?.let {
-            if (it.awaitingTap) StripButton("整形", onOpenRewrite)
-            else if (it.text == null) Text("整形中…", Modifier.padding(horizontal = 6.dp), color = colors.textSecondary, fontSize = 12.sp)
-            else StripButton("整形案", onOpenRewrite)
-        }
-        // 全文を差し替えた後は、直前の区切りだけを作り直せない。
-        if (chunk.rewrite?.applied != true) StripButton("変換", onConvert)
         MicButton(dictating, onToggleDictation, onVoiceCommand)
-    }
-}
-
-private val PREVIEW_SIZE = 15.sp
-
-/** 長い区切りは末尾を見せる。気になる箇所があれば、そこが切れないように見せて色を付ける。 */
-private fun preview(chunk: DictationChunk, fit: Int, color: Color): AnnotatedString {
-    val text = chunk.text
-    val suspect = chunk.suspects.firstOrNull()
-    // 省略記号の分を残す。
-    val size = if (text.length <= fit) text.length else (fit - 1).coerceAtLeast(2)
-    val from = when {
-        text.length <= fit -> 0
-        suspect == null -> text.length - size
-        else -> {
-            val lead = (size - 1 - (suspect.end - suspect.start)).coerceIn(0, 3)
-            (suspect.start - lead).coerceIn(0, text.length - size)
-        }
-    }
-    val to = from + size
-    return buildAnnotatedString {
-        if (from > 0) append("…")
-        val offset = length - from
-        append(text.substring(from, to))
-        for (item in chunk.suspects) {
-            val start = maxOf(item.start, from)
-            val end = minOf(item.end, to)
-            if (start < end) addStyle(
-                SpanStyle(color = color, fontWeight = FontWeight.Bold, textDecoration = TextDecoration.Underline),
-                start + offset, end + offset,
-            )
-        }
-        if (to < text.length) append("…")
     }
 }
 
