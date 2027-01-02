@@ -555,7 +555,14 @@ class KeyboardProbeTest {
         }
     }
 
-    /** 事前に files/speech.pcm（16kHz モノラル16bit）を置き、-e dictation true で実行する。モデルを取得する。 */
+    /**
+     * 事前に files/speech.pcm（16kHz モノラル16bit）を置き、-e dictation true で実行する。モデルを取得する。
+     * 録音は無音で区切った2文にし、1文目に「会議」、2文目（最後の区切り）に「天気」「資料」を入れる。
+     * 「元に戻す」で2文目だけが消えることを見るため、「資料」が1文目にあると失敗する。作り方（macOS）:
+     * say -v Kyoko -o speech.aiff "今日の会議の内容を確認します。[[slnc 1800]]明日の天気の資料を確認します。"
+     * afconvert -f WAVE -d LEI16@16000 -c 1 speech.aiff speech.wav
+     * python3 -c "import wave; open('speech.pcm','wb').write(bytes(16000)+wave.open('speech.wav').readframes(10**7)+bytes(48000))"
+     */
     @Test fun continuousDictation() = probe {
         org.junit.Assume.assumeTrue(
             androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("dictation") == "true")
