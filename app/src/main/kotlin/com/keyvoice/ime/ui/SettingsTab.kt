@@ -167,7 +167,7 @@ fun SettingsTab(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 SwitchRow(
                     title = "読点「、」を自動で入れる",
-                    subtitle = "自信がある位置にだけ足して入力します。「他の候補」の原文から、足す前の文に戻せます",
+                    subtitle = "自信がある位置にだけ足して入力します。候補一覧の原文から、足す前の文に戻せます",
                     checked = settings.autoComma,
                     onCheckedChange = { v -> onUpdate { it.copy(autoComma = v) } },
                 )

@@ -80,14 +80,13 @@ internal fun DictationChunkStrip(
                     onChoose(chunk.text.replaceRange(suspect.start, suspect.end, suspect.replacement))
                 }
             }
-            // 全文を差し替えた後は、直前の区切りだけを作り直せない。
-            if (chunk.rewrite?.applied != true) StripButton("他の候補", onClick = onConvert)
             chunk.rewrite?.let {
                 if (it.awaitingTap) StripButton("整形", onClick = onOpenRewrite)
                 else if (it.text == null) Text("整形中…", Modifier.padding(horizontal = 6.dp), color = colors.textSecondary, fontSize = 12.sp)
                 else StripButton("整形案", onClick = onOpenRewrite)
             }
         }
+        // 全文を差し替えた後は、直前の区切りだけを作り直せない。
         if (chunk.rewrite?.applied != true) ExpandButton(chunk.open) { if (chunk.open) onCloseVariants() else onConvert() }
         MicButton(dictating, onToggleDictation, onVoiceCommand)
     }

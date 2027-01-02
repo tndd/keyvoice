@@ -88,7 +88,7 @@ class TestPadProbeTest {
             open()
             key("音声入力")
             await("dictation", 60) { "資料" in text() }
-            await("strip") { shown("他の候補") }; Thread.sleep(1500)
+            await("strip") { find { it.contentDescription?.toString() == "候補を展開" } != null }; Thread.sleep(1500)
             shot("pad-options.png")
             val before = text()
             tapChar(0); await("phrase") { shown("文節の候補を閉じる") || find { it.contentDescription?.toString() == "文節の候補を閉じる" } != null }

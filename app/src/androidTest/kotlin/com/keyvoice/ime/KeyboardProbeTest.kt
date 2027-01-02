@@ -611,7 +611,7 @@ class KeyboardProbeTest {
             tap("音声入力を終了")
             Thread.sleep(1500)
             val dictated = text()
-            tap("他の候補")
+            tap("候補を展開")
             awaitVariants()
             touch(firstVariant())
             waitFor("variant applied") { text() != dictated }
@@ -695,17 +695,17 @@ class KeyboardProbeTest {
             android.util.Log.i("VoiceTest", "連続入力 $dictated")
             check(dictated.startsWith("か") && "会議" in dictated && "天気" in dictated) { dictated }
             // 直前の区切りを「変換」で作り直せる。一覧を閉じても本文は変わらない。
-            tap("他の候補")
+            tap("候補を展開")
             awaitVariants()
             shot("variants.png")
             tap("変換候補を閉じる")
             check(text() == dictated) { "候補を閉じたら本文が変わった: ${text()}" }
             // 候補を選ぶと本文が変わる。開き直して入力した文を選ぶと戻る。
-            tap("他の候補")
+            tap("候補を展開")
             touch(firstVariant())
             waitFor("variant applied") { text() != dictated }
             android.util.Log.i("VoiceTest", "差し替え ${text()}")
-            tap("他の候補")
+            tap("候補を展開")
             touch(panelRow("タップで差し替え（確率の高い順）") { dictated.endsWith(it.removePrefix("原文　")) })
             waitFor("original restored") { text() == dictated }
             tap("音声入力を終了")
