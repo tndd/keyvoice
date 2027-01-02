@@ -164,7 +164,9 @@ class KeyboardProbeTest {
             runBlocking {
                 repo.update { it.copy(defaultLayout = KeyboardLayoutMode.FLICK_12KEY,
                     enableJapaneseSwipe = true, flickDistanceDp = 20, enableZenzLlm = false,
-                    guideDelayMs = 500, repeatDelayMs = 800, enableLiveConversion = false) }
+                    guideDelayMs = 500, repeatDelayMs = 800, enableLiveConversion = false,
+                    // 端末に残っている並びでは、試験で押すボタンがないことがある。
+                    toolbar = ToolbarItem.entries) }
             }
             run()
         } catch (failure: Throwable) {
