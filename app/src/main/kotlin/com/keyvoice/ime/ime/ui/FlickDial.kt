@@ -78,6 +78,38 @@ internal fun FlickTriangle(direction: FlickDirection, modifier: Modifier) {
 
 private val dialShadowPadding = 8.dp
 
+/** 押している間のガイド。下のキーへのタッチを横取りしないよう、触れられないウィンドウにする。 */
+internal val guidePopupProperties = PopupProperties(
+    flags = android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+        android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+        // 画面の端や IME の外にも、切り詰めずに出す。
+        android.view.WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+    dismissOnClickOutside = false,
+)
+
+/** [center] のキーから [pitch] 上を下端にして置く。IME の領域の外にも出る。 */
+@Composable
+internal fun GuidePopup(center: IntOffset, pitch: Int, content: @Composable () -> Unit) {
+    val padding = with(LocalDensity.current) { dialShadowPadding.roundToPx() }
+    Popup(
+        popupPositionProvider = object : androidx.compose.ui.window.PopupPositionProvider {
+            override fun calculatePosition(
+                anchorBounds: androidx.compose.ui.unit.IntRect,
+                windowSize: androidx.compose.ui.unit.IntSize,
+                layoutDirection: androidx.compose.ui.unit.LayoutDirection,
+                popupContentSize: androidx.compose.ui.unit.IntSize,
+            ) = IntOffset(
+                (anchorBounds.left + center.x - popupContentSize.width / 2)
+                    .coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0)),
+                anchorBounds.top + center.y - pitch - popupContentSize.height + padding,
+            )
+        },
+        properties = guidePopupProperties,
+    ) {
+        Box(Modifier.padding(dialShadowPadding)) { content() }
+    }
+}
+
 @Composable
 internal fun FlickDial(
     overlay: ActiveFlickOverlay,
@@ -96,37 +128,9 @@ internal fun FlickDial(
     }
     if (!ready) return
     val options = LocalGestures.current
-    val dialDiameter = options.diameter.dp
-    val offset = with(LocalDensity.current) {
-        val center = overlay.keyCenterInContainer
-        val pitch = (rowHeight.roundToPx() + rowGap.roundToPx()) * options.distance / 100
-        val diameter = dialDiameter.roundToPx()
-        val padding = dialShadowPadding.roundToPx()
-        IntOffset(
-            (center.x - diameter / 2f).roundToInt() - padding,
-            center.y.roundToInt() - pitch - diameter - padding,
-        )
-    }
-    Popup(
-        popupPositionProvider = object : androidx.compose.ui.window.PopupPositionProvider {
-            override fun calculatePosition(
-                anchorBounds: androidx.compose.ui.unit.IntRect,
-                windowSize: androidx.compose.ui.unit.IntSize,
-                layoutDirection: androidx.compose.ui.unit.LayoutDirection,
-                popupContentSize: androidx.compose.ui.unit.IntSize,
-            ) = IntOffset(
-                (anchorBounds.left + offset.x).coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0)),
-                anchorBounds.top + offset.y,
-            )
-        },
-        properties = PopupProperties(
-            focusable = false,
-            dismissOnClickOutside = false,
-            clippingEnabled = false,
-        ),
-    ) {
-        DialFace(overlay)
-    }
+    val center = overlay.keyCenterInContainer
+    val pitch = with(LocalDensity.current) { (rowHeight.roundToPx() + rowGap.roundToPx()) * options.distance / 100 }
+    GuidePopup(IntOffset(center.x.roundToInt(), center.y.roundToInt()), pitch) { DialFace(overlay) }
 }
 
 @Composable
@@ -144,7 +148,6 @@ private fun DialFace(overlay: ActiveFlickOverlay) {
     val radius = 20f + 22f * position.getDistance()
     Box(
         modifier = Modifier
-            .padding(dialShadowPadding)
             .size(dialDiameter)
             .shadow(8.dp, CircleShape, clip = true)
             .background(colors.popupSurface.copy(alpha = options.opacity / 100f), CircleShape),
