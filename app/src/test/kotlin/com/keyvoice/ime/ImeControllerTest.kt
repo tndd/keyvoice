@@ -1,6 +1,5 @@
 package com.keyvoice.ime
 
-import com.keyvoice.ai.llm.PolishResult
 import com.keyvoice.converter.CandidateSource
 import com.keyvoice.converter.EnglishSwipeDecoder
 import com.keyvoice.converter.Japanese12KeySwipeDecoder
@@ -1172,6 +1171,110 @@ class ImeControllerTest {
         assertEquals(0..3, controller.uiState.value.tapped)
         controller.onTapComposing(6)
         assertEquals(4..8, controller.uiState.value.tapped)
+    }
+
+    private fun segmentSetup(scope: kotlinx.coroutines.CoroutineScope, context: kotlin.coroutines.CoroutineContext? = null): Pair<ImeController, FakeBridge> {
+        val bridge = FakeBridge()
+        val controller = ImeController(KanaKanjiConverter(TrieDictionary.loadBundled()), scope, convertContext = context)
+        controller.editorBridge = object : ImeEditorBridge by bridge {
+            override fun compose(text: String, cursor: Int) = bridge.setComposingText(text)
+            override fun compose(text: String, cursor: Int, marked: IntRange) = bridge.setComposingText(text)
+            override fun matchesLast(text: String) = bridge.committed.endsWith(text)
+        }
+        controller.applySettings(KeyVoiceSettings())
+        return controller to bridge
+    }
+
+    @Test fun `arrow keys move the phrase while converting and leave at the end`() = runTest {
+        val (c, b) = segmentSetup(this)
+        "かいしゃにいきました".forEach(c::onFlickChar)
+        testScheduler.advanceUntilIdle()
+        c.onSpace()
+        assertEquals("会社に行きました", b.composing)
+
+        c.onMoveCursor(-1)
+        assertEquals(3..7, c.uiState.value.tapped)
+        c.onMoveCursor(-1)
+        assertEquals(0..2, c.uiState.value.tapped)
+        c.onMoveCursor(-1)
+        assertEquals(0..2, c.uiState.value.tapped)
+        c.onSpace()
+        val changed = c.uiState.value.candidates[1].text
+        assertEquals(changed + "行きました", b.composing)
+        c.onMoveCursor(1)
+        c.onMoveCursor(1)
+        assertEquals(null, c.uiState.value.tapped)
+        c.onFlickChar('。')
+        assertEquals(changed + "行きました。", b.composing)
+    }
+
+    @Test fun `arrow keys still move by character before converting`() = runTest {
+        val (c, _) = segmentSetup(this)
+        "かいしゃに".forEach(c::onFlickChar)
+        c.onMoveCursor(-1)
+        assertEquals(null, c.uiState.value.tapped)
+        assertEquals("かいしゃに" to 4, c.composingRegion())
+    }
+
+    @Test fun `restoring a selected phrase does not duplicate it`() = runTest {
+        for (commit in listOf(true, false)) {
+            val (c, b) = segmentSetup(this)
+            "かいしゃにいきました".forEach(c::onFlickChar)
+            testScheduler.advanceUntilIdle()
+            c.onSpace()
+            val before = b.composing
+            c.onTapComposing(before.length)
+            assertEquals(3..7, c.uiState.value.tapped)
+            if (commit) { c.onEnter(); c.undo() } else { c.undo(); c.redo() }
+            assertEquals(before, b.composing)
+            assertEquals(3..7, c.uiState.value.tapped)
+            c.onSelectCandidate(c.uiState.value.candidates.first())
+            assertEquals(before, b.composing)
+            assertEquals("", b.committed.toString())
+            c.discardComposition()
+        }
+    }
+
+    @Test fun `phrase candidates computed in the background are dropped by typing`() = runTest {
+        val (c, b) = segmentSetup(this, StandardTestDispatcher(testScheduler))
+        "かいしゃにいきました".forEach(c::onFlickChar)
+        testScheduler.advanceUntilIdle()
+        c.onTapComposing(0)
+        c.onMoveCursor(-1)
+        testScheduler.advanceUntilIdle()
+        assertEquals(0..4, c.uiState.value.tapped)
+        assertTrue(c.uiState.value.candidates.size > 1)
+
+        c.discardComposition()
+        "かいしゃにいきました".forEach(c::onFlickChar)
+        testScheduler.advanceUntilIdle()
+        c.onTapComposing(0)
+        c.onFlickChar('。')
+        testScheduler.advanceUntilIdle()
+        assertEquals(null, c.uiState.value.tapped)
+        assertEquals("かいしゃにいきました。", b.composing)
+    }
+
+    @Test fun `a chosen phrase is learned on commit and forgotten on undo`() = runTest {
+        val bridge = FakeBridge()
+        val converter = KanaKanjiConverter(TrieDictionary.loadBundled())
+        var saved = 0
+        val c = ImeController(converter, this, onPersistHistory = { saved++ })
+        c.editorBridge = object : ImeEditorBridge by bridge {
+            override fun matchesLast(text: String) = bridge.committed.endsWith(text)
+        }
+        "かいしゃにいきました".forEach(c::onFlickChar)
+        c.onSpace()
+        c.onMoveCursor(-1)
+        val picked = c.uiState.value.candidates.first { it.text != it.reading }
+        c.onSelectCandidate(picked)
+        c.onEnter()
+        testScheduler.advanceUntilIdle()
+        fun learned() = converter.dictionary.exportUserHistory().any { it.first == picked.reading && it.second == picked.text }
+        assertTrue(learned())
+        assertEquals(1, saved)
+        c.undo()
+        assertTrue(!learned())
     }
 
     @Test fun `a converted sentence without segments is divided into phrases`() {

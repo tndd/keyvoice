@@ -224,6 +224,65 @@ class KeyboardProbeTest {
         expect(3, true)
     }
 
+    /** 変換中の文節を、左右のキーと入力欄へのタップの両方で選んで直せる。 */
+    @Test fun phraseSelectionByKeysAndTouch() = probe {
+        fun text(): String { var value = ""; main { value = field.text.toString() }; return value }
+        /** 色の付いた文節の範囲。 */
+        fun marked(): IntRange? {
+            var range: IntRange? = null
+            main {
+                val body = field.text
+                range = body.getSpans(0, body.length, android.text.style.BackgroundColorSpan::class.java).firstOrNull()
+                    ?.let { body.getSpanStart(it) until body.getSpanEnd(it) }
+            }
+            return range
+        }
+        fun press(name: String, dx: Int = 0) { touch(key(name), dx = dx); Thread.sleep(150) }
+        launch("")
+        Thread.sleep(700)
+        // 文字がステータスバーに重なると触れられない。
+        main { field.setPadding(0, 300, 0, 0) }
+        press("か"); press("あ", -1); press("さ", -1); press("や"); press("゛゜"); press("な", -1)
+        press("あ", -1); press("か", -1); press("ま"); press("さ", -1); press("た")
+        press("変換")
+        Thread.sleep(500)
+        val before = text()
+        check(before.endsWith("ました")) { before }
+
+        press("カーソル左")
+        waitFor("last phrase") { marked()?.last == before.length - 1 }
+        val last = checkNotNull(marked())
+        check(last.first > 0) { "文節に分かれていない: $before" }
+        press("カーソル左")
+        waitFor("previous phrase") { marked()?.last == last.first - 1 }
+        Thread.sleep(300)
+        press("変換")
+        waitFor("replace") { text() != before && text().endsWith(before.substring(last.first)) }
+        val changed = text()
+
+        // 文節の2文字目の手前に触れる。
+        val tail = changed.length - (before.length - last.first)
+        var spot = Rect()
+        main {
+            val at = IntArray(2).also(field::getLocationOnScreen)
+            val x = at[0] + field.totalPaddingLeft + field.layout.getPrimaryHorizontal(tail + 1).toInt()
+            val y = at[1] + field.totalPaddingTop + (field.layout.getLineTop(0) + field.layout.getLineBottom(0)) / 2
+            spot = Rect(x - 1, y - 1, x + 1, y + 1)
+        }
+        touch(spot)
+        waitFor("touched phrase") { marked() == tail until changed.length }
+
+        // 戻してから候補を選んでも、文節が重複しない。
+        press("元に戻す"); waitFor("undo") { text().isEmpty() }
+        press("やり直す"); waitFor("redo") { text() == changed }
+        waitFor("restored phrase") { marked() == tail until changed.length }
+        Thread.sleep(300)
+        press("変換")
+        waitFor("no duplicate") { text().startsWith(changed.take(tail)) && text().length < changed.length + 4 && text() != changed }
+        press("カーソル右")
+        waitFor("leave") { marked() == null }
+    }
+
     @Test fun clipboardShortcutAndPanel() = probe {
         fun expectText(expected: String) {
             var actual = ""

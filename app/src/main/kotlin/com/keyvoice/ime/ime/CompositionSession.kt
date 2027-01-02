@@ -9,8 +9,11 @@ internal fun String.step(offset: Int, direction: Int): Int {
     return if (next == BreakIterator.DONE) offset else next
 }
 
-/** [divided] は文節に分け終えた塊。タップしても分け直さない。 */
-internal data class Segment(val reading: String, val text: String, val swipe: Boolean = false, val divided: Boolean = false)
+/** [divided] は文節に分け終えた塊で、分け直さない。[chosen] は文節の候補から選んだ表記で、確定時に覚える。 */
+internal data class Segment(
+    val reading: String, val text: String, val swipe: Boolean = false,
+    val divided: Boolean = false, val chosen: Boolean = false,
+)
 
 /** カーソルの直前の編集中の文節だけを変換器に渡す。左右の確定前の文節は再変換しない。 */
 internal class CompositionSession {
@@ -23,6 +26,7 @@ internal class CompositionSession {
     val suffix get() = surface.drop(cursor)
     val previous get() = parts.lastOrNull()?.takeIf { cursor == surface.length }
     val hasContext get() = parts.isNotEmpty()
+    val chosen get() = parts.filter { it.chosen }
     fun text(active: String) = prefix + active + suffix
     fun region(active: String) = text(active) to (cursor + active.length)
 
@@ -52,22 +56,14 @@ internal class CompositionSession {
         return null
     }
 
-    /**
-     * [offset] の文字を含む文節。助詞は前の語にまとめる。
-     * 区切りのない塊は [split] で分け直す。末尾より後ろなら null。
-     */
-    fun segmentAt(offset: Int, split: (Segment) -> List<Segment>): Pair<IntRange, Segment>? {
+    /** [offset] の文字を含む、まとめる前の塊。 */
+    fun partAt(offset: Int): Segment? = find(parts, offset)?.second
+
+    /** [offset] の文字を含む塊を [smaller] に分け直し、その文字を含む文節を返す。助詞は前の語にまとめる。 */
+    fun segmentAt(offset: Int, smaller: List<Segment>): Pair<IntRange, Segment>? {
+        val (range, _) = find(parts, offset) ?: return null
         val cursor = cursor
-        var pos = 0
-        for (part in parts) {
-            val next = pos + part.text.length
-            if (offset in pos until next) {
-                val smaller = split(part)
-                if (smaller.size > 1) replace(pos, next, smaller)
-                break
-            }
-            pos = next
-        }
+        if (smaller.size > 1) replace(range.first, range.last + 1, smaller)
         this.cursor = cursor
         val groups = mutableListOf<Segment>()
         for (part in parts) {
@@ -76,10 +72,14 @@ internal class CompositionSession {
                 groups[groups.lastIndex] = Segment(last.reading + part.reading, last.text + part.text, divided = true)
             } else groups.add(part)
         }
+        return find(groups, offset)
+    }
+
+    private fun find(segments: List<Segment>, offset: Int): Pair<IntRange, Segment>? {
         var start = 0
-        for (group in groups) {
-            val end = start + group.text.length
-            if (offset in start until end) return (start until end) to group
+        for (segment in segments) {
+            val end = start + segment.text.length
+            if (offset in start until end) return (start until end) to segment
             start = end
         }
         return null

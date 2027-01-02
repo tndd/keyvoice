@@ -57,7 +57,7 @@ internal fun OnDemandCandidateStrip(
 
     // 読み変化時や Space サイクル時に、先頭・選択中候補が画面外へ見切れないよう自動追従
     LaunchedEffect(state.composingKana, state.selectedCandidateIndex, state.isCandidateCycling, state.candidates.firstOrNull()?.text) {
-        val targetIdx = if (state.isCandidateCycling || state.isLiveConversionEnabled) {
+        val targetIdx = if (state.isCandidateCycling || state.isLiveConversionEnabled || state.tapped != null) {
             state.selectedCandidateIndex + (if (hasRevertPill) 1 else 0)
         } else {
             0

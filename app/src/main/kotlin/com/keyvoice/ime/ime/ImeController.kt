@@ -1,7 +1,6 @@
 package com.keyvoice.ime.ime
 
 import com.keyvoice.ai.asr.VoiceSessionState
-import com.keyvoice.ai.llm.PolishResult
 import com.keyvoice.converter.Candidate
 import com.keyvoice.converter.CandidateSource
 import com.keyvoice.converter.ConversionRequest
@@ -84,12 +83,13 @@ class ImeController(
     private val onPersistHistory: suspend () -> Unit = {},
     /** かな漢字変換を実行する場所。null なら打鍵の処理の中で変換し終える。 */
     private val convertContext: CoroutineContext? = null,
+    reader: () -> JapaneseReader = ::JapaneseReader,
 ) {
     private val _uiState = MutableStateFlow(ImeUiState())
     val uiState: StateFlow<ImeUiState> = _uiState.asStateFlow()
 
     var editorBridge: ImeEditorBridge? = null
-    private val japaneseReader by lazy { JapaneseReader() }
+    private val japaneseReader by lazy(reader)
     private var session = CompositionSession()
     private var beforeDeletion: Pair<CompositionSession, ImeUiState>? = null
 
@@ -119,8 +119,8 @@ class ImeController(
         if (!_uiState.value.hasComposing) {
             if (editorBridge?.undoEditor() != true || commit == null) return
             // 変換を確定した直後は、確定する前の未確定文へ戻す。
-            if (wasLearned != null) {
-                converter.dictionary.undoLearning(wasLearned.reading, wasLearned.text)
+            if (wasLearned.isNotEmpty()) {
+                wasLearned.forEach { converter.dictionary.undoLearning(it.reading, it.text) }
                 scope.launch { onPersistHistory() }
             }
             restoreComposition(commit.before)
@@ -158,15 +158,17 @@ class ImeController(
                 rawRomajiBuffer = old.rawRomajiBuffer, candidates = old.candidates,
                 liveConvertedText = old.liveConvertedText, isCandidateCycling = old.isCandidateCycling,
                 userCycledCandidate = old.userCycledCandidate, selectedCandidateIndex = old.selectedCandidateIndex,
-                hasSegments = before.hasContext, isLlmThinking = false)
+                hasSegments = before.hasContext, tapped = old.tapped, isLlmThinking = false)
         }
-        render(_uiState.value.displayComposing)
+        // 文節の候補は、その文節を選んだ状態と組で戻す。
+        old.tapped?.let(::renderMarked) ?: render(_uiState.value.displayComposing)
     }
     private var restore: Segment? = null
     /** 直前に変換を確定した本文 [text] と、確定する前の未確定文。 */
     private class LastCommit(val text: String, val before: Pair<CompositionSession, ImeUiState>)
     private var lastCommit: LastCommit? = null
-    private var learned: Segment? = null
+    /** 直前の確定で覚えた語。 */
+    private var learned = emptyList<Segment>()
     private var englishWord = ""
     private fun render(active: String) {
         val (text, offset) = session.region(active)
@@ -186,30 +188,61 @@ class ImeController(
             }
         }
         freeze(_uiState.value.displayComposing)
-        val found = session.segmentAt(offset) { part ->
-            // 変換前のかなは、辞書の1位の区切りで分け、かなのまま残す。
-            if (part.divided) return@segmentAt emptyList()
-            val kana = part.text == part.reading
-            converter.convert(ConversionRequest(part.reading, enableFuzzy = false))
-                .firstOrNull { it.reading == part.reading && (if (kana) it.segments.size > 1 else it.text == part.text) }
-                ?.segments.orEmpty().map { (reading, value) -> Segment(reading, if (kana) reading else value, divided = true) }
-                .ifEmpty { if (kana) emptyList() else phrases(japaneseReader, part) }
+        selectSegment(offset)
+    }
+
+    /** 変換中は、左右のキーで直す文節を移す。移したか、移す先がなければ true。 */
+    private fun moveSegment(delta: Int): Boolean {
+        val state = _uiState.value
+        // 前の移動の計算中に押した分は捨てる。文字単位の移動に化けさせない。
+        if (state.tapped == null && tapJob?.isActive == true) return true
+        val range = state.tapped
+        if (range == null) {
+            if (!state.isCandidateCycling) return false
+            val (text, cursor) = composingRegion()
+            val offset = if (delta < 0) cursor - 1 else cursor
+            if (offset !in text.indices) return true
+            onTapComposing(offset)
+            return true
         }
-        if (found == null) {
-            session.move(composingRegion().first.length)
-            render("")
-            return
-        }
-        val (range, segment) = found
+        beforeDeletion = null
+        val offset = if (delta < 0) range.first - 1 else range.last + 1
+        if (offset < 0) return true
+        dropTap()
+        if (offset < composingRegion().first.length) selectSegment(offset)
+        // 最後の文節から右へ出たら、文節選びを終えて続きを打てるようにする。
+        else render("")
+        return true
+    }
+
+    /** [offset] の文字を含む文節を選び、候補を出す。文末より後ろなら最後の文節にする。 */
+    private fun selectSegment(offset: Int) {
+        val at = offset.coerceAtMost(composingRegion().first.length - 1)
+        val part = session.partAt(at) ?: return
+        if (part.divided) return showSegment(at, emptyList())
+        render("")
+        segmentWork({ divide(part) }) { showSegment(at, it) }
+    }
+
+    private fun divide(part: Segment): List<Segment> {
+        // 変換前のかなは、辞書の1位の区切りで分け、かなのまま残す。
+        val kana = part.text == part.reading
+        return converter.convert(ConversionRequest(part.reading, enableFuzzy = false))
+            .firstOrNull { it.reading == part.reading && (if (kana) it.segments.size > 1 else it.text == part.text) }
+            ?.segments.orEmpty().map { (reading, value) -> Segment(reading, if (kana) reading else value, divided = true) }
+            .ifEmpty { if (kana) emptyList() else phrases(japaneseReader, part) }
+    }
+
+    private fun showSegment(offset: Int, smaller: List<Segment>) {
+        val (range, segment) = session.segmentAt(offset, smaller) ?: return
         session.substitute(range, segment)
-        val texts = converter.convert(ConversionRequest(segment.reading, enableFuzzy = false))
-            .filter { it.reading == segment.reading }
         val current = Candidate(segment.text, segment.reading, 0, CandidateSource.CONVENTIONAL)
-        _uiState.update {
-            it.copy(tapped = range, candidates = (listOf(current) + texts).distinctBy { c -> c.text },
-                selectedCandidateIndex = 0)
-        }
+        _uiState.update { it.copy(tapped = range, candidates = listOf(current), selectedCandidateIndex = 0) }
         renderMarked(range)
+        segmentWork({ converter.convert(ConversionRequest(segment.reading, enableFuzzy = false)) }) { found ->
+            val texts = found.filter { it.reading == segment.reading }
+            _uiState.update { it.copy(candidates = (listOf(current) + texts).distinctBy { c -> c.text }) }
+        }
     }
 
     private fun renderMarked(range: IntRange) {
@@ -218,7 +251,7 @@ class ImeController(
     }
 
     private fun chooseForTapped(range: IntRange, candidate: Candidate) {
-        val segment = Segment(candidate.reading, candidate.text, divided = true)
+        val segment = Segment(candidate.reading, candidate.text, divided = true, chosen = true)
         session.substitute(range, segment)
         val next = range.first until range.first + candidate.text.length
         val index = _uiState.value.candidates.indexOfFirst { it.text == candidate.text }.coerceAtLeast(0)
@@ -226,7 +259,14 @@ class ImeController(
         renderMarked(next)
     }
 
+    /** 文節選びの重い計算を [convertContext] で行う。途中で別の操作をしたら [dropTap] でやめる。 */
+    private fun <T> segmentWork(work: () -> T, then: (T) -> Unit) {
+        val context = convertContext ?: return then(work())
+        tapJob = scope.launch { then(withContext(context) { work() }) }
+    }
+
     private fun dropTap() {
+        tapJob?.cancel()
         if (_uiState.value.tapped != null) _uiState.update { it.copy(tapped = null, candidates = emptyList()) }
     }
 
@@ -251,7 +291,7 @@ class ImeController(
         dismissDictationChunk()
         restore = null
         lastCommit = null
-        learned = null
+        learned = emptyList()
         englishWord = ""
         session.immediateSwipe = false
         clearSwipeState()
@@ -259,6 +299,7 @@ class ImeController(
 
     private var currentSettings: KeyVoiceSettings = KeyVoiceSettings()
     private var llmJob: Job? = null
+    private var tapJob: Job? = null
     private val voice = VoiceInserts(_uiState, scope, dictationVariants, dictationSuspects, { currentSettings },
         rewriteDictation, ::precedes, ::replacePrecedingExact, { editorBridge?.notifyUser(it) },
         dictationGuesses, learnGuess)
@@ -362,10 +403,13 @@ class ImeController(
         setLayoutMode(if (state.layoutMode.isKana) KeyboardLayoutMode.QWERTY_EN else state.kanaLayout)
     }
 
-    fun finishCompositionForEdit() {
-        val current = _uiState.value
-        if (!current.hasComposing) return
+    /** 未確定文を確定し、確定した文全体を返す。 */
+    fun finishCompositionForEdit(): String {
+        if (!_uiState.value.hasComposing) return ""
+        settleConversion()
+        val text = session.text(_uiState.value.committedText)
         commitCurrentComposing(explicitCommit = false)
+        return text
     }
 
     fun onMoveCursor(delta: Int, vertical: Boolean = false) {
@@ -375,6 +419,7 @@ class ImeController(
             if (vertical) editorBridge?.moveLine(delta) else editorBridge?.moveCursor(delta)
             return
         }
+        if (!vertical && moveSegment(delta)) return
         val (text, current) = composingRegion()
         var offset = current
         if (vertical) offset = editorBridge?.visualOffset(text, current, delta) ?: lineTarget(text, current, delta)
@@ -664,11 +709,11 @@ class ImeController(
         val recent = restore?.takeIf { it.swipe }
         restore = null
         if (recent != null && editorBridge?.matchesLast(recent.text) == true) {
-            if (learned == recent) {
+            if (recent in learned) {
                 converter.dictionary.undoLearning(recent.reading, recent.text)
                 scope.launch { onPersistHistory() }
             }
-            learned = null
+            learned = emptyList()
             editorBridge?.forgetLast()
             editorBridge?.replacePrecedingText(recent.text.length, "")
             return
@@ -801,6 +846,10 @@ class ImeController(
      * ライブ変換または変換サイクル中にワンタップで元のひらがな読みへ戻す。
      */
     fun revertLiveToHiragana() {
+        _uiState.value.tapped?.let { range ->
+            _uiState.value.candidates.firstOrNull { it.text == it.reading }?.let { chooseForTapped(range, it) }
+            return
+        }
         settleConversion()
         val state = _uiState.value
         if (!state.hasComposing) return
@@ -920,10 +969,11 @@ class ImeController(
             restore = tail?.takeIf { session.suffix.isEmpty() && !_uiState.value.isPasswordField &&
                 (it.swipe || it.reading.isNotEmpty() && it.text != it.reading) }
             lastCommit = if (restore != null) LastCommit(full, before) else null
-            learned = null
-            if (learn && active.reading.length >= 2 && active.text != active.reading) {
-                learned = active
-                converter.learnSelection(active.reading, active.text)
+            val chosen = if (_uiState.value.allowLearning) session.chosen else emptyList()
+            learned = (chosen + listOfNotNull(active.takeIf { learn }))
+                .filter { it.reading.length >= 2 && it.text != it.reading }
+            if (learned.isNotEmpty()) {
+                learned.forEach { converter.learnSelection(it.reading, it.text) }
                 scope.launch { onPersistHistory() }
             }
         }
