@@ -1,5 +1,6 @@
 package com.keyvoice.ime.ime
 
+import com.keyvoice.converter.JapaneseReader
 import java.text.BreakIterator
 
 internal fun String.step(offset: Int, direction: Int): Int {
@@ -150,6 +151,21 @@ private val PARTICLES = setOf(
     "は", "が", "を", "に", "で", "と", "も", "の", "へ", "や", "か", "ね", "よ",
     "から", "まで", "より", "には", "では", "とは", "にも", "でも", "へは", "ので", "のに",
 )
+
+private val DEPENDENT_WORDS = setOf("助詞", "助動詞", "記号")
+
+/** 区切りの分からない変換結果（AIの文など）を、形態素解析で文節に分け直す。分けられなければ空。 */
+internal fun phrases(reader: JapaneseReader, segment: Segment): List<Segment> {
+    val parts = mutableListOf<Segment>()
+    for (token in reader.tokens(segment.text)) {
+        val last = parts.lastOrNull()
+        val attached = token.partOfSpeech in DEPENDENT_WORDS || token.detail == "非自立" || token.detail == "接尾"
+        if (last != null && attached) {
+            parts[parts.lastIndex] = last.copy(reading = last.reading + token.reading, text = last.text + token.surface)
+        } else parts.add(Segment(token.reading, token.surface, divided = true))
+    }
+    return parts.takeIf { it.size > 1 && it.joinToString("") { part -> part.text } == segment.text }.orEmpty()
+}
 
 internal fun lineTarget(text: String, offset: Int, direction: Int): Int {
     val start = text.lastIndexOf('\n', offset - 1) + 1

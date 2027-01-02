@@ -7,6 +7,7 @@ import com.keyvoice.converter.CandidateSource
 import com.keyvoice.converter.ConversionRequest
 import com.keyvoice.converter.EnglishSwipeDecoder
 import com.keyvoice.converter.Japanese12KeySwipeDecoder
+import com.keyvoice.converter.JapaneseReader
 import com.keyvoice.converter.KanaKanjiConverter
 import com.keyvoice.converter.KanaUtils
 import com.keyvoice.converter.SymbolCandidates
@@ -88,6 +89,7 @@ class ImeController(
     val uiState: StateFlow<ImeUiState> = _uiState.asStateFlow()
 
     var editorBridge: ImeEditorBridge? = null
+    private val japaneseReader by lazy { JapaneseReader() }
     private var session = CompositionSession()
     private var beforeDeletion: Pair<CompositionSession, ImeUiState>? = null
 
@@ -191,6 +193,7 @@ class ImeController(
             converter.convert(ConversionRequest(part.reading, enableFuzzy = false))
                 .firstOrNull { it.reading == part.reading && (if (kana) it.segments.size > 1 else it.text == part.text) }
                 ?.segments.orEmpty().map { (reading, value) -> Segment(reading, if (kana) reading else value, divided = true) }
+                .ifEmpty { if (kana) emptyList() else phrases(japaneseReader, part) }
         }
         if (found == null) {
             session.move(composingRegion().first.length)

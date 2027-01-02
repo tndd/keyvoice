@@ -4,12 +4,15 @@ import com.keyvoice.ai.llm.PolishResult
 import com.keyvoice.converter.CandidateSource
 import com.keyvoice.converter.EnglishSwipeDecoder
 import com.keyvoice.converter.Japanese12KeySwipeDecoder
+import com.keyvoice.converter.JapaneseReader
 import com.keyvoice.converter.KanaKanjiConverter
 import com.keyvoice.converter.SwipePoint
 import com.keyvoice.converter.TrieDictionary
 import com.keyvoice.ime.data.KeyVoiceSettings
 import com.keyvoice.ime.data.KeyboardLayoutMode
 import com.keyvoice.ime.ime.ImeController
+import com.keyvoice.ime.ime.Segment
+import com.keyvoice.ime.ime.phrases
 import com.keyvoice.ime.ime.Suspect
 import com.keyvoice.ime.ime.ImeEditorBridge
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -1169,5 +1172,11 @@ class ImeControllerTest {
         assertEquals(0..3, controller.uiState.value.tapped)
         controller.onTapComposing(6)
         assertEquals(4..8, controller.uiState.value.tapped)
+    }
+
+    @Test fun `a converted sentence without segments is divided into phrases`() {
+        val parts = phrases(JapaneseReader(), Segment("かいしゃにいきました", "会社に行きました"))
+        assertEquals(listOf("会社に", "行きました"), parts.map { it.text })
+        assertEquals(listOf("かいしゃに", "いきました"), parts.map { it.reading })
     }
 }
