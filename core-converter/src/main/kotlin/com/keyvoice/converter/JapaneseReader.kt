@@ -3,7 +3,7 @@ package com.keyvoice.converter
 import com.atilika.kuromoji.ipadic.Tokenizer
 
 /** 漢字かな交じりの文を語に分け、読みを付ける。辞書の読み込みは初回利用時。 */
-class JapaneseReader {
+class JapaneseReader(private val dictionary: () -> TrieDictionary? = { null }) {
     data class Token(
         val surface: String, val reading: String, val independentNoun: Boolean,
         val partOfSpeech: String = "", val detail: String = "",
@@ -13,13 +13,34 @@ class JapaneseReader {
 
     private val tokenizer by lazy { Tokenizer() }
 
-    fun tokens(text: String): List<Token> = tokenizer.tokenize(text).map {
+    fun tokens(text: String): List<Token> = corrected(tokenizer.tokenize(text).map {
         val reading = it.reading.takeUnless { value -> value == "*" || value.isEmpty() } ?: it.surface
         Token(
             it.surface, toHiragana(reading),
             it.partOfSpeechLevel1 == "名詞" && it.partOfSpeechLevel2 != "非自立" && it.partOfSpeechLevel2 != "接尾",
             it.partOfSpeechLevel1, it.partOfSpeechLevel2,
         )
+    })
+
+    /**
+     * 1字の漢字は、熟語の一部でも訓で読まれることがある（誤変換 → あやま・へんかん）。
+     * 隣の語とつないだ表記が変換用の辞書にあり、そちらの読みと合うときだけ読みを直す。
+     */
+    private fun corrected(tokens: List<Token>): List<Token> {
+        val words = dictionary() ?: return tokens
+        val result = tokens.toMutableList()
+        for (i in 0 until tokens.size - 1) {
+            val (first, second) = result[i] to result[i + 1]
+            if (first.number || second.number || !(first.surface + second.surface).all(::isKanji)) continue
+            val surface = first.surface + second.surface
+            fun listed(reading: String) = words.lattice.words(reading).any { it.surface == surface }
+            if (listed(first.reading + second.reading)) continue
+            val head = if (first.surface.length == 1) words.readings(first.surface) else emptyList()
+            val tail = if (second.surface.length == 1) words.readings(second.surface) else emptyList()
+            head.firstOrNull { listed(it + second.reading) }?.let { result[i] = first.copy(reading = it) }
+                ?: tail.firstOrNull { listed(first.reading + it) }?.let { result[i + 1] = second.copy(reading = it) }
+        }
+        return result
     }
 
     /**
