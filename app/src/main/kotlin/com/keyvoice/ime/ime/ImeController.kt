@@ -32,6 +32,8 @@ import kotlin.coroutines.CoroutineContext
 interface ImeEditorBridge {
     fun setComposingText(text: String)
     fun compose(text: String, cursor: Int) = setComposingText(text)
+    /** [marked] の範囲を目立たせて未確定文を表示する。 */
+    fun compose(text: String, cursor: Int, marked: IntRange) = compose(text, cursor)
     fun visualOffset(text: String, offset: Int, direction: Int): Int? = null
     fun moveLine(direction: Int) {}
     fun matchesLast(text: String) = getPrecedingContext(text.length) == text
@@ -144,6 +146,7 @@ class ImeController(
 
     private fun restoreComposition(saved: Pair<CompositionSession, ImeUiState>) {
         val (before, old) = saved
+        dropTap()
         dropConversion()
         contextBefore = null
         llmJob?.cancel()
@@ -169,7 +172,64 @@ class ImeController(
         editorBridge?.compose(text, offset)
     }
 
+    /** 未確定文の [offset] 文字目がタップされた。その文節の候補を出す。 */
+    fun onTapComposing(offset: Int) {
+        if (_uiState.value.isPasswordField || !_uiState.value.hasComposing) return
+        invalidateRecent()
+        beforeDeletion = null
+        settleConversion()
+        // かなのままの文には、かな表記の候補の区切りを使わない。下で辞書の1位の区切りに分ける。
+        _uiState.value.let { state ->
+            if (state.displayComposing == state.composingKana + state.pendingRomaji) {
+                _uiState.update { it.copy(candidates = emptyList()) }
+            }
+        }
+        freeze(_uiState.value.displayComposing)
+        val found = session.segmentAt(offset) { part ->
+            // 変換前のかなは、辞書の1位の区切りで分け、かなのまま残す。
+            if (part.divided) return@segmentAt emptyList()
+            val kana = part.text == part.reading
+            converter.convert(ConversionRequest(part.reading, enableFuzzy = false))
+                .firstOrNull { it.reading == part.reading && (if (kana) it.segments.size > 1 else it.text == part.text) }
+                ?.segments.orEmpty().map { (reading, value) -> Segment(reading, if (kana) reading else value, divided = true) }
+        }
+        if (found == null) {
+            session.move(composingRegion().first.length)
+            render("")
+            return
+        }
+        val (range, segment) = found
+        session.substitute(range, segment)
+        val texts = converter.convert(ConversionRequest(segment.reading, enableFuzzy = false))
+            .filter { it.reading == segment.reading }
+        val current = Candidate(segment.text, segment.reading, 0, CandidateSource.CONVENTIONAL)
+        _uiState.update {
+            it.copy(tapped = range, candidates = (listOf(current) + texts).distinctBy { c -> c.text },
+                selectedCandidateIndex = 0)
+        }
+        renderMarked(range)
+    }
+
+    private fun renderMarked(range: IntRange) {
+        val (text, cursor) = session.region("")
+        editorBridge?.compose(text, cursor, range)
+    }
+
+    private fun chooseForTapped(range: IntRange, candidate: Candidate) {
+        val segment = Segment(candidate.reading, candidate.text, divided = true)
+        session.substitute(range, segment)
+        val next = range.first until range.first + candidate.text.length
+        val index = _uiState.value.candidates.indexOfFirst { it.text == candidate.text }.coerceAtLeast(0)
+        _uiState.update { it.copy(tapped = next, selectedCandidateIndex = index) }
+        renderMarked(next)
+    }
+
+    private fun dropTap() {
+        if (_uiState.value.tapped != null) _uiState.update { it.copy(tapped = null, candidates = emptyList()) }
+    }
+
     private fun freeze(chosen: String? = null) {
+        dropTap()
         settleConversion()
         val surface = chosen ?: _uiState.value.committedText
         llmJob?.cancel()
@@ -619,6 +679,7 @@ class ImeController(
     }
 
     fun onBackspace(ordinary: Boolean = false) {
+        dropTap()
         if (ordinary) invalidateRecent()
         // 変換した語の確定後は1文字だけ消す。確定前へは「元に戻す」で戻れる。
         val recent = restore?.takeIf { it.swipe }
@@ -708,6 +769,12 @@ class ImeController(
     fun onSpace() {
         beforeDeletion = null
         restore = null
+        _uiState.value.let { state ->
+            val range = state.tapped
+            if (range != null && state.candidates.isNotEmpty()) {
+                return chooseForTapped(range, state.candidates[(state.selectedCandidateIndex + 1) % state.candidates.size])
+            }
+        }
         if (_uiState.value.displayComposing.isEmpty() && session.hasContext) {
             val previous = session.pop() ?: return
             session.swipe = previous.swipe
@@ -774,6 +841,7 @@ class ImeController(
     }
 
     fun onSelectCandidate(candidate: Candidate) {
+        _uiState.value.tapped?.let { return chooseForTapped(it, candidate) }
         if (conversion != null) {
             // 打った直後は前の読みの候補が見えている。今の読みの候補にもあるときだけ選ぶ。
             settleConversion()
@@ -900,6 +968,7 @@ class ImeController(
     }
 
     private fun clearComposingInternal() {
+        dropTap()
         dropConversion()
         contextBefore = null
         llmJob?.cancel()
@@ -945,6 +1014,7 @@ class ImeController(
         pendingRomaji: String,
         rawRomajiBuffer: String,
     ) {
+        dropTap()
         dropConversion()
         llmJob?.cancel()
         val state = _uiState.value

@@ -1,6 +1,10 @@
 package com.keyvoice.ime.ime
 
 import android.text.InputType
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.BackgroundColorSpan
+import android.text.style.UnderlineSpan
 import android.view.KeyEvent
 import android.view.inputmethod.CursorAnchorInfo
 import android.view.inputmethod.EditorInfo
@@ -36,14 +40,24 @@ internal class InputConnectionBridge(
 
     override fun setComposingText(text: String) = compose(text, text.length)
 
-    override fun compose(text: String, cursor: Int) {
+    override fun compose(text: String, cursor: Int) = write(text, text, cursor)
+
+    override fun compose(text: String, cursor: Int, marked: IntRange) {
+        // 装飾を付けると既定の下線が消えるので、下線も付ける。
+        val styled = SpannableString(text)
+        styled.setSpan(UnderlineSpan(), 0, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        styled.setSpan(BackgroundColorSpan(0x662E66E6), marked.first, marked.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        write(styled, text, cursor)
+    }
+
+    private fun write(shown: CharSequence, text: String, cursor: Int) {
         val ic = editor() ?: return
         clearAnchor()
         val start = history.composingStart ?: ic.cursor()
         if (history.composingStart == null && text.isNotEmpty()) history.startComposing()
         ic.beginBatchEdit()
         try {
-            if (!ic.setComposingText(text, 1)) return history.detach()
+            if (!ic.setComposingText(shown, 1)) return history.detach()
             history.composingStart = start?.takeIf { text.isNotEmpty() }
             history.expected = start?.plus(cursor)
             if (start != null && cursor != text.length) ic.setSelection(start + cursor, start + cursor)

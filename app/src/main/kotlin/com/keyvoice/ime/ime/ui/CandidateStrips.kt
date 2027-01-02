@@ -111,7 +111,7 @@ internal fun OnDemandCandidateStrip(
                 CandidateChip(
                     candidate = candidate,
                     selected = index == state.selectedCandidateIndex &&
-                        (state.isCandidateCycling || state.isLiveConversionEnabled || !state.hasComposing),
+                        (state.isCandidateCycling || state.isLiveConversionEnabled || state.tapped != null || !state.hasComposing),
                     onClick = { onSelectCandidate(candidate) },
                 )
             }

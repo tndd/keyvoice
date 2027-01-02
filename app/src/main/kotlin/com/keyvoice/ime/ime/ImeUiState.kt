@@ -69,6 +69,8 @@ data class ImeUiState(
     val isEnglishSwipeEnabled: Boolean = true,
     val isJapaneseSwipeEnabled: Boolean = true,
     val hasSegments: Boolean = false,
+    /** タップして直している文節の、未確定文の中の範囲。 */
+    val tapped: IntRange? = null,
     val composingKana: String = "",
     val liveConvertedText: String = "",
     val selectedCandidateIndex: Int = 0,

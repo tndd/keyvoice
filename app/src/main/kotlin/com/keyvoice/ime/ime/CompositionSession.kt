@@ -8,7 +8,8 @@ internal fun String.step(offset: Int, direction: Int): Int {
     return if (next == BreakIterator.DONE) offset else next
 }
 
-internal data class Segment(val reading: String, val text: String, val swipe: Boolean = false)
+/** [divided] は文節に分け終えた塊。タップしても分け直さない。 */
+internal data class Segment(val reading: String, val text: String, val swipe: Boolean = false, val divided: Boolean = false)
 
 /** カーソルの直前の編集中の文節だけを変換器に渡す。左右の確定前の文節は再変換しない。 */
 internal class CompositionSession {
@@ -27,7 +28,7 @@ internal class CompositionSession {
     fun freeze(reading: String, text: String, segments: List<Pair<String, String>>) {
         if (text.isNotEmpty()) {
             val added = if (!swipe && segments.size > 1 && segments.joinToString("") { it.second } == text) {
-                segments.map { (kana, value) -> Segment(kana, value) }
+                segments.map { (kana, value) -> Segment(kana, value, divided = true) }
             } else listOf(Segment(reading, text, swipe))
             replace(cursor, cursor, added)
         }
@@ -49,6 +50,42 @@ internal class CompositionSession {
         }
         return null
     }
+
+    /**
+     * [offset] の文字を含む文節。助詞は前の語にまとめる。
+     * 区切りのない塊は [split] で分け直す。末尾より後ろなら null。
+     */
+    fun segmentAt(offset: Int, split: (Segment) -> List<Segment>): Pair<IntRange, Segment>? {
+        val cursor = cursor
+        var pos = 0
+        for (part in parts) {
+            val next = pos + part.text.length
+            if (offset in pos until next) {
+                val smaller = split(part)
+                if (smaller.size > 1) replace(pos, next, smaller)
+                break
+            }
+            pos = next
+        }
+        this.cursor = cursor
+        val groups = mutableListOf<Segment>()
+        for (part in parts) {
+            val last = groups.lastOrNull()
+            if (last != null && part.text in PARTICLES) {
+                groups[groups.lastIndex] = Segment(last.reading + part.reading, last.text + part.text, divided = true)
+            } else groups.add(part)
+        }
+        var start = 0
+        for (group in groups) {
+            val end = start + group.text.length
+            if (offset in start until end) return (start until end) to group
+            start = end
+        }
+        return null
+    }
+
+    /** [range] の文節を差し替え、カーソルをその直後に置く。 */
+    fun substitute(range: IntRange, segment: Segment) = replace(range.first, range.last + 1, listOf(segment))
 
     fun snapshot(): CompositionSession = CompositionSession().also {
         it.parts = parts
@@ -108,6 +145,11 @@ internal class CompositionSession {
         cursor = start + added.sumOf { it.text.length }
     }
 }
+
+private val PARTICLES = setOf(
+    "は", "が", "を", "に", "で", "と", "も", "の", "へ", "や", "か", "ね", "よ",
+    "から", "まで", "より", "には", "では", "とは", "にも", "でも", "へは", "ので", "のに",
+)
 
 internal fun lineTarget(text: String, offset: Int, direction: Int): Int {
     val start = text.lastIndexOf('\n', offset - 1) + 1

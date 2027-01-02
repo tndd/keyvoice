@@ -1154,4 +1154,52 @@ class ImeControllerTest {
         testScheduler.advanceUntilIdle()
         assertEquals(1, calls)
     }
+
+    @Test fun `tapping inside composing text offers candidates for that segment only`() = runTest {
+        var shown = ""
+        val bridge = object : ImeEditorBridge {
+            override fun setComposingText(text: String) { shown = text }
+            override fun compose(text: String, cursor: Int, marked: IntRange) { shown = text }
+            override fun commitText(text: String) {}
+            override fun deleteBackward() {}
+            override fun sendEnterAction() {}
+            override fun getPrecedingContext(maxChars: Int) = ""
+        }
+        val controller = ImeController(KanaKanjiConverter(TrieDictionary.loadBundled()), this)
+        controller.editorBridge = bridge
+        controller.applySettings(KeyVoiceSettings())
+        "かいしゃにいきました".forEach(controller::onFlickChar)
+        testScheduler.advanceUntilIdle()
+        val before = shown
+
+        controller.onTapComposing(0)
+        val range = controller.uiState.value.tapped!!
+        assertEquals(before, shown)
+        assertTrue(range.last + 1 < before.length)
+        val other = controller.uiState.value.candidates[1]
+        controller.onSelectCandidate(other)
+
+        assertEquals(other.text + before.substring(range.last + 1), shown)
+        assertEquals(other.text.length, controller.uiState.value.tapped!!.last + 1)
+    }
+
+    @Test fun `tapping unconverted kana splits at the words of the best conversion`() = runTest {
+        val controller = ImeController(KanaKanjiConverter(TrieDictionary.loadBundled()), this)
+        controller.editorBridge = object : ImeEditorBridge {
+            override fun setComposingText(text: String) {}
+            override fun commitText(text: String) {}
+            override fun deleteBackward() {}
+            override fun sendEnterAction() {}
+            override fun getPrecedingContext(maxChars: Int) = ""
+        }
+        controller.applySettings(KeyVoiceSettings())
+        "いしゃにいきました".forEach(controller::onFlickChar)
+        testScheduler.advanceUntilIdle()
+
+        controller.onTapComposing(1)
+
+        assertEquals(0..3, controller.uiState.value.tapped)
+        controller.onTapComposing(6)
+        assertEquals(4..8, controller.uiState.value.tapped)
+    }
 }

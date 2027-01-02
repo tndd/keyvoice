@@ -743,6 +743,12 @@ class KeyVoiceImeService :
             update != null -> update.cursor
             else -> ic.cursor()
         }
+        // 未確定文の中をタップした。カーソルの移った先の文節を直せるようにする。
+        if (cursor != null && cursor != expected && !range && controller.uiState.value.hasComposing &&
+            candidatesStart >= 0 && cursor in candidatesStart..candidatesEnd) {
+            controller.onTapComposing(cursor - candidatesStart)
+            return
+        }
         if (cursor != expected) {
             controller.invalidateRecent()
             history.expected = null
