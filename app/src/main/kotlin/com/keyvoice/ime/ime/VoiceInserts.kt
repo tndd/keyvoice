@@ -59,7 +59,7 @@ internal class VoiceInserts(
         rewriteJob?.cancel()
         updateChunk { it.copy(rewrite = DictationRewrite(source)) }
         rewriteJob = scope.launch {
-            // 先に「変換」の候補を作る。整形モデルと同時に動かすと、候補が大きく遅れる。
+            // 先に全文の候補を作る。整形モデルと同時に動かすと、候補が大きく遅れる。
             if (!manual) prepareVariants()?.join()
             val output = orNull { rewriteDictation(source) }
             val result = output?.takeIf { it.isNotBlank() && it != source }

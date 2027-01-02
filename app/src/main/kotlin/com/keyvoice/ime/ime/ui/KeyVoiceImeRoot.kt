@@ -189,7 +189,6 @@ fun KeyVoiceImeRoot(
 
                 val toolbarActions = ToolbarActions(
                     menu = { showClips = false; showEmoji = false; showMenu = true },
-                    undo = undo,
                     redo = redo,
                     clipboard = { pruneClips(); showEmoji = false; showMenu = false; showClips = true },
                     emoji = { showClips = false; showMenu = false; showEmoji = true },

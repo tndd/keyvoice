@@ -86,7 +86,6 @@ internal fun ToolbarAction(
 /** ツールバーとメニューで共通の操作。 */
 internal class ToolbarActions(
     val menu: () -> Unit,
-    val undo: () -> Unit,
     val redo: () -> Unit,
     val clipboard: () -> Unit,
     val emoji: () -> Unit,
@@ -126,6 +125,7 @@ internal fun IdleTopStrip(
                 Text(quickClip.take(80).replace('\n', ' '), color = colors.textPrimary, maxLines = 1,
                     overflow = TextOverflow.Ellipsis)
             }
+            MicButton(state.isDictating, actions.dictation, actions.voiceCommand)
             return@Row
         }
         if (state.isPasswordField) {
