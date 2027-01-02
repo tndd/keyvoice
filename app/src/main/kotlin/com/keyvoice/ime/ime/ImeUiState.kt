@@ -108,13 +108,18 @@ data class DictationChunk(
     val suspects: List<Suspect> = emptyList(),
     /** 話し終えた全文をAIで整えた案。 */
     val rewrite: DictationRewrite? = null,
+    /** タップして直している文節。 */
+    val phrase: DictationPhrase? = null,
 ) {
     /** 一覧を開いている間は、次の区切りを入力せずに待つ。 */
-    val isPanelOpen get() = open || rewrite?.open == true
+    val isPanelOpen get() = open || rewrite?.open == true || phrase != null
 }
 
-/** [DictationChunk.text] の [start] から [end] の手前までは [replacement] のほうが自然。 */
-data class Suspect(val start: Int, val end: Int, val replacement: String)
+/** 今回の音声入力の全文の [start] から [end] の手前までの文節と、その候補。先頭は今の表記。 */
+data class DictationPhrase(val start: Int, val end: Int, val reading: String, val options: List<String>)
+
+/** [DictationChunk.text] の [start] から [end] の手前までは [replacement] のほうが自然。[sure] でなければ、あり得る別の表記。 */
+data class Suspect(val start: Int, val end: Int, val replacement: String, val sure: Boolean = true)
 
 /** [source] は話した全文、[text] は整えた案で、null はタップ待ちまたは作成中。 */
 data class DictationRewrite(

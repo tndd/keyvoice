@@ -20,11 +20,15 @@ internal class VoiceInserts(
     private val notifyUser: (String) -> Unit = {},
     private val dictationGuesses: suspend (String) -> List<String> = { emptyList() },
     private val learnGuess: (raw: String, chosen: String, undo: Boolean) -> Unit = { _, _, _ -> },
+    private val phraseAt: suspend (text: String, offset: Int) -> DictationPhrase?,
+    private val returnCursor: () -> Unit,
+    private val learnPhrase: (reading: String, text: String) -> Unit,
 ) {
     private var chunkJob: Job? = null
     private var suspectJob: Job? = null
     private var rewriteJob: Job? = null
     private var guessJob: Job? = null
+    private var phraseJob: Job? = null
     /** 推測を選んで覚えた文。別の候補に選び直したら取り消す。 */
     private var learnedGuess: String? = null
     /** 今回の音声入力で、カーソルの前へ続けて入れた本文。 */
@@ -141,6 +145,44 @@ internal class VoiceInserts(
         if (chunk.rewrite != null) offerRewrite()
     }
 
+    /** 今回の音声入力の、末尾から [back] 文字戻った所の文節を選ぶ。 */
+    fun selectPhrase(back: Int): Boolean {
+        if (_uiState.value.dictationChunk == null || back !in 1..session.length) return false
+        val text = session
+        phraseJob?.cancel()
+        phraseJob = scope.launch {
+            val found = orNull { phraseAt(text, text.length - back) }
+            updateChunk { it.copy(phrase = found, open = false) }
+        }
+        return true
+    }
+
+    fun choosePhrase(text: String) {
+        val chunk = _uiState.value.dictationChunk ?: return
+        val phrase = chunk.phrase ?: return
+        val old = session
+        returnCursor()
+        if (text == phrase.options.first()) return closePhrase()
+        if (!replace(old.substring(phrase.start), text + old.substring(phrase.end))) return
+        session = old.replaceRange(phrase.start, phrase.end, text)
+        learnPhrase(phrase.reading, text)
+        // 直前の区切りの中なら、区切りの本文も合わせる。前の区切りにまたがる文節は対象を作り直す。
+        val start = old.length - chunk.text.length
+        val inside = old.endsWith(chunk.text) && phrase.end > start
+        val changed = if (inside) session.substring(minOf(start, phrase.start)) else chunk.text
+        updateChunk { it.copy(text = changed, phrase = null, suspects = if (inside) emptyList() else it.suspects) }
+        if (inside) findSuspects(changed)
+        if (chunk.rewrite != null) offerRewrite()
+    }
+
+    /** 文節選びをやめる。音声の続きが文の途中に入らないよう、カーソルも末尾へ戻す。 */
+    fun closePhrase() {
+        phraseJob?.cancel()
+        if (_uiState.value.dictationChunk?.phrase == null) return
+        returnCursor()
+        updateChunk { it.copy(phrase = null) }
+    }
+
     /** 区切りの後ろが変わっていたら、別の場所を書き換えないように何もしない。 */
     private fun replace(from: String, to: String): Boolean {
         if (replacePrecedingExact(from, to)) return true
@@ -159,6 +201,7 @@ internal class VoiceInserts(
         suspectJob?.cancel()
         rewriteJob?.cancel()
         guessJob?.cancel()
+        phraseJob?.cancel()
         learnedGuess = null
         _uiState.update { it.copy(dictationChunk = null) }
     }

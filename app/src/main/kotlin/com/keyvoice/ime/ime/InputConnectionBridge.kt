@@ -68,6 +68,9 @@ internal class InputConnectionBridge(
 
     override fun matchesLast(text: String) = editor()?.let { history.matches(it, text) } == true
     override fun forgetLast() = history.forget()
+    override fun returnCursor() {
+        history.expected?.let { editor()?.setSelection(it, it) }
+    }
 
     override fun recordDeletion(restore: () -> Unit) {
         val ic = editor() ?: return

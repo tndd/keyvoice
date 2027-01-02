@@ -38,6 +38,8 @@ interface ImeEditorBridge {
     fun moveLine(direction: Int) {}
     fun matchesLast(text: String) = getPrecedingContext(text.length) == text
     fun forgetLast() {}
+    /** タップで動いたカーソルを、最後に入力した位置へ戻す。 */
+    fun returnCursor() {}
     fun recordDeletion(restore: () -> Unit) {}
     /** 直前の変更を取り消せたら true。 */
     fun undoEditor(): Boolean = false
@@ -176,7 +178,9 @@ class ImeController(
     }
 
     /** 未確定文の [offset] 文字目がタップされた。その文節の候補を出す。 */
-    fun onTapComposing(offset: Int) {
+    fun onTapComposing(offset: Int) = selectComposing(offset, caret = offset)
+
+    private fun selectComposing(offset: Int, caret: Int?) {
         if (_uiState.value.isPasswordField || !_uiState.value.hasComposing) return
         invalidateRecent()
         beforeDeletion = null
@@ -188,7 +192,7 @@ class ImeController(
             }
         }
         freeze(_uiState.value.displayComposing)
-        selectSegment(offset)
+        selectSegment(offset, caret)
     }
 
     /** 変換中は、左右のキーで直す文節を移す。移したか、移す先がなければ true。 */
@@ -202,7 +206,7 @@ class ImeController(
             val (text, cursor) = composingRegion()
             val offset = if (delta < 0) cursor - 1 else cursor
             if (offset !in text.indices) return true
-            onTapComposing(offset)
+            selectComposing(offset, caret = null)
             return true
         }
         beforeDeletion = null
@@ -211,17 +215,24 @@ class ImeController(
         dropTap()
         if (offset < composingRegion().first.length) selectSegment(offset)
         // 最後の文節から右へ出たら、文節選びを終えて続きを打てるようにする。
-        else render("")
+        else {
+            session.move(composingRegion().first.length)
+            render("")
+        }
         return true
     }
 
-    /** [offset] の文字を含む文節を選び、候補を出す。文末より後ろなら最後の文節にする。 */
-    private fun selectSegment(offset: Int) {
+    /**
+     * [offset] の文字を含む文節を選び、候補を出す。文末より後ろなら最後の文節にする。
+     * タップしたときは、カーソルを触れた位置 [caret] に残す。
+     */
+    private fun selectSegment(offset: Int, caret: Int? = null) {
         val at = offset.coerceAtMost(composingRegion().first.length - 1)
         val part = session.partAt(at) ?: return
-        if (part.divided) return showSegment(at, emptyList())
+        if (part.divided) return showSegment(at, emptyList(), caret)
+        caret?.let(session::move)
         render("")
-        segmentWork({ divide(part) }) { showSegment(at, it) }
+        segmentWork({ divide(part) }) { showSegment(at, it, caret) }
     }
 
     private fun divide(part: Segment): List<Segment> {
@@ -233,9 +244,10 @@ class ImeController(
             .ifEmpty { if (kana) emptyList() else phrases(japaneseReader, part) }
     }
 
-    private fun showSegment(offset: Int, smaller: List<Segment>) {
+    private fun showSegment(offset: Int, smaller: List<Segment>, caret: Int?) {
         val (range, segment) = session.segmentAt(offset, smaller) ?: return
         session.substitute(range, segment)
+        caret?.let(session::move)
         val current = Candidate(segment.text, segment.reading, 0, CandidateSource.CONVENTIONAL)
         _uiState.update { it.copy(tapped = range, candidates = listOf(current), selectedCandidateIndex = 0) }
         renderMarked(range)
@@ -302,7 +314,12 @@ class ImeController(
     private var tapJob: Job? = null
     private val voice = VoiceInserts(_uiState, scope, dictationVariants, dictationSuspects, { currentSettings },
         rewriteDictation, ::precedes, ::replacePrecedingExact, { editorBridge?.notifyUser(it) },
-        dictationGuesses, learnGuess)
+        dictationGuesses, learnGuess, ::dictationPhrase, { editorBridge?.returnCursor() }) { reading, text ->
+        if (_uiState.value.allowLearning && reading.length >= 2 && text != reading) {
+            converter.learnSelection(reading, text)
+            scope.launch { onPersistHistory() }
+        }
+    }
     private val selection = SelectionReconverter(
         _uiState, scope, converter, { editorBridge }, { currentSettings },
         zenzConvertCandidates, reconvertSelectionLlm, ::replacePrecedingExact, onPersistHistory,
@@ -910,6 +927,32 @@ class ImeController(
     fun convertDictationChunk() = voice.convertDictationChunk()
     fun chooseDictationVariant(text: String) = voice.chooseDictationVariant(text)
     fun closeDictationVariants() = voice.closeDictationVariants()
+    /** 音声で入れた文の、末尾から [back] 文字戻った所がタップされた。その文でなければ false。 */
+    fun onTapDictation(back: Int) = voice.selectPhrase(back)
+    fun chooseDictationPhrase(text: String) = voice.choosePhrase(text)
+    fun closeDictationPhrase() = voice.closePhrase()
+
+    /** [text] の [offset] の文字を含む文節と候補。 */
+    private suspend fun dictationPhrase(text: String, offset: Int): DictationPhrase? =
+        withContext(convertContext ?: kotlin.coroutines.coroutineContext) {
+            val tokens = japaneseReader.tokens(text)
+            val whole = Segment(tokens.joinToString("") { it.reading }, text)
+            var start = 0
+            for (part in phrases(japaneseReader, whole).ifEmpty { listOf(whole) }) {
+                val next = start + part.text.length
+                if (offset < next) {
+                    // 句読点は文節の候補に含めない。
+                    val word = part.text.trimEnd { !it.isLetterOrDigit() }
+                    val reading = part.reading.trimEnd { !it.isLetterOrDigit() }
+                    if (word.isEmpty()) return@withContext null
+                    val found = converter.convert(ConversionRequest(reading, enableFuzzy = false))
+                        .filter { it.reading == reading }.map { it.text }
+                    return@withContext DictationPhrase(start, start + word.length, reading, (listOf(word) + found).distinct())
+                }
+                start = next
+            }
+            null
+        }
     fun dismissDictationChunk() = voice.dismissDictationChunk()
     /** 未確定文があれば確定してから、本文をそのまま貼り付ける。 */
     fun paste(text: String) {

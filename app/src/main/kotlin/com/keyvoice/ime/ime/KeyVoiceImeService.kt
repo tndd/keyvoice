@@ -230,7 +230,7 @@ class KeyVoiceImeService :
                 }
             },
             dictationSuspects = { text ->
-                app.dictationSuspects(text, edits.context(text).before).map { it.first }
+                app.dictationSuspects(text, edits.context(text).before, KeyVoiceApp.OPTION_GAIN).map { it.first }
             },
         )
         controller.editorBridge = InputConnectionBridge(
@@ -469,6 +469,11 @@ class KeyVoiceImeService :
                             performHaptic()
                             controller.chooseDictationVariant(it)
                         },
+                        onChoosePhrase = {
+                            performHaptic()
+                            controller.chooseDictationPhrase(it)
+                        },
+                        onClosePhrase = controller::closeDictationPhrase,
                         onCloseDictationVariants = controller::closeDictationVariants,
                         onOpenRewrite = {
                             performHaptic()
@@ -687,6 +692,11 @@ class KeyVoiceImeService :
             candidatesStart >= 0 && cursor in candidatesStart..candidatesEnd) {
             controller.onTapComposing(cursor - candidatesStart)
             return
+        }
+        // 音声で入れた文の中をタップした。本文は変えず、その文節の候補を出す。
+        if (cursor != null && expected != null && !range && !controller.uiState.value.hasComposing) {
+            if (cursor == expected) controller.closeDictationPhrase()
+            else if (controller.onTapDictation(expected - cursor)) return
         }
         if (cursor != expected) {
             controller.invalidateRecent()
