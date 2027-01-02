@@ -1,5 +1,6 @@
 package com.keyvoice.ime
 
+import com.keyvoice.ime.ime.ui.candidate
 import com.keyvoice.converter.CandidateSource
 import com.keyvoice.converter.EnglishSwipeDecoder
 import com.keyvoice.converter.Japanese12KeySwipeDecoder
@@ -391,6 +392,55 @@ class ImeControllerTest {
         assertEquals("効果的に使う。", c.uiState.value.dictationChunk?.text)
         // 元の語とは読みが違うので、読みの変換としては覚えない。
         assertEquals(emptyList<Any>(), converter.dictionary.exportUserHistory())
+    }
+
+    @Test
+    fun reheardWordIsNeverLearnedOrDeletedUnderTheWrongReading() = runTest {
+        val bridge = DictationBridge()
+        val converter = KanaKanjiConverter(TrieDictionary.loadBundled())
+        val c = hearing(this, bridge, converter, mapOf("会社の落帯。" to ("落帯" to "虐待")))
+        fun phrase() = c.uiState.value.dictationChunk!!.phrase!!
+        fun learned() = converter.dictionary.exportUserHistory().map { it.second }
+        c.onDictationText("会社の落帯。")
+        c.finishDictationSession()
+        testScheduler.advanceUntilIdle()
+        assertEquals(setOf("虐待"), phrase().heard)
+        // 選ぶ、戻す、選び直す。どの順でも、元の語の読みでは覚えない。
+        for (word in listOf("虐待", "落帯", "虐待")) {
+            c.chooseDictationPhrase(word)
+            testScheduler.advanceUntilIdle()
+            assertEquals("会社の$word。", bridge.committed.toString())
+            assertTrue(learned().toString(), "虐待" !in learned())
+        }
+        // 長押しの削除の対象にもしない。
+        c.deleteCandidate(phrase().candidate("虐待"))
+        assertTrue(!converter.dictionary.hasHidden)
+        // 読みの合う候補は、今までどおり覚える。
+        val same = phrase().options.first { it !in phrase().heard && it != "落帯" }
+        c.chooseDictationPhrase(same)
+        testScheduler.advanceUntilIdle()
+        assertEquals(1, learned().count { it == same })
+    }
+
+    @Test
+    fun deletedOptionDoesNotComeBackFromTheFixes() = runTest {
+        val converter = KanaKanjiConverter(TrieDictionary.loadBundled())
+        val c = ImeController(
+            converter = converter, scope = this,
+            dictationSuspects = { listOf(Suspect(0, 2, "以外")) },
+            heardDifferently = { _, _, _ -> kotlinx.coroutines.delay(3000); listOf(Suspect(3, 5, "虐待", sure = false)) },
+        )
+        c.editorBridge = DictationBridge()
+        c.applySettings(KeyVoiceSettings(secondHearing = true))
+        c.onDictationText("意外、落帯。")
+        testScheduler.advanceTimeBy(1000)
+        val phrase = c.uiState.value.dictationChunk!!.phrase!!
+        assertEquals(listOf("意外", "以外"), phrase.options.take(2))
+        c.deleteCandidate(phrase.candidate("以外"))
+        testScheduler.advanceUntilIdle()
+        val chunk = c.uiState.value.dictationChunk!!
+        assertTrue(chunk.phrase.toString(), "以外" !in chunk.phrase!!.options)
+        assertEquals(listOf("虐待"), chunk.suspects.map { it.replacement })
     }
 
     @Test

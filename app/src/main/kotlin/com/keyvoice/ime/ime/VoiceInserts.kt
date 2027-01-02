@@ -332,8 +332,13 @@ internal class VoiceInserts(
                 options = listOf(word, word.replaceRange(wide.start - phrase.start, word.length, wide.replacement)))
         }
         val word = phrase.options.first()
-        val fixed = inside.map { word.replaceRange(it.start - phrase.start, it.end - phrase.start, it.replacement) }
-        return phrase.copy(options = (listOf(word) + fixed + phrase.options).distinct())
+        val fixed = inside.map { word.replaceRange(it.start - phrase.start, it.end - phrase.start, it.replacement) to it.heard }
+        // 読みからの変換にもある語は、読みが合っている。
+        val converted = phrase.options - phrase.heard
+        return phrase.copy(
+            options = (listOf(word) + fixed.map { it.first } + phrase.options).distinct(),
+            heard = phrase.heard + fixed.filter { it.second }.map { it.first } - converted.toSet(),
+        )
     }
 
     /** 選んだ文節の後ろにカーソルを置く。末尾の文節なら末尾のまま。 */
@@ -359,14 +364,10 @@ internal class VoiceInserts(
         }
         val old = session
         if (!replace(old.substring(phrase.start), text + old.substring(phrase.end))) return
-        // 聞き直した語は元の語と読みが違うので、元の読みでは覚えない。
-        val reheard = fixes.any {
-            it.heard && it.start >= phrase.start && it.end <= phrase.end && text ==
-                old.substring(phrase.start, it.start) + it.replacement + old.substring(it.end, phrase.end)
-        }
         edit(phrase.start, phrase.end, text)
         settle(phrase.start, phrase.start + text.length)
-        if (!reheard && phrase.reading.isNotEmpty()) learnPhrase(phrase.reading, text)
+        // 聞き直した語は元の語と読みが違うので、元の読みでは覚えない。
+        if (text !in phrase.heard && phrase.reading.isNotEmpty()) learnPhrase(phrase.reading, text)
         // 直前の区切りの中なら、区切りの本文も合わせる。前の区切りにまたがる文節は対象を作り直す。
         val start = old.length - chunk.text.length
         val inside = old.endsWith(chunk.text) && phrase.end > start
@@ -377,6 +378,20 @@ internal class VoiceInserts(
         if (inside) findSuspects(changed)
         if (chunk.rewrite != null) offerRewrite()
         if (!reviewing || !advance(chosen.end)) park(chosen)
+    }
+
+    /** 候補から消した語を、直し先にも残さない。 */
+    fun dropOption(text: String) {
+        val phrase = _uiState.value.dictationChunk?.phrase ?: return
+        val word = phrase.options.first()
+        fixes.removeAll {
+            it.start >= phrase.start && it.end <= phrase.end &&
+                word.replaceRange(it.start - phrase.start, it.end - phrase.start, it.replacement) == text
+        }
+        updateChunk { chunk ->
+            // 先頭は入力欄にある今の表記なので残す。
+            chunk.copy(suspects = localFixes(chunk.text), phrase = phrase.copy(options = listOf(word) + phrase.options.drop(1).filter { it != text }))
+        }
     }
 
     private fun settle(start: Int, end: Int) {

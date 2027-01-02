@@ -905,14 +905,9 @@ class ImeController(
         editorBridge?.notifyUser("「${candidate.text}」を候補から消しました")
         fun List<Candidate>.rest() = filterNot { it.text == candidate.text }
         _uiState.update {
-            val phrase = it.dictationChunk?.phrase
-            it.copy(
-                selectionReconvert = it.selectionReconvert?.let { s -> s.copy(candidates = s.candidates.rest()) },
-                // 先頭は入力欄にある今の表記なので残す。
-                dictationChunk = if (phrase == null) it.dictationChunk else it.dictationChunk.copy(
-                    phrase = phrase.copy(options = phrase.options.take(1) + phrase.options.drop(1).filter { o -> o != candidate.text })),
-            )
+            it.copy(selectionReconvert = it.selectionReconvert?.let { s -> s.copy(candidates = s.candidates.rest()) })
         }
+        voice.dropOption(candidate.text)
         when {
             state.tapped != null ->
                 _uiState.update { it.copy(candidates = it.candidates.take(1) + it.candidates.drop(1).rest(), selectedCandidateIndex = 0) }
