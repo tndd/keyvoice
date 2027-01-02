@@ -210,8 +210,9 @@ class TrieDictionary {
     }
 
     /**
-     * ユーザーが明示的に確定した変換を学習する。
+     * ユーザーが明示的に確定した変換を学習する。別スレッドの変換中に語を増減させないよう、変換と同じロックを取る。
      */
+    @Synchronized
     fun recordSelection(reading: String, surface: String) {
         if (reading.isEmpty() || surface.isEmpty()) return
         val key = reading to surface
@@ -230,12 +231,14 @@ class TrieDictionary {
 
     fun readings(surface: String): List<String> = reverse[surface].orEmpty()
 
+    @Synchronized
     fun undoLearning(reading: String, surface: String) {
         val key = reading to surface
         val count = userHistory[key] ?: return
         if (count <= 1) forget(reading, surface) else userHistory[key] = count - 1
     }
 
+    @Synchronized
     fun forget(reading: String, surface: String) {
         val pair = reading to surface
         userHistory.remove(pair)
@@ -252,6 +255,7 @@ class TrieDictionary {
         return userHistory.entries.map { (k, v) -> Triple(k.first, k.second, v) }
     }
 
+    @Synchronized
     fun importUserHistory(items: List<Triple<String, String, Int>>) {
         for ((reading, surface, count) in items) {
             if (count > 0) {

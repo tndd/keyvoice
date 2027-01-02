@@ -212,6 +212,7 @@ class KeyVoiceImeService :
                 app.llmEngine.convertWithZenzCandidates(reading, leftCtx, maxCandidates = 4)
             },
             typedGuesses = app::typedGuesses,
+            convertContext = Dispatchers.Default,
             polishVoice = { raw ->
                 app.polishVoiceOnDemand(raw, edits.context(raw, ""))
             },

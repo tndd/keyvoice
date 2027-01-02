@@ -13,6 +13,7 @@ import com.keyvoice.ime.ime.ImeController
 import com.keyvoice.ime.ime.Suspect
 import com.keyvoice.ime.ime.ImeEditorBridge
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -1070,5 +1071,87 @@ class ImeControllerTest {
             replaceCommitted = { deleted = it },
         )
         assertEquals(2, deleted)
+    }
+
+    @Test
+    fun backgroundConversionShowsKanaFirstAndKeepsOnlyTheLatest() = runTest {
+        val bridge = object : ImeEditorBridge by FakeBridge() {
+            var composing = ""
+            var queries = 0
+            override fun compose(text: String, cursor: Int) { composing = text }
+            override fun getPrecedingContext(maxChars: Int): String { queries++; return composing }
+        }
+        val controller = ImeController(KanaKanjiConverter(TrieDictionary.loadBundled()), this,
+            convertContext = StandardTestDispatcher(testScheduler))
+        controller.editorBridge = bridge
+
+        "きょう".forEach(controller::onFlickChar)
+        assertEquals("きょう", bridge.composing)
+        assertTrue(controller.uiState.value.candidates.isEmpty())
+        assertEquals("入力先への問い合わせは未確定文ごとに1回", 1, bridge.queries)
+
+        testScheduler.advanceUntilIdle()
+        assertTrue(controller.uiState.value.candidates.any { it.text == "今日" && it.reading == "きょう" })
+        assertEquals("きょう", bridge.composing)
+    }
+
+    @Test
+    fun operationsBeforeBackgroundConversionUseTheCurrentReading() = runTest {
+        val bridge = FakeBridge()
+        val controller = ImeController(KanaKanjiConverter(TrieDictionary.loadBundled()), this,
+            convertContext = StandardTestDispatcher(testScheduler))
+        controller.editorBridge = bridge
+
+        // 変換が終わる前に変換キーを押しても、今の読みの候補を選ぶ。
+        "きょう".forEach(controller::onFlickChar)
+        controller.onSpace()
+        assertEquals("今日", bridge.composing)
+        controller.onEnter()
+        assertEquals("今日", bridge.committed.toString())
+
+        // 前の読みの候補を選んで、後から打った文字を消さない。
+        "あさ".forEach(controller::onFlickChar)
+        testScheduler.advanceUntilIdle()
+        val old = controller.uiState.value.candidates.first { it.text == "朝" }
+        controller.onFlickChar('か')
+        controller.onSelectCandidate(old)
+        assertEquals("今日", bridge.committed.toString())
+        assertEquals("あさか", bridge.composing)
+        controller.discardComposition()
+        testScheduler.advanceUntilIdle()
+        assertTrue("破棄した後に候補を出さない", controller.uiState.value.candidates.isEmpty())
+    }
+
+    @Test
+    fun liveConversionDoesNotFallBackToKanaWhileConverting() = runTest {
+        val bridge = FakeBridge()
+        val controller = ImeController(KanaKanjiConverter(TrieDictionary.loadBundled()), this,
+            convertContext = StandardTestDispatcher(testScheduler))
+        controller.editorBridge = bridge
+        controller.applySettings(KeyVoiceSettings(enableLiveConversion = true))
+
+        "きょう".forEach(controller::onFlickChar)
+        testScheduler.advanceUntilIdle()
+        assertEquals("今日", bridge.composing)
+        controller.onFlickChar('は')
+        assertEquals("今日は", bridge.composing)
+        controller.onEnter()
+        assertEquals("今日は", bridge.committed.toString())
+    }
+
+    @Test
+    fun aiConversionIsSkippedForReadingsItCannotFinish() = runTest {
+        var calls = 0
+        val controller = ImeController(KanaKanjiConverter(TrieDictionary.loadBundled()), this,
+            zenzConvertCandidates = { _, _ -> calls++; emptyList() })
+        controller.editorBridge = FakeBridge()
+        controller.applySettings(KeyVoiceSettings(enableZenzLlm = true))
+        controller.updateCapabilities(asrReady = false, zenzReady = true)
+        repeat(80) { controller.onFlickChar('あ') }
+        testScheduler.advanceUntilIdle()
+        assertEquals(1, calls)
+        controller.onFlickChar('あ')
+        testScheduler.advanceUntilIdle()
+        assertEquals(1, calls)
     }
 }
