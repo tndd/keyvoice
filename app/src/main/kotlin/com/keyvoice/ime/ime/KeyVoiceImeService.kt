@@ -360,7 +360,10 @@ class KeyVoiceImeService :
                     repeatDelete = { if (!edits.backspace()) controller.onBackspace(ordinary = true) },
                     afterTick = { dropReleaseHaptic = true },
                 )
-                androidx.compose.runtime.CompositionLocalProvider(com.keyvoice.ime.ime.ui.LocalGestures provides options) {
+                androidx.compose.runtime.CompositionLocalProvider(
+                    com.keyvoice.ime.ime.ui.LocalGestures provides options,
+                    com.keyvoice.ime.ime.ui.LocalDictationLevels provides dictation.levels,
+                ) {
                     KeyVoiceImeRoot(
                         clips = clips.items,
                         clearClips = { clips.clear() },
