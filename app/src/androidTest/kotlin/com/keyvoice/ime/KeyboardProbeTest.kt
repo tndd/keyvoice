@@ -15,6 +15,8 @@ import com.keyvoice.ime.data.KeyboardLayoutMode
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assume.assumeTrue
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** scripts/keyboard-probe.sh から合成文専用のエミュレーターで実行する。 */
@@ -889,5 +891,50 @@ class KeyboardProbeTest {
                 "p95Us=${samples[37]} frames=$frames late=$late missedEstimate=$missed lostReports=$lost"
             instrumentation.sendStatus(0, android.os.Bundle().apply { putString("stream", result + "\n") })
         }
+    }
+
+    /** 未確定文が長くなっても、AI変換を動かしたまま打った文字がすぐ出る（issue 100）。 */
+    @Test fun longInput() = probe {
+        check(app.llmEngine.isZenzAvailable()) { "試用版で zenz を使える状態にしてください" }
+        runBlocking { app.settingsRepository.update { it.copy(enableZenzLlm = true) } }
+        launch("")
+        val count = 200
+        val keys = listOf(key("あ"), key("さ"))
+        val sent = LongArray(count + 1)
+        val seen = LongArray(count + 1)
+        main {
+            field.addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: android.text.Editable) {
+                    if (s.length in seen.indices && seen[s.length] == 0L) seen[s.length] = System.nanoTime()
+                }
+            })
+        }
+        val start = SystemClock.uptimeMillis() + 50
+        for (i in 0 until count) {
+            // 20文字ごとに手を止め、AI変換が始まるようにする。
+            val wait = start + i * 70L + (i / 20) * 260L - SystemClock.uptimeMillis()
+            if (wait > 0) Thread.sleep(wait)
+            val down = SystemClock.uptimeMillis()
+            fun send(type: Int) {
+                val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), type,
+                    keys[i % 2].exactCenterX(), keys[i % 2].exactCenterY(), 0)
+                event.source = InputDevice.SOURCE_TOUCHSCREEN
+                check(automation.injectInputEvent(event, false))
+                event.recycle()
+            }
+            send(MotionEvent.ACTION_DOWN)
+            Thread.sleep(25)
+            sent[i + 1] = System.nanoTime()
+            send(MotionEvent.ACTION_UP)
+        }
+        expect(count, true)
+        main { assertEquals("あさ".repeat(count / 2), field.text.toString()) }
+        val late = (count - 39..count).map { (seen[it] - sent[it]) / 1_000_000 }.sorted()
+        instrumentation.sendStatus(0, android.os.Bundle().apply {
+            putString("stream", "longInput medianMs=${late[late.size / 2]} maxMs=${late.last()}\n")
+        })
+        assertTrue("遅れの中央値=${late[late.size / 2]}ms", late[late.size / 2] < 70)
     }
 }
