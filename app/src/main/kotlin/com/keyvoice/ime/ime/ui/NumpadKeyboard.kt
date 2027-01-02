@@ -61,7 +61,7 @@ fun NumpadKeyboard(
 ) {
     val colors = KeyVoiceColors
     var symbolsMode by remember { mutableStateOf(false) }
-    val rowHeight = (54f * heightScale).dp
+    val rowHeight = (KEY_ROW_DP * heightScale).dp
     val grid = if (symbolsMode) numpadSymbolGrid else numpadDigitGrid
 
     Column(

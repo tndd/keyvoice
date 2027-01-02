@@ -113,7 +113,7 @@ fun QwertyKeyboard(
     val colors = KeyVoiceColors
     val density = LocalDensity.current
     val flickPx = with(density) { flickDistanceDp.dp.toPx() }
-    val rowHeight = (48f * heightScale).dp
+    val rowHeight = (KEY_ROW_DP * heightScale).dp
     val isEnglishSwipeActive = layoutMode == KeyboardLayoutMode.QWERTY_EN && englishSwipeEnabled
 
     val swipeThresholdPx = with(density) { 22.dp.toPx() }

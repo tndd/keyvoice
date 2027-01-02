@@ -105,7 +105,7 @@ fun FlickKeyboard(
     modifier: Modifier = Modifier,
 ) {
     val colors = KeyVoiceColors
-    val rowHeight = (54f * heightScale).dp
+    val rowHeight = (KEY_ROW_DP * heightScale).dp
     val rowGap = 6.dp
     var containerRootOffset by remember { mutableStateOf(Offset.Zero) }
     var activeOverlay by remember { mutableStateOf<ActiveFlickOverlay?>(null) }

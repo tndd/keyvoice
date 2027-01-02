@@ -332,7 +332,7 @@ fun SettingsTab(
     }
 }
 
-private const val KEY_ROW_BASE_HEIGHT_DP = 64.8f
+private const val KEY_ROW_BASE_HEIGHT_DP = com.keyvoice.ime.ime.ui.KEY_ROW_DP * 1.2f
 private const val KEY_ROW_COUNT = 4
 private const val KEY_VERTICAL_INSETS_DP = 30f // 上下padding(6*2) + 行間(6*3)
 private const val SCALABLE_KEYS_HEIGHT_DP = KEY_ROW_BASE_HEIGHT_DP * KEY_ROW_COUNT

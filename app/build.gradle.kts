@@ -76,6 +76,13 @@ android {
         noCompress += listOf("onnx", "ort", "gguf", "tsv", "bin")
     }
 
+    testOptions {
+        // 画面の試験を Robolectric で、端末を使わずに動かす。
+        unitTests.isIncludeAndroidResources = true
+        // Robolectric は約190MBの部品を取得するので、手元だけで動かし、公開の処理を軽く保つ。
+        if (System.getenv("CI") != null) unitTests.all { test -> test.exclude("**/*UiTest*") }
+    }
+
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
@@ -110,6 +117,9 @@ dependencies {
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.robolectric)
+    testImplementation(platform(libs.androidx.compose.bom))
+    testImplementation(libs.androidx.ui.test.junit4)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(platform(libs.androidx.compose.bom))

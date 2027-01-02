@@ -50,6 +50,8 @@ import com.keyvoice.ime.data.WideLayoutMode
 import com.keyvoice.ime.ime.ImeUiState
 import kotlin.math.roundToInt
 
+/** どの配列も1行の高さを揃え、切り替えても全体の高さが変わらないようにする。 */
+internal const val KEY_ROW_DP = 54f
 private const val COMPACT_HEIGHT_DP = 480
 private const val COMPACT_SCALE = 0.72f
 private const val COMPACT_KEYS_WIDTH_DP = 400
