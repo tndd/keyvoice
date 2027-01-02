@@ -123,6 +123,8 @@ data class DictationPhrase(
     val options: List<String>,
     /** タップや左右キーで自分で選んだ。続きの音声が入っても選んだままにする。 */
     val picked: Boolean = false,
+    /** [options] のうち、聞き直した語。[reading] とは読みが違うので、学習や辞書からの削除に使わない。 */
+    val heard: Set<String> = emptySet(),
 )
 
 /** [DictationChunk.text] の [start] から [end] の手前までは [replacement] のほうが自然。[sure] でなければ、あり得る別の表記。 */

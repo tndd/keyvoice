@@ -83,7 +83,9 @@ internal fun DictationChunkStrip(
     }
 }
 
-private fun DictationPhrase.candidate(text: String) = Candidate(text, reading, 0, CandidateSource.CONVENTIONAL)
+/** 読みの分からない語は、読みを空にして長押しの削除の対象から外す。 */
+internal fun DictationPhrase.candidate(text: String) =
+    Candidate(text, if (text in heard) "" else reading, 0, CandidateSource.CONVENTIONAL)
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable

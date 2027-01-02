@@ -26,7 +26,8 @@ internal class SecondHearing(
     private val settings: suspend () -> KeyVoiceSettings,
 ) {
     private val engine = SherpaOnnxAsrEngine(modelManager, numThreads = 2)
-    private var latest: Pair<String, Deferred<String?>>? = null
+    /** 話した順の区切り。認識は1つずつ進む。 */
+    private val heard = ArrayDeque<Pair<String, Deferred<String?>>>()
     private var unload: Job? = null
     /** 読み込み中か読み込み済み。空きメモリは読み込みで減るので、始めた後は調べ直さない。 */
     @Volatile
@@ -44,12 +45,13 @@ internal class SecondHearing(
         }
     }
 
-    /** [raw] と認識した [samples] を聞き直し始める。前の区切りの分は捨てる。 */
+    /** [raw] と認識した [samples] の聞き直しを、順番待ちに加える。遅れて溜まったら古い分から諦める。 */
     @Synchronized
     fun start(raw: String, samples: FloatArray, used: ModelId) {
-        latest?.second?.cancel()
+        while (heard.size >= MAX_KEPT) heard.removeFirst().second.cancel()
+        heard.filter { it.second.isActive }.dropLast(MAX_WAITING - 1).forEach { it.second.cancel() }
         unload?.cancel()
-        latest = raw to scope.async {
+        heard += raw to scope.async {
             val model = model(used)
             if (model == null) {
                 // 使わなくなったら、読み込み済みの分を持ち続けない。
@@ -66,9 +68,9 @@ internal class SecondHearing(
 
     /** [raw] の聞き直しの結果。後から読点を足した文でもよい。していなければ null。 */
     suspend fun result(raw: String): String? =
-        synchronized(this) { latest?.takeIf { letters(it.first) == letters(raw) }?.second }?.let { heard ->
-            heard.join()
-            if (heard.isCancelled) null else heard.await()
+        synchronized(this) { heard.lastOrNull { letters(it.first) == letters(raw) }?.second }?.let { result ->
+            result.join()
+            if (result.isCancelled) null else result.await()
         }
 
     private fun letters(text: String) = text.filter(Char::isLetterOrDigit)
@@ -103,5 +105,8 @@ internal class SecondHearing(
         val MODEL = ModelId.PARAKEET
         const val REQUIRED_MEMORY = 1_000_000_000L
         const val UNLOAD_MS = 60_000L
+        /** 待たせてよい区切りの数。音声を持ち続けるので限る（1区切りは最大20秒、約1.3MB）。 */
+        const val MAX_WAITING = 8
+        const val MAX_KEPT = 40
     }
 }
