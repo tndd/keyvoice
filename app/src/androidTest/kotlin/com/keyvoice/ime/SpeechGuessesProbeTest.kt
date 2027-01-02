@@ -101,6 +101,7 @@ class SpeechGuessesProbeTest {
     ).map { Triple(it.first, it.second, 2) }
 
     @Test fun restoresGarbledSpeech() = runBlocking {
+        assumeModelEvaluation()
         assumeTrue(app.llmEngine.isZenzAvailable())
         app.speechVariants("試し", SpeechContext(), null)
         suspend fun measure(label: String, words: List<Triple<String, String, Int>>): Pair<Int, Int> {

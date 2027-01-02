@@ -36,6 +36,7 @@ class SuspectProbeTest {
     )
 
     @Test fun marksOnlyUnnaturalWords() = runBlocking {
+        assumeModelEvaluation()
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as KeyVoiceApp
         assumeTrue(app.llmEngine.isZenzAvailable())
         app.speechVariants("試し", SpeechContext(), null)
@@ -53,5 +54,15 @@ class SuspectProbeTest {
         // 正しい文に印が付くと邪魔になるので、こちらを厳しく見る。
         assertTrue("$clean/${correct.size}", clean >= correct.size * 9 / 10)
         assertTrue("$detected/${wrong.size}", detected >= wrong.size / 2)
+    }
+
+    /** 検出の仕組みが動いていることだけを、短い文で確かめる。 */
+    @Test fun marksAnObviousMistake() = runBlocking {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as KeyVoiceApp
+        assumeTrue(app.llmEngine.isZenzAvailable())
+        val (text, word) = wrong.first()
+        // 続けて呼んでも結果が変わらない。
+        repeat(2) { assertTrue(app.dictationSuspects(text, "").any { word in it.first.replacement }) }
+        assertTrue(app.dictationSuspects(correct.first(), "").isEmpty())
     }
 }
