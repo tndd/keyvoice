@@ -57,6 +57,16 @@ class KeyboardProbeTest {
         return checkNotNull(rect)
     }
 
+    /** ガイドは触れられないウィンドウで読み上げの一覧に載らないため、同じプロセスの窓を調べる。 */
+    private fun guideShown(): Boolean {
+        var shown = false
+        main {
+            shown = android.view.inspector.WindowInspector.getGlobalWindowViews()
+                .any { it.javaClass.simpleName == "PopupLayout" && it.isAttachedToWindow }
+        }
+        return shown
+    }
+
     private fun touch(key: Rect, dx: Int = 0, dy: Int = 0, guide: Boolean = false, holdMs: Long = 0, moves: Boolean = true) {
         val down = SystemClock.uptimeMillis()
         val step = 32 * app.resources.displayMetrics.density
@@ -72,16 +82,16 @@ class KeyboardProbeTest {
             if (holdMs > 0) Thread.sleep(holdMs)
             if (guide) {
                 Thread.sleep(150)
-                check(find("▲") == null)
+                check(!guideShown())
             }
             if (!moves) Unit else if (dy < -1) {
                 for (stepY in -1 downTo dy) send(MotionEvent.ACTION_MOVE, dx, stepY)
             } else if (dx != 0 || dy != 0) send(MotionEvent.ACTION_MOVE, dx, dy)
-            if (guide) waitFor("guide") { find("▲") != null && find("▼") != null }
+            if (guide) waitFor("guide") { guideShown() }
         } finally {
             send(MotionEvent.ACTION_UP, dx, dy)
         }
-        if (guide) waitFor("dismiss") { find("▲") == null }
+        if (guide) waitFor("dismiss") { !guideShown() }
     }
 
     private fun launch(seed: String, pos: Int = seed.length, ready: String = "カーソル左") {
@@ -740,7 +750,7 @@ class KeyboardProbeTest {
         touch(key("カーソル右"), dx = -1)
         expect(start - 1)
         Thread.sleep(550)
-        check(find("▲") == null)
+        check(!guideShown())
         expect(start - 1)
         main { field.setSelection(start) }
         touch(key("カーソル右"), holdMs = 450)
@@ -756,7 +766,7 @@ class KeyboardProbeTest {
         downEvent.recycle()
         try {
             Thread.sleep(550)
-            check(find("▲") == null)
+            check(!guideShown())
         } finally {
             val upEvent = MotionEvent.obtain(repeatDown, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP,
                 repeatArrow.exactCenterX(), repeatArrow.exactCenterY(), 0).apply { source = InputDevice.SOURCE_TOUCHSCREEN }
@@ -778,14 +788,14 @@ class KeyboardProbeTest {
         check(automation.injectInputEvent(immDownEv, true))
         immDownEv.recycle()
         try {
-            waitFor("immediate-guide") { find("▲") != null && find("▼") != null }
+            waitFor("immediate-guide") { guideShown() }
         } finally {
             val immUpEv = MotionEvent.obtain(immDown, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP,
                 immediateArrow.exactCenterX(), immediateArrow.exactCenterY(), 0).apply { source = InputDevice.SOURCE_TOUCHSCREEN }
             check(automation.injectInputEvent(immUpEv, true))
             immUpEv.recycle()
         }
-        waitFor("immediate-dismiss") { find("▲") == null }
+        waitFor("immediate-dismiss") { !guideShown() }
         runBlocking { app.settingsRepository.update { it.copy(guideDelayMs = 500) } }
         Thread.sleep(200)
         main { field.setSelection(start) }
@@ -1056,5 +1066,16 @@ class KeyboardProbeTest {
             at(q.exactCenterX(), q.bottom + 2 * dp, 2),
         ))
         expectTyped("英字の隙間", "qwq")
+    }
+
+    /** ガイドに隠れたキーも押せる（issue 99）。後の指は、ガイドが出る位置のキーを押す。 */
+    @Test fun tapsThroughGuide() = probe {
+        launch("")
+        play(listOf(Press(key("た"), 0, 900), Press(key("あ"), 600, 700)))
+        expectTyped("かなのガイド", "たあ")
+        runBlocking { app.settingsRepository.update { it.copy(defaultLayout = KeyboardLayoutMode.QWERTY_EN) } }
+        launch("", ready = "q")
+        play(listOf(Press(key("a"), 0, 900), Press(key("q"), 600, 700), Press(key("d"), 1000, 1900), Press(key("e"), 1600, 1700)))
+        expectTyped("英字のガイド", "aqde")
     }
 }

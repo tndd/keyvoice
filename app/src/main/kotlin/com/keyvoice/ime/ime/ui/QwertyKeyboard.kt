@@ -351,32 +351,27 @@ fun QwertyKeyboard(
 
             // キー押下拡大プレビュー
             keyPopPreview?.let { pop ->
-                val popW = 46.dp
-                val popH = 52.dp
-                val popWPx = with(density) { popW.toPx() }
-                val popHPx = with(density) { popH.toPx() }
-                val x = (pop.centerInArea.x - popWPx / 2f).coerceAtLeast(2f).roundToInt()
-                val y = (pop.centerInArea.y - popHPx - with(density) { 18.dp.toPx() })
-                    .coerceAtLeast(-with(density) { 28.dp.toPx() })
-                    .roundToInt()
+                // かなのガイドと同じく、指に隠れないようキー1つ分上に出す。
+                val distance = LocalGestures.current.distance
+                val pitch = with(density) { (rowHeight.roundToPx() + 6.dp.roundToPx()) * distance / 100 }
                 val popShape = RoundedCornerShape(12.dp)
-                Box(
-                    modifier = Modifier
-                        .zIndex(20f)
-                        .offset { IntOffset(x, y) }
-                        .size(width = popW, height = popH)
-                        .shadow(5.dp, popShape, clip = false)
-                        .clip(popShape)
-                        .background(colors.popupSurface)
-                        .border(1.dp, colors.popupBorder, popShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = pop.label,
-                        color = colors.primaryAccent,
-                        fontSize = 24.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
+                GuidePopup(IntOffset(pop.centerInArea.x.roundToInt(), pop.centerInArea.y.roundToInt()), pitch) {
+                    Box(
+                        modifier = Modifier
+                            .size(width = 46.dp, height = 52.dp)
+                            .shadow(5.dp, popShape, clip = false)
+                            .clip(popShape)
+                            .background(colors.popupSurface)
+                            .border(1.dp, colors.popupBorder, popShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = pop.label,
+                            color = colors.primaryAccent,
+                            fontSize = 32.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
                 }
             }
         }
@@ -599,8 +594,8 @@ private fun CharKeyBox(
         Text(
             text = label,
             color = if (pressed) colors.primaryAccent else colors.textPrimary,
-            fontSize = 17.sp,
-            fontWeight = FontWeight.Medium,
+            fontSize = 28.sp,
+            lineHeight = 30.sp,
         )
     }
 }
