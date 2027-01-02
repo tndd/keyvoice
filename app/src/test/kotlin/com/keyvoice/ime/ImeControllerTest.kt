@@ -299,7 +299,7 @@ class ImeControllerTest {
         val controller = ImeController(
             converter = KanaKanjiConverter(TrieDictionary.loadBundled()), scope = this,
             dictationSuspects = { listOf(Suspect(0, 2, "公演"), Suspect(3, 5, "落胎", sure = false)) },
-            heardDifferently = { text, raw ->
+            heardDifferently = { text, raw, _ ->
                 heard += "$text/$raw"
                 kotlinx.coroutines.delay(2000)
                 listOf(Suspect(3, 5, "虐待"))
@@ -318,9 +318,9 @@ class ImeControllerTest {
         assertEquals(listOf("公演", "虐待"), suspects())
 
         // 次の区切りに移ったら、前の聞き直しは反映しない。
-        controller.onDictationText("一つ目", "一つ目")
+        controller.onDictationText("一つ目の文", "一つ目の文")
         testScheduler.advanceTimeBy(1000)
-        controller.onDictationText("二つ目", "二つ目")
+        controller.onDictationText("二つ目の文", "二つ目の文")
         testScheduler.advanceTimeBy(1500)
         assertEquals(listOf("公演", "落胎"), suspects())
         testScheduler.advanceUntilIdle()
@@ -338,6 +338,122 @@ class ImeControllerTest {
         assertEquals(listOf("虐待"), suspects())
         controller.dismissDictationChunk()
         testScheduler.advanceUntilIdle()
+    }
+
+    /** 聞き直しの結果を [heard]（区切りの文 → 元の語と直し先）で返す。 */
+    private fun hearing(
+        scope: kotlinx.coroutines.CoroutineScope, bridge: ImeEditorBridge, converter: KanaKanjiConverter, heard: Map<String, Pair<String, String>>,
+    ) = ImeController(
+        converter = converter, scope = scope,
+        heardDifferently = { text, raw, _ ->
+            kotlinx.coroutines.delay(3000)
+            heard[raw]?.takeIf { it.first in text }
+                ?.let { (word, fixed) -> listOf(Suspect(text.indexOf(word), text.indexOf(word) + word.length, fixed)) }.orEmpty()
+        },
+    ).also {
+        it.editorBridge = bridge
+        it.applySettings(KeyVoiceSettings(detectSuspects = false, secondHearing = true))
+        it.startDictationSession()
+    }
+
+    @Test
+    fun earlierChunksAreFixedInOrderAfterSpeaking() = runTest {
+        val bridge = DictationBridge()
+        val converter = KanaKanjiConverter(TrieDictionary.loadBundled())
+        val c = hearing(this, bridge, converter, mapOf(
+            "育児放棄から落帯、" to ("落帯" to "虐待"), "主装の肖像画、" to ("主装" to "内閣総理大臣"), "航海的に使う。" to ("航海" to "効果")))
+        fun phrase() = c.uiState.value.dictationChunk?.phrase
+        c.onDictationText("育児放棄から落帯、")
+        c.onDictationText("主装の肖像画、")
+        testScheduler.advanceTimeBy(5000)
+        c.onDictationText("航海的に使う。")
+        testScheduler.advanceTimeBy(1000)
+        // 話している間は、前の区切りの直し先が見つかっても移らない。
+        assertEquals("使う", phrase()!!.options.first())
+
+        c.finishDictationSession()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("落帯", "虐待"), phrase()!!.options.take(2))
+        // 直すと次の怪しい語へ移る。文字数が変わっても、後ろの位置はずれない。
+        c.chooseDictationPhrase("虐待")
+        testScheduler.advanceUntilIdle()
+        assertEquals("育児放棄から虐待、主装の肖像画、航海的に使う。", bridge.committed.toString())
+        val second = phrase()!!.options
+        assertTrue(second.toString(), second[0].startsWith("主装") && second[1].startsWith("内閣総理大臣"))
+        c.chooseDictationPhrase(second[1])
+        testScheduler.advanceUntilIdle()
+        assertEquals("育児放棄から虐待、内閣総理大臣の肖像画、航海的に使う。", bridge.committed.toString())
+        val third = phrase()!!.options
+        assertTrue(third.toString(), third[0].startsWith("航海") && third[1].startsWith("効果"))
+        c.chooseDictationPhrase(third[1])
+        testScheduler.advanceUntilIdle()
+        assertEquals("育児放棄から虐待、内閣総理大臣の肖像画、効果的に使う。", bridge.committed.toString())
+        assertEquals("効果的に使う。", c.uiState.value.dictationChunk?.text)
+        // 元の語とは読みが違うので、読みの変換としては覚えない。
+        assertEquals(emptyList<Any>(), converter.dictionary.exportUserHistory())
+    }
+
+    @Test
+    fun keepingAWordSkipsItAndDoesNotSuggestItAgain() = runTest {
+        val bridge = DictationBridge()
+        val c = hearing(this, bridge, KanaKanjiConverter(TrieDictionary.loadBundled()),
+            mapOf("落帯の話、" to ("落帯" to "虐待"), "主装の絵。" to ("主装" to "首相")))
+        fun phrase() = c.uiState.value.dictationChunk?.phrase
+        c.onDictationText("落帯の話、")
+        c.onDictationText("主装の絵。")
+        c.finishDictationSession()
+        testScheduler.advanceUntilIdle()
+        val first = phrase()!!.options.first()
+        assertTrue(first, first.startsWith("落帯"))
+        c.chooseDictationPhrase(first)
+        testScheduler.advanceUntilIdle()
+        assertTrue(phrase()!!.options.first().startsWith("主装"))
+        c.chooseDictationPhrase(phrase()!!.options.first())
+        testScheduler.advanceUntilIdle()
+        // どちらもそのままにしたので、勧める語は残らない。
+        assertEquals("落帯の話、主装の絵。", bridge.committed.toString())
+        assertEquals(emptyList<Suspect>(), c.uiState.value.dictationChunk?.suspects)
+    }
+
+    @Test
+    fun editsWhileListeningDoNotShiftTheFix() = runTest {
+        val bridge = DictationBridge()
+        val c = hearing(this, bridge, KanaKanjiConverter(TrieDictionary.loadBundled()),
+            mapOf("資料の落帯、" to ("落帯" to "虐待")))
+        c.onDictationText("会社に行きました。")
+        c.onDictationText("資料の落帯、")
+        c.onDictationText("終わり。")
+        testScheduler.advanceTimeBy(500)
+        // 聞き直しを待つ間に、前の区切りと、聞き直している区切りの両方で文字数を変える。
+        assertTrue(c.onTapDictation("会社に行きました。資料の落帯、終わり。".length))
+        testScheduler.advanceTimeBy(100)
+        c.chooseDictationPhrase("カンパニーに")
+        assertTrue(c.onTapDictation("資料の落帯、終わり。".length))
+        testScheduler.advanceTimeBy(100)
+        c.chooseDictationPhrase("マテリアルの")
+        c.finishDictationSession()
+        testScheduler.advanceUntilIdle()
+        assertEquals("カンパニーに行きました。マテリアルの落帯、終わり。", bridge.committed.toString())
+        assertTrue(c.onTapDictation("落帯、終わり。".length))
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("落帯", "虐待"), c.uiState.value.dictationChunk!!.phrase!!.options.take(2))
+        c.chooseDictationPhrase("虐待")
+        testScheduler.advanceUntilIdle()
+        assertEquals("カンパニーに行きました。マテリアルの虐待、終わり。", bridge.committed.toString())
+    }
+
+    @Test
+    fun typingInBetweenDropsTheOldFixes() = runTest {
+        val bridge = DictationBridge()
+        val c = hearing(this, bridge, KanaKanjiConverter(TrieDictionary.loadBundled()), mapOf("落帯の話、" to ("落帯" to "虐待")))
+        c.onDictationText("落帯の話、")
+        c.dismissDictationChunk()
+        bridge.committed.append("手で打った文。")
+        c.onDictationText("続きの文。")
+        c.finishDictationSession()
+        testScheduler.advanceUntilIdle()
+        assertTrue(c.uiState.value.dictationChunk!!.phrase!!.options.none { "虐待" in it })
+        assertEquals("落帯の話、手で打った文。続きの文。", bridge.committed.toString())
     }
 
     @Test

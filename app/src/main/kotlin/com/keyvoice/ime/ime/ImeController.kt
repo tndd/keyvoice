@@ -83,7 +83,7 @@ class ImeController(
     dictationGuesses: suspend (String) -> List<String> = { emptyList() },
     learnGuess: (raw: String, chosen: String, undo: Boolean) -> Unit = { _, _, _ -> },
     dictationSuspects: suspend (String) -> List<Suspect> = { emptyList() },
-    heardDifferently: suspend (text: String, raw: String) -> List<Suspect> = { _, _ -> emptyList() },
+    heardDifferently: suspend (text: String, raw: String, before: String) -> List<Suspect> = { _, _, _ -> emptyList() },
     rewriteDictation: suspend (String) -> String? = { null },
     private val onPersistHistory: suspend () -> Unit = {},
     /** かな漢字変換を実行する場所。null なら打鍵の処理の中で変換し終える。 */

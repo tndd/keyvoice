@@ -233,7 +233,7 @@ class KeyVoiceImeService :
             dictationSuspects = { text ->
                 app.dictationSuspects(text, edits.context(text).before, KeyVoiceApp.OPTION_GAIN).map { it.first }
             },
-            heardDifferently = { text, raw -> app.heardDifferently(text, raw, edits.context(text).before) },
+            heardDifferently = { text, raw, before -> app.heardDifferently(text, raw, before.ifEmpty { edits.context(text).before }) },
         )
         bridge = InputConnectionBridge(
             history = history,

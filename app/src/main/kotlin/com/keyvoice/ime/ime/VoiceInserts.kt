@@ -14,7 +14,7 @@ internal class VoiceInserts(
     private val dictationVariants: suspend (String) -> List<String>,
     private val dictationSuspects: suspend (String) -> List<Suspect>,
     /** 音声を別のモデルで聞き直して、文と食い違った箇所。時間がかかる。 */
-    private val heardDifferently: suspend (text: String, raw: String) -> List<Suspect>,
+    private val heardDifferently: suspend (text: String, raw: String, before: String) -> List<Suspect>,
     private val settings: () -> com.keyvoice.ime.data.KeyVoiceSettings,
     private val rewriteDictation: suspend (String) -> String?,
     private val precedes: (String) -> Boolean,
@@ -37,9 +37,52 @@ internal class VoiceInserts(
     private var learnedGuess: String? = null
     /** 今回の音声入力で、カーソルの前へ続けて入れた本文。 */
     private var session = ""
+    /** 話し終えた。話している間は、前の区切りの直し先が見つかっても移らない。 */
+    private var ended = false
+
+    /** [session] の中の、ひと区切り。位置は本文を直すたびにずらす。 */
+    private class Part(var start: Int, var end: Int, val raw: String, var job: Job? = null)
+
+    /** [session] の [start] から [end] の手前までの直し先。[heard] は聞き直した結果で、元の語とは読みが違うことがある。 */
+    private class Fix(var start: Int, var end: Int, val replacement: String, val sure: Boolean, val heard: Boolean) {
+        fun overlaps(from: Int, to: Int) = start < to && from < end
+    }
+
+    private val parts = mutableListOf<Part>()
+    private val fixes = mutableListOf<Fix>()
+    /** 自分で表記を決めた箇所。直し先を出し直さない。 */
+    private val settled = mutableListOf<Fix>()
 
     fun startDictationSession() {
         session = ""
+        ended = false
+        clearFixes()
+    }
+
+    private fun clearFixes() {
+        parts.forEach { it.job?.cancel() }
+        parts.clear()
+        fixes.clear()
+        settled.clear()
+    }
+
+    /** [session] の [start] から [end] の手前までを [text] にし、後ろの位置をずらす。 */
+    private fun edit(start: Int, end: Int, text: String) {
+        session = session.replaceRange(start, end, text)
+        val delta = text.length - (end - start)
+        parts.removeAll { part ->
+            when {
+                part.end <= start -> false
+                part.start >= end -> { part.start += delta; part.end += delta; false }
+                start >= part.start && end <= part.end -> { part.end += delta; false }
+                else -> { part.job?.cancel(); true }
+            }
+        }
+        for (list in listOf(fixes, settled)) list.removeAll { fix ->
+            if (fix.start >= end) { fix.start += delta; fix.end += delta }
+            else if (fix.end > start) return@removeAll true
+            false
+        }
     }
 
     /** 区切りを入れる前にカーソルを末尾へ戻し、自分で選んでいた文節を返す。 */
@@ -52,18 +95,23 @@ internal class VoiceInserts(
     fun rememberDictation(text: String, raw: String, kept: DictationPhrase? = null) {
         // 間に手で入力した文があれば、そこから数え直す。
         val continued = session.isNotEmpty() && precedes(session + text)
+        if (!continued) clearFixes()
         session = if (continued) session + text else text
+        val part = Part(session.length - text.length, session.length, raw).also(parts::add)
         dismissDictationChunk()
         val phrase = kept?.takeIf { continued }
         _uiState.update { it.copy(dictationChunk = DictationChunk(text, raw, phrase = phrase)) }
         if (phrase != null) park(phrase) else selectDefault()
         findSuspects(text)
+        listen(part)
     }
 
     /** 話し終えた時点の全文を記録する。 */
     fun finishDictationSession() {
+        ended = true
         val chunk = _uiState.value.dictationChunk ?: return
         returnCursor()
+        if (chunk.phrase?.picked != true && nextFix() != null) selectDefault()
         if (chunk.rewrite != null || !session.endsWith(chunk.text) || !precedes(session)) return
         offerRewrite()
     }
@@ -108,6 +156,7 @@ internal class VoiceInserts(
         if (text == rewrite.current) return closeDictationVariants()
         if (!replace(rewrite.current, text)) return
         session = text
+        clearFixes()
         suspectJob?.cancel()
         updateChunk {
             it.copy(suspects = emptyList(), phrase = null, rewrite = rewrite.copy(applied = text == rewrite.text, open = false))
@@ -117,30 +166,63 @@ internal class VoiceInserts(
 
     private fun findSuspects(text: String) {
         suspectJob?.cancel()
-        val current = settings()
-        if (!current.detectSuspects && !current.secondHearing) return
-        val raw = _uiState.value.dictationChunk?.raw ?: return
+        if (!settings().detectSuspects) return
         suspectJob = scope.launch {
-            val found = if (current.detectSuspects) orNull { dictationSuspects(text) }.orEmpty() else emptyList()
-            showSuspects(text, found)
-            if (!current.secondHearing) return@launch
-            val heard = orNull { heardDifferently(text, raw) }.orEmpty()
-            if (heard.isEmpty()) return@launch
-            // 音声の裏付けがある聞き直しを優先する。
-            val rest = found.filter { a -> heard.none { it.start < a.end && a.start < it.end } }
-            showSuspects(text, (heard + rest).sortedBy { it.start })
+            val found = orNull { dictationSuspects(text) }.orEmpty()
+            val chunk = _uiState.value.dictationChunk ?: return@launch
+            if (chunk.text != text || chunk.rewrite?.applied == true || !session.endsWith(text)) return@launch
+            addFixes(session.length - text.length, text.length, found, heard = false)
         }
     }
 
-    private fun showSuspects(text: String, found: List<Suspect>) {
-        var applied = false
-        updateChunk { chunk ->
-            applied = chunk.text == text && chunk.rewrite?.applied != true
-            if (!applied) chunk else chunk.copy(suspects = found, phrase = chunk.phrase?.let { withSuspects(it, found, text) })
+    /** 区切りを聞き直す。次の区切りが来ても続ける。 */
+    private fun listen(part: Part) {
+        part.job?.cancel()
+        if (!settings().secondHearing) return
+        part.job = scope.launch {
+            while (part in parts) {
+                val text = session.substring(part.start, part.end)
+                val found = orNull { heardDifferently(text, part.raw, session.take(part.start)) }.orEmpty()
+                if (part !in parts) return@launch
+                // 待つ間にこの区切りを直していたら、今の文と比べ直す。
+                if (session.substring(part.start, part.end) != text) continue
+                return@launch addFixes(part.start, text.length, found, heard = true)
+            }
         }
-        // 自分で選んでいなければ、誤りらしい語のある文節へ移る。
-        if (applied && found.any { it.sure } && _uiState.value.dictationChunk?.phrase?.picked != true) selectDefault()
     }
+
+    private fun addFixes(base: Int, length: Int, found: List<Suspect>, heard: Boolean) {
+        for (item in found) {
+            if (item.start < 0 || item.end > length) continue
+            val fix = Fix(base + item.start, base + item.end, item.replacement, item.sure, heard)
+            if (settled.any { it.overlaps(fix.start, fix.end) }) continue
+            // 音声の裏付けがある聞き直しを優先する。
+            if (!heard && fixes.any { it.heard && it.overlaps(fix.start, fix.end) }) continue
+            if (heard) fixes.removeAll { !it.heard && it.overlaps(fix.start, fix.end) }
+            fixes += fix
+        }
+        fixes.sortBy { it.start }
+        updateChunk { it.copy(suspects = localFixes(it.text), phrase = it.phrase?.let(::withFixes)) }
+        val phrase = _uiState.value.dictationChunk?.phrase
+        // 自分で選んでいる間と、すでに怪しい語を示している間は動かさない。
+        if (nextFix() == null || phrase != null && (phrase.picked || underReview(phrase))) return
+        selectDefault()
+    }
+
+    /** 直前の区切り [chunk] の中にある直し先を、区切りの中の位置で返す。 */
+    private fun localFixes(chunk: String): List<Suspect> {
+        if (!session.endsWith(chunk)) return emptyList()
+        val base = session.length - chunk.length
+        return fixes.filter { it.start >= base }.map { Suspect(it.start - base, it.end - base, it.replacement, it.sure) }
+    }
+
+    /** 次に勧める直し先。話している間は直前の区切りだけから選ぶ。 */
+    private fun nextFix(from: Int = 0): Fix? {
+        val sure = fixes.filter { it.sure && (ended || it.start >= (parts.lastOrNull()?.start ?: 0)) }
+        return sure.firstOrNull { it.start >= from } ?: sure.firstOrNull()
+    }
+
+    private fun underReview(phrase: DictationPhrase) = fixes.any { it.sure && it.overlaps(phrase.start, phrase.end) }
 
     /** 一覧を開き、直前の区切りの全文候補を作る。 */
     fun convertDictationChunk() {
@@ -174,13 +256,18 @@ internal class VoiceInserts(
         val chunk = _uiState.value.dictationChunk ?: return
         if (text == chunk.text) return closeDictationVariants()
         if (!replace(chunk.text, text)) return
-        session = if (session.endsWith(chunk.text)) session.dropLast(chunk.text.length) + text else text
+        if (session.endsWith(chunk.text)) edit(session.length - chunk.text.length, session.length, text)
+        else {
+            session = text
+            clearFixes()
+        }
         learnedGuess?.let { learnGuess(chunk.source, it, true) }
         learnedGuess = text.takeIf { it in chunk.guesses.orEmpty() && _uiState.value.allowLearning }
         learnedGuess?.let { learnGuess(chunk.source, it, false) }
         updateChunk { it.copy(text = text, open = false, suspects = emptyList(), phrase = null) }
         selectDefault()
         findSuspects(text)
+        parts.lastOrNull()?.takeIf { it.end == session.length }?.let(::listen)
         // 整える対象の全文が変わったので作り直す。
         if (chunk.rewrite != null) offerRewrite()
     }
@@ -218,10 +305,8 @@ internal class VoiceInserts(
 
     /** 誤りらしい語のある文節、なければ末尾の文節を選ぶ。カーソルは動かさない。 */
     private fun selectDefault() {
-        val chunk = _uiState.value.dictationChunk ?: return
-        val suspect = chunk.suspects.firstOrNull { it.sure }
-        val offset = if (suspect != null && session.endsWith(chunk.text)) session.length - chunk.text.length + suspect.start
-        else session.indexOfLast { it.isLetterOrDigit() }
+        if (_uiState.value.dictationChunk == null) return
+        val offset = nextFix()?.start ?: session.indexOfLast { it.isLetterOrDigit() }
         if (offset >= 0) find(offset, picked = false)
     }
 
@@ -231,21 +316,23 @@ internal class VoiceInserts(
         phraseJob = scope.launch {
             val found = orNull { phraseAt(text, offset) }?.copy(picked = picked)
             if (text != session) return@launch
-            updateChunk { it.copy(phrase = found?.let { phrase -> withSuspects(phrase, it.suspects, it.text) }) }
-            if (park && found != null) park(found)
+            val phrase = found?.let(::withFixes)
+            updateChunk { it.copy(phrase = phrase) }
+            if (park && phrase != null) park(phrase)
         }
     }
 
     /** 誤りらしい語の直し先を、今の表記のすぐ後に並べる。 */
-    private fun withSuspects(phrase: DictationPhrase, suspects: List<Suspect>, chunk: String): DictationPhrase {
-        if (!session.endsWith(chunk)) return phrase
-        val base = session.length - chunk.length
-        val word = phrase.options.first()
-        val fixed = suspects.mapNotNull {
-            val from = base + it.start - phrase.start
-            val to = base + it.end - phrase.start
-            if (from < 0 || to > word.length) null else word.replaceRange(from, to, it.replacement)
+    private fun withFixes(phrase: DictationPhrase): DictationPhrase {
+        val inside = fixes.filter { it.start >= phrase.start && it.start < phrase.end }
+        // 直し先が次の文節にまたがるときは、そこまでをまとめて直す。
+        inside.firstOrNull { it.end > phrase.end }?.let { wide ->
+            val word = session.substring(phrase.start, wide.end)
+            return phrase.copy(end = wide.end, reading = "",
+                options = listOf(word, word.replaceRange(wide.start - phrase.start, word.length, wide.replacement)))
         }
+        val word = phrase.options.first()
+        val fixed = inside.map { word.replaceRange(it.start - phrase.start, it.end - phrase.start, it.replacement) }
         return phrase.copy(options = (listOf(word) + fixed + phrase.options).distinct())
     }
 
@@ -255,26 +342,52 @@ internal class VoiceInserts(
         if (rest.none { it.isLetterOrDigit() }) returnCursor() else parkCursor(rest.length)
     }
 
+    /** 文節を [text] に直す。怪しい語を確かめている間は、今の表記を選ぶとそのままにして次へ進む。 */
     fun choosePhrase(text: String) {
         val chunk = _uiState.value.dictationChunk ?: return
         val phrase = chunk.phrase ?: return
+        val reviewing = underReview(phrase)
+        if (text == phrase.options.first()) {
+            closeDictationVariants()
+            if (reviewing) {
+                fixes.removeAll { it.overlaps(phrase.start, phrase.end) }
+                settle(phrase.start, phrase.end)
+                updateChunk { it.copy(suspects = localFixes(it.text)) }
+                advance(phrase.end)
+            }
+            return
+        }
         val old = session
-        if (text == phrase.options.first()) return closeDictationVariants()
         if (!replace(old.substring(phrase.start), text + old.substring(phrase.end))) return
-        session = old.replaceRange(phrase.start, phrase.end, text)
-        learnPhrase(phrase.reading, text)
+        // 聞き直した語は元の語と読みが違うので、元の読みでは覚えない。
+        val reheard = fixes.any {
+            it.heard && it.start >= phrase.start && it.end <= phrase.end && text ==
+                old.substring(phrase.start, it.start) + it.replacement + old.substring(it.end, phrase.end)
+        }
+        edit(phrase.start, phrase.end, text)
+        settle(phrase.start, phrase.start + text.length)
+        if (!reheard && phrase.reading.isNotEmpty()) learnPhrase(phrase.reading, text)
         // 直前の区切りの中なら、区切りの本文も合わせる。前の区切りにまたがる文節は対象を作り直す。
         val start = old.length - chunk.text.length
         val inside = old.endsWith(chunk.text) && phrase.end > start
         val changed = if (inside) session.substring(minOf(start, phrase.start)) else chunk.text
         val chosen = phrase.copy(end = phrase.start + text.length,
             options = (listOf(text) + phrase.options).distinct(), picked = true)
-        updateChunk {
-            it.copy(text = changed, phrase = chosen, open = false, suspects = if (inside) emptyList() else it.suspects)
-        }
+        updateChunk { it.copy(text = changed, phrase = chosen, open = false, suspects = localFixes(changed)) }
         if (inside) findSuspects(changed)
         if (chunk.rewrite != null) offerRewrite()
-        park(chosen)
+        if (!reviewing || !advance(chosen.end)) park(chosen)
+    }
+
+    private fun settle(start: Int, end: Int) {
+        settled += Fix(start, end, "", sure = false, heard = false)
+    }
+
+    /** 話し終えていれば、[from] から後ろ、なければ先頭から、次の怪しい語へ移る。 */
+    private fun advance(from: Int): Boolean {
+        val next = (if (ended) nextFix(from) else null) ?: return false
+        find(next.start, picked = true, park = true)
+        return true
     }
 
     /** 区切りの後ろが変わっていたら、別の場所を書き換えないように何もしない。 */
