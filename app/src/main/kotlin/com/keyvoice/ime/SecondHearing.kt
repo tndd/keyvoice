@@ -28,6 +28,9 @@ internal class SecondHearing(
     private val engine = SherpaOnnxAsrEngine(modelManager, numThreads = 2)
     private var latest: Pair<String, Deferred<String?>>? = null
     private var unload: Job? = null
+    /** 読み込み中か読み込み済み。空きメモリは読み込みで減るので、始めた後は調べ直さない。 */
+    @Volatile
+    private var admitted = false
 
     /** 話し始めたら、先にモデルを読み込んでおく。 */
     fun prepare(used: ModelId) {
@@ -50,7 +53,7 @@ internal class SecondHearing(
             val model = model(used)
             if (model == null) {
                 // 使わなくなったら、読み込み済みの分を持ち続けない。
-                if (engine.isLoaded) engine.release()
+                if (admitted) release()
                 return@async null
             }
             try {
@@ -76,7 +79,9 @@ internal class SecondHearing(
         if (used == MODEL || !modelManager.isInstalled(MODEL)) return null
         val memory = ActivityManager.MemoryInfo()
         context.getSystemService(ActivityManager::class.java).getMemoryInfo(memory)
-        return MODEL.takeIf { engine.isLoaded || memory.availMem - memory.threshold > requiredMemory }
+        if (!admitted && memory.availMem - memory.threshold <= requiredMemory) return null
+        admitted = true
+        return MODEL
     }
 
     @Synchronized
@@ -84,8 +89,13 @@ internal class SecondHearing(
         unload?.cancel()
         unload = scope.launch {
             delay(UNLOAD_MS)
-            engine.release()
+            release()
         }
+    }
+
+    private suspend fun release() {
+        admitted = false
+        engine.release()
     }
 
     private companion object {

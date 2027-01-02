@@ -69,7 +69,6 @@ class SherpaOnnxAsrEngine(
     private var recognizer: OfflineRecognizer? = null
     private var online: OnlineRecognizer? = null
     private var vad: Vad? = null
-    @Volatile
     private var loaded: RecognitionPlan? = null
 
     private fun load(plan: RecognitionPlan) {
@@ -274,8 +273,6 @@ class SherpaOnnxAsrEngine(
             }
         }
     }
-
-    val isLoaded get() = loaded != null
 
     /** 最初の認識を待たせないよう、先に読み込む。 */
     suspend fun prepare(model: ModelId) = withContext(Dispatchers.Default) {
