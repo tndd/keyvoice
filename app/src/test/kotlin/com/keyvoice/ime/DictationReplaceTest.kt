@@ -15,7 +15,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
-import androidx.test.platform.app.InstrumentationRegistry
+import com.keyvoice.converter.KanaKanjiConverter
+import com.keyvoice.converter.TrieDictionary
 import com.keyvoice.ime.ime.EditorConnection
 import com.keyvoice.ime.ime.EditorHistory
 import com.keyvoice.ime.ime.ImeController
@@ -25,22 +26,24 @@ import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 
 /** 音声の区切りの差し替えを、標準の EditText 以外の入力欄の実際の接続で確かめる。 */
+@RunWith(RobolectricTestRunner::class)
 class DictationReplaceTest {
     @get:Rule val compose = createComposeRule()
 
     private fun replacesIn(tag: String, text: () -> String, view: () -> View) {
         compose.onNodeWithTag(tag).performClick()
         compose.waitForIdle()
-        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as KeyVoiceApp
         lateinit var controller: ImeController
         val messages = mutableListOf<String>()
         fun step(action: () -> Unit) { compose.runOnUiThread(action); compose.waitForIdle() }
         step {
             val target = checkNotNull(view().onCreateInputConnection(EditorInfo())) { "入力欄の接続がない" }
             val editor = EditorConnection(target)
-            controller = ImeController(app.converter, CoroutineScope(Dispatchers.Main))
+            controller = ImeController(KanaKanjiConverter(TrieDictionary.loadBundled()), CoroutineScope(Dispatchers.Main))
             controller.editorBridge = InputConnectionBridge(EditorHistory(), { editor }, { EditorInfo() }, { false },
                 { null }, {}, { messages += it })
             controller.onDictationText("前の文。")

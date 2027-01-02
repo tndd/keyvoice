@@ -8,16 +8,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
-import androidx.test.platform.app.InstrumentationRegistry
 import com.keyvoice.ime.ime.DictationChunk
 import com.keyvoice.ime.ime.DictationPhrase
 import com.keyvoice.ime.ime.DictationRewrite
@@ -27,8 +24,11 @@ import com.keyvoice.ime.ime.ui.DictationVariantsPanel
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 
 /** 気になる語の印と、その語だけを直す行を、幅の狭い画面で確かめる。 */
+@RunWith(RobolectricTestRunner::class)
 class DictationSuspectUiTest {
     @get:Rule val compose = createComposeRule()
 
@@ -42,10 +42,7 @@ class DictationSuspectUiTest {
                 }
             }
         }
-        InstrumentationRegistry.getInstrumentation().targetContext.cacheDir.resolve("guesses.png").outputStream().use {
-            compose.onNodeWithTag("dictation").captureToImage().asAndroidBitmap()
-                .compress(android.graphics.Bitmap.CompressFormat.PNG, 90, it)
-        }
+        compose.onNodeWithTag("dictation").saveScreen("guesses.png")
         compose.onNodeWithText("もしかして", substring = true).assertExists()
         compose.onNodeWithText("キーボードの設定").performClick()
         assertEquals("キーボードの設定", chosen)
@@ -88,11 +85,7 @@ class DictationSuspectUiTest {
                 }
             }
         }
-        val dir = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
-        dir.resolve("suspects.png").outputStream().use {
-            compose.onNodeWithTag("dictation").captureToImage().asAndroidBitmap()
-                .compress(android.graphics.Bitmap.CompressFormat.PNG, 90, it)
-        }
+        compose.onNodeWithTag("dictation").saveScreen("suspects.png")
         compose.onNodeWithText("この語だけ直す", substring = true).performClick()
         assertEquals("今回の件については、それ以外の方法も検討したいと思います。", chosen)
     }

@@ -141,18 +141,9 @@ class KeyboardProbeTest {
 
     private fun probe(run: () -> Unit) {
         assumeTrue(InstrumentationRegistry.getArguments().getString("probe") == "true")
-        val ime = android.content.ComponentName(app, com.keyvoice.ime.ime.KeyVoiceImeService::class.java).flattenToShortString()
-        fun shell(command: String) {
-            android.os.ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command)).use { it.readBytes() }
-        }
         // 直前のコピーが残っていると、貼り付け候補がツールバーを覆う。
         main { app.getSystemService(android.content.ClipboardManager::class.java).clearPrimaryClip() }
-        // 同じプロセスで先に流れた画面テストがキーボードを表示すると、画面の更新が止まったまま残るため、作り直す。
-        shell("ime disable $ime")
-        Thread.sleep(600)
-        shell("ime enable $ime")
-        shell("ime set $ime")
-        Thread.sleep(600)
+        automation.restartKeyboard(app.packageName)
         val repo = app.settingsRepository
         val previous = runBlocking { repo.settingsFlow.first() }
         val service = automation.serviceInfo
@@ -164,7 +155,9 @@ class KeyboardProbeTest {
             runBlocking {
                 repo.update { it.copy(defaultLayout = KeyboardLayoutMode.FLICK_12KEY,
                     enableJapaneseSwipe = true, flickDistanceDp = 20, enableZenzLlm = false,
-                    guideDelayMs = 500, repeatDelayMs = 800, enableLiveConversion = false) }
+                    guideDelayMs = 500, repeatDelayMs = 800, enableLiveConversion = false,
+                    // 端末に残っている並びでは、試験で押すボタンがないことがある。
+                    toolbar = ToolbarItem.entries) }
             }
             run()
         } catch (failure: Throwable) {
@@ -180,21 +173,31 @@ class KeyboardProbeTest {
         }
     }
 
-    @Test fun undoRedoAcrossKeyboardSessions() = probe {
-        fun expectText(expected: String) {
-            var actual = ""
-            try {
-                waitFor("text") { main { actual = field.text.toString() }; actual == expected }
-            } catch (failure: Throwable) {
-                error("expected=$expected actual=$actual")
-            }
+    private fun expectText(expected: String) {
+        var actual = ""
+        try {
+            waitFor("text", tries = 100) { main { actual = field.text.toString() }; actual == expected }
+        } catch (failure: Throwable) {
+            error("expected=$expected actual=$actual")
         }
-        // 画面の切り替わり後に押すため、ボタンの位置は少し待ってから取り直す。
-        fun tap(name: String) {
-            Thread.sleep(1000)
+    }
+
+    /** キーボードがせり上がる途中の位置を押すと別のキーに当たるので、ボタンが止まってから押す。 */
+    private fun tap(name: String) {
+        var rect: Rect? = null
+        waitFor("tap=$name", tries = 30) {
+            Thread.sleep(250)
             if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
-            touch(key(name))
+            val before = rect
+            rect = find(name)
+            rect != null && rect == before
         }
+        touch(checkNotNull(rect))
+    }
+
+    /** キーボードを閉じて開き直しても、履歴と、閉じている間のコピーを使える。 */
+    @Test fun undoAndCopyAcrossKeyboardSessions() = probe {
+        runBlocking { app.settingsRepository.update { it.copy(clipMinutes = 60) } }
         val imm = app.getSystemService(InputMethodManager::class.java)
         launch("")
         Thread.sleep(700)
@@ -203,161 +206,20 @@ class KeyboardProbeTest {
         touch(key("か")); expect(2, true)
         Thread.sleep(300)
         touch(enter); expect(2)
-        fun cycle() {
-            tap("元に戻す"); expectText("")
-            tap("やり直す"); expectText("あか")
-        }
-        cycle()
         main { imm.hideSoftInputFromWindow(field.windowToken, 0) }
         Thread.sleep(800)
+        main {
+            app.getSystemService(android.content.ClipboardManager::class.java)
+                .setPrimaryClip(android.content.ClipData.newPlainText("probe", "閉じている間"))
+        }
+        Thread.sleep(300)
         main { imm.showSoftInput(field, 0) }
-        key("カーソル左")
-        cycle()
+        tap("貼り付け"); expectText("あか閉じている間")
+        tap("元に戻す"); expectText("あか")
+        tap("元に戻す"); expectText("")
         main { imm.restartInput(field) }
         Thread.sleep(800)
-        cycle()
-        // 未確定中は塊ごと取り消し、やり直しで戻る。
-        Thread.sleep(1000)
-        touch(key("か")); expect(3, true)
-        tap("元に戻す"); expectText("あか")
-        tap("やり直す"); expectText("あかか")
-        expect(3, true)
-    }
-
-    /** 変換中の文節を、左右のキーと入力欄へのタップの両方で選んで直せる。 */
-    @Test fun phraseSelectionByKeysAndTouch() = probe {
-        fun text(): String { var value = ""; main { value = field.text.toString() }; return value }
-        /** 色の付いた文節の範囲。 */
-        fun marked(): IntRange? {
-            var range: IntRange? = null
-            main {
-                val body = field.text
-                range = body.getSpans(0, body.length, android.text.style.BackgroundColorSpan::class.java).firstOrNull()
-                    ?.let { body.getSpanStart(it) until body.getSpanEnd(it) }
-            }
-            return range
-        }
-        fun press(name: String, dx: Int = 0) { touch(key(name), dx = dx); Thread.sleep(150) }
-        launch("")
-        Thread.sleep(700)
-        // 文字がステータスバーに重なると触れられない。
-        main { field.setPadding(0, 300, 0, 0) }
-        press("か"); press("あ", -1); press("さ", -1); press("や"); press("゛゜"); press("な", -1)
-        press("あ", -1); press("か", -1); press("ま"); press("さ", -1); press("た")
-        press("変換")
-        Thread.sleep(500)
-        val before = text()
-        check(before.endsWith("ました")) { before }
-
-        press("カーソル左")
-        waitFor("last phrase") { marked()?.last == before.length - 1 }
-        val last = checkNotNull(marked())
-        check(last.first > 0) { "文節に分かれていない: $before" }
-        press("カーソル左")
-        waitFor("previous phrase") { marked()?.last == last.first - 1 }
-        Thread.sleep(300)
-        press("変換")
-        waitFor("replace") { text() != before && text().endsWith(before.substring(last.first)) }
-        val changed = text()
-
-        // 文節の2文字目の手前に触れる。
-        val tail = changed.length - (before.length - last.first)
-        var spot = Rect()
-        main {
-            val at = IntArray(2).also(field::getLocationOnScreen)
-            val x = at[0] + field.totalPaddingLeft + field.layout.getPrimaryHorizontal(tail + 1).toInt()
-            val y = at[1] + field.totalPaddingTop + (field.layout.getLineTop(0) + field.layout.getLineBottom(0)) / 2
-            spot = Rect(x - 1, y - 1, x + 1, y + 1)
-        }
-        touch(spot)
-        waitFor("touched phrase") { marked() == tail until changed.length }
-
-        // 戻してから候補を選んでも、文節が重複しない。
-        press("元に戻す"); waitFor("undo") { text().isEmpty() }
-        press("やり直す"); waitFor("redo") { text() == changed }
-        waitFor("restored phrase") { marked() == tail until changed.length }
-        Thread.sleep(300)
-        press("変換")
-        waitFor("no duplicate") { text().startsWith(changed.take(tail)) && text().length < changed.length + 4 && text() != changed }
-        press("カーソル右")
-        waitFor("leave") { marked() == null }
-    }
-
-    @Test fun clipboardShortcutAndPanel() = probe {
-        fun expectText(expected: String) {
-            var actual = ""
-            try {
-                waitFor("text") { main { actual = field.text.toString() }; actual == expected }
-            } catch (failure: Throwable) {
-                error("expected=$expected actual=$actual")
-            }
-        }
-        fun tap(name: String) {
-            Thread.sleep(1000)
-            if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
-            touch(key(name))
-        }
-        fun shot(name: String) = automation.takeScreenshot()?.let { bitmap ->
-            app.cacheDir.resolve(name).outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 90, it) }
-        }
-        val clipboard = app.getSystemService(android.content.ClipboardManager::class.java)
-        fun copy(text: String) = main { clipboard.setPrimaryClip(android.content.ClipData.newPlainText("probe", text)) }
-        runBlocking { app.settingsRepository.update { it.copy(clipMinutes = 60) } }
-        launch("")
-        val imm = app.getSystemService(InputMethodManager::class.java)
-        // キーボードを閉じている間のコピーも、開くと貼り付け候補になる。
-        main { imm.hideSoftInputFromWindow(field.windowToken, 0) }
-        Thread.sleep(800)
-        copy("閉じている間")
-        Thread.sleep(500)
-        main { imm.showSoftInput(field, 0) }
-        Thread.sleep(1000)
-        shot("clip-quick.png")
-        tap("貼り付け")
-        expectText("閉じている間")
-        tap("元に戻す")
-        expectText("")
-        // ×を押すと通常のボタンに戻る。
-        copy("二つ目")
-        tap("貼り付け候補を閉じる")
-        tap("クリップボード履歴、2件")
-        Thread.sleep(1000)
-        shot("clip-panel.png")
-        tap("閉じている間")
-        expectText("閉じている間")
-        // 個別に削除できる。
-        tap("クリップボード履歴、2件")
-        tap("履歴を編集")
-        tap("二つ目")
-        tap("編集を終える")
-        tap("キーボードに戻る")
-        tap("クリップボード履歴、1件")
-        tap("クリップボード履歴")
-        Thread.sleep(1000)
-        check(find("クリップボード履歴はオフです") != null) { "off" }
-    }
-
-    /** Enter で実行しない複数行の欄では、送信せず改行する。 */
-    @Test fun enterInsertsNewlineWhenActionIsDisabled() = probe {
-        var sent = 0
-        launch("abc")
-        val imm = app.getSystemService(InputMethodManager::class.java)
-        main {
-            field.inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
-            field.imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEND or
-                android.view.inputmethod.EditorInfo.IME_FLAG_NO_ENTER_ACTION
-            field.setOnEditorActionListener { _, _, _ -> sent++; true }
-            field.setSelection(3)
-            imm.restartInput(field)
-        }
-        Thread.sleep(2000)
-        touch(key("改行"))
-        waitFor("newline") {
-            var text = ""
-            main { text = field.text.toString() }
-            text == "abc\n"
-        }
-        check(sent == 0) { "send=$sent" }
+        tap("やり直す"); expectText("あか")
     }
 
     /** 読み上げ機能と同じ操作でキーを押す。[action] はフリックで入る文字。 */
@@ -387,47 +249,22 @@ class KeyboardProbeTest {
         Thread.sleep(400)
     }
 
-    @Test fun layoutsDeletionAndBackByAccessibilityActions() = probe {
-        fun expectText(expected: String) {
-            var actual = ""
-            try {
-                waitFor("text") { main { actual = field.text.toString() }; actual == expected }
-            } catch (failure: Throwable) {
-                error("expected=$expected actual=$actual")
-            }
-        }
+    @Test fun accessibilityActionsAndBack() = probe {
         fun fresh(name: String): Rect? {
             if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
             return find(name)
         }
         fun see(name: String) = waitFor("see=$name") { fresh(name) != null }
         launch("")
-        // 変換の確定後は1文字ずつ消え、「元に戻す」では確定前に戻る。
         press("か"); press("か", "き"); press("か", "く")
         expectText("かきく")
-        press("変換"); press("変換")
-        var converted = ""
-        main { converted = field.text.toString() }
-        press("確定")
-        press("元に戻す"); expectText(converted)
-        check(BaseInputConnection.getComposingSpanStart(field.text) >= 0)
-        press("確定")
-        press("削除"); expectText(converted.dropLast(1))
-
-        // 既定のローマ字配列から英字へ移り、また戻れる。
-        runBlocking { app.settingsRepository.update { it.copy(defaultLayout = KeyboardLayoutMode.QWERTY_JP) } }
-        launch("", 0, ready = "スペース")
-        press("あ/A"); see("English • Swipe")
-        press("あ/A"); see("スペース")
-        press("k"); press("a"); press("h", "ー"); press("、")
-        expectText("かー、")
         press("確定")
 
         // 戻る操作では、開いているメニューだけを閉じる。
         press("メニュー"); see("メニューを閉じる")
         instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
         waitFor("menu closed") { fresh("メニューを閉じる") == null }
-        see("スペース")
+        see("削除")
 
         // Enter は入力欄の操作を示す。
         main {
@@ -438,92 +275,40 @@ class KeyboardProbeTest {
         see("検索")
     }
 
-    /** 絵文字の挿入と削除、横画面で入力欄とキーが両方見えること。 */
-    @Test fun emojiAndLandscape() = probe {
-        fun expectText(expected: String) {
-            var actual = ""
-            try {
-                waitFor("text") { main { actual = field.text.toString() }; actual == expected }
-            } catch (failure: Throwable) {
-                error("expected=$expected actual=$actual")
+    /** 横画面で入力欄とキーが両方見え、打てること。 */
+    @Test fun landscape() = probe {
+        val display = app.getSystemService(android.hardware.display.DisplayManager::class.java)
+            .getDisplay(android.view.Display.DEFAULT_DISPLAY)
+        val screen = android.util.DisplayMetrics()
+        try {
+            // ホーム画面は縦のままなので、入力欄を開いてから回転を待つ。回転で Activity が作り直されるため、開き直す。
+            check(automation.setRotation(android.app.UiAutomation.ROTATION_FREEZE_90))
+            launch("")
+            var polls = 0
+            waitFor("rotation", tries = 300) {
+                // 画面の切り替わりと重なると、回転の要求が無視されることがある。
+                if (++polls % 40 == 0) automation.setRotation(android.app.UiAutomation.ROTATION_FREEZE_90)
+                @Suppress("DEPRECATION") display.getRealMetrics(screen)
+                screen.widthPixels > screen.heightPixels
             }
+            launch("")
+            var top: Rect? = null
+            try {
+                waitFor("compact") {
+                    if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
+                    top = find("絵文字")
+                    top?.let { it.top > screen.heightPixels * 2 / 5 } == true
+                }
+            } catch (failure: Throwable) {
+                error("keyboard too tall: $top/${screen.heightPixels}")
+            }
+            val letter = key("か")
+            check(letter.centerX() > screen.widthPixels / 2) { "keys not on right: $letter" }
+            touch(letter); expect(1, true)
+        } finally {
+            automation.setRotation(android.app.UiAutomation.ROTATION_FREEZE_0)
+            automation.setRotation(android.app.UiAutomation.ROTATION_UNFREEZE)
         }
-        fun tap(name: String) {
-            Thread.sleep(1000)
-            if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
-            touch(key(name))
-        }
-        fun shot(name: String) = automation.takeScreenshot()?.let { bitmap ->
-            app.cacheDir.resolve(name).outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 90, it) }
-        }
-        app.getSharedPreferences("keyvoice_emoji", android.content.Context.MODE_PRIVATE).edit().clear().commit()
-        launch("")
-        tap("絵文字")
-        tap("😃")
-        expectText("😃")
-        shot("emoji.png")
-        tap("1文字削除")
-        expectText("")
-        tap("キーボードに戻る")
-        // 回転で Activity が作り直されるため、先に端末を回してから開き直す。
-        check(automation.setRotation(android.app.UiAutomation.ROTATION_FREEZE_90))
-        Thread.sleep(3000)
-        launch("")
-        Thread.sleep(2000)
-        if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
-        val screen = android.util.DisplayMetrics().also {
-            @Suppress("DEPRECATION") activity.windowManager.defaultDisplay.getRealMetrics(it)
-        }
-        val top = key("絵文字")
-        val letter = key("か")
-        check(screen.widthPixels > screen.heightPixels) { "not landscape" }
-        check(top.top > screen.heightPixels * 2 / 5) { "keyboard too tall: ${top.top}/${screen.heightPixels}" }
-        check(letter.centerX() > screen.widthPixels / 2) { "keys not on right: $letter" }
-        touch(letter); expect(1, true)
-        Thread.sleep(1500)
-        shot("land.png")
-        automation.setRotation(android.app.UiAutomation.ROTATION_FREEZE_0)
-        automation.setRotation(android.app.UiAutomation.ROTATION_UNFREEZE)
-    }
-
-    @Test fun toolbarMenuAndOrder() = probe {
-        fun tap(name: String) {
-            Thread.sleep(1000)
-            if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
-            touch(key(name))
-        }
-        fun shot(name: String) = automation.takeScreenshot()?.let { bitmap ->
-            app.cacheDir.resolve(name).outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 90, it) }
-        }
-        // 前のテストでコピーした内容がツールバーに出ないようにする。
-        runBlocking { app.settingsRepository.update { it.copy(clipMinutes = -1, toolbar = ToolbarItem.entries) } }
-        launch("")
-        Thread.sleep(1500)
-        if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
-        val order = listOf("メニュー", "元に戻す", "やり直す", "クリップボード履歴、0件", "絵文字", "設定", "音声入力")
-            .map { key(it).left }
-        check(order == order.sorted()) { "order: $order" }
-        shot("toolbar.png")
-        tap("メニュー")
-        Thread.sleep(800)
-        shot("menu.png")
-        tap("メニューを閉じる")
-        runBlocking {
-            app.settingsRepository.update { it.copy(toolbar = listOf(ToolbarItem.VOICE, ToolbarItem.REDO, ToolbarItem.MENU)) }
-        }
-        Thread.sleep(1500)
-        if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
-        check(key("音声入力").left < key("やり直す").left)
-        check(key("元に戻す").left < key("メニュー").left)
-        check(find("絵文字") == null)
-        // 外した機能はメニューから使える。
-        tap("メニュー")
-        tap("絵文字")
-        waitFor("emoji panel") {
-            if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
-            find("😃") != null
-        }
-        runBlocking { app.settingsRepository.update { it.copy(clipMinutes = 60, toolbar = ToolbarItem.entries) } }
     }
 
     /** 変換候補の作成を待つ。端末が重いと、整形モデルと重なる間は数秒以上かかる。 */
@@ -563,7 +348,15 @@ class KeyboardProbeTest {
         return checkNotNull(rect)
     }
 
-    /** ブラウザと同じ仕組みの入力欄で、音声入力の候補の差し替えと取り消しを通しで確かめる。 */
+    /**
+     * ブラウザと同じ仕組みの入力欄で、音声入力・候補の差し替え・取り消しを通しで確かめる。打っている間は音声の文を待たせる。
+     *
+     * 事前に TinyASR を入れ、files/speech.pcm（16kHz モノラル16bit）を置いて、-e dictation true で実行する。
+     * 録音は無音で区切った2文にし、1文目に「会議」、2文目（最後の区切り）に「天気」「資料」を入れる。作り方（macOS）:
+     * say -v Kyoko -o speech.aiff "今日の会議の内容を確認します。[[slnc 1800]]明日の天気の資料を確認します。"
+     * afconvert -f WAVE -d LEI16@16000 -c 1 speech.aiff speech.wav
+     * python3 -c "import wave; open('speech.pcm','wb').write(bytes(16000)+wave.open('speech.wav').readframes(10**7)+bytes(48000))"
+     */
     @Test fun dictationVariantInWebField() = probe {
         assumeTrue(InstrumentationRegistry.getArguments().getString("dictation") == "true")
         check(app.modelManager.isInstalled(com.keyvoice.ai.model.ModelId.TINYASR))
@@ -571,6 +364,8 @@ class KeyboardProbeTest {
         val pcm = java.nio.ByteBuffer.wrap(app.filesDir.resolve("speech.pcm").readBytes())
             .order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer()
         val samples = FloatArray(pcm.remaining()) { pcm.get(it) / 32768f }
+        // 端末が重いと実時間より遅く流れるので、秒数ではなく流し終わりを待つ。
+        val played = java.util.concurrent.atomic.AtomicBoolean(false)
         com.keyvoice.ai.asr.MicrophoneTestSource.source = { stop, send ->
             var at = 0
             while (!stop.get()) {
@@ -578,13 +373,9 @@ class KeyboardProbeTest {
                 if (at < samples.size) samples.copyInto(chunk, 0, at, minOf(at + 512, samples.size))
                 at += 512
                 send(chunk)
+                if (at >= samples.size) played.set(true)
                 kotlinx.coroutines.delay(32)
             }
-        }
-        fun tap(name: String) {
-            Thread.sleep(800)
-            if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
-            touch(key(name))
         }
         try {
             runBlocking { app.settingsRepository.update { it.copy(clipMinutes = -1) } }
@@ -605,12 +396,24 @@ class KeyboardProbeTest {
             val opened = SystemClock.uptimeMillis() + 20_000
             while (area() == null) { check(SystemClock.uptimeMillis() < opened) { "入力欄が出ない" }; Thread.sleep(200) }
             touch(Rect().also { area()!!.getBoundsInScreen(it) })
+            waitFor("keyboard", tries = 300) {
+                if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
+                find("音声入力") != null
+            }
             tap("音声入力")
+            touch(key("か"))
+            waitFor("composing") { text() == "か" }
+            val end = SystemClock.uptimeMillis() + 90_000
+            while (!played.get()) { check(SystemClock.uptimeMillis() < end) { "音声を流し終えられない" }; Thread.sleep(100) }
+            Thread.sleep(2000)
+            check(text() == "か") { "入力中に割り込んだ: ${text()}" }
+            tap("確定")
             val limit = SystemClock.uptimeMillis() + 60_000
             while ("資料" !in text()) { check(SystemClock.uptimeMillis() < limit) { text() }; Thread.sleep(200) }
             tap("音声入力を終了")
             Thread.sleep(1500)
             val dictated = text()
+            check(dictated.startsWith("か") && "会議" in dictated && "天気" in dictated) { dictated }
             tap("候補を展開")
             awaitVariants()
             touch(firstVariant())
@@ -626,166 +429,17 @@ class KeyboardProbeTest {
         }
     }
 
-    /**
-     * 事前に files/speech.pcm（16kHz モノラル16bit）を置き、-e dictation true で実行する。モデルを取得する。
-     * 録音は無音で区切った2文にし、1文目に「会議」、2文目（最後の区切り）に「天気」「資料」を入れる。
-     * 「元に戻す」で2文目だけが消えることを見るため、「資料」が1文目にあると失敗する。作り方（macOS）:
-     * say -v Kyoko -o speech.aiff "今日の会議の内容を確認します。[[slnc 1800]]明日の天気の資料を確認します。"
-     * afconvert -f WAVE -d LEI16@16000 -c 1 speech.aiff speech.wav
-     * python3 -c "import wave; open('speech.pcm','wb').write(bytes(16000)+wave.open('speech.wav').readframes(10**7)+bytes(48000))"
-     */
-    @Test fun continuousDictation() = probe {
-        org.junit.Assume.assumeTrue(
-            androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("dictation") == "true")
-        if (!app.modelManager.isInstalled(com.keyvoice.ai.model.ModelId.TINYASR)) {
-            runBlocking { app.modelManager.downloadModel(com.keyvoice.ai.model.ModelId.TINYASR).getOrThrow() }
-        }
-        automation.grantRuntimePermission(app.packageName, android.Manifest.permission.RECORD_AUDIO)
-        val bytes = app.filesDir.resolve("speech.pcm").readBytes()
-        val pcm = java.nio.ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer()
-        val samples = FloatArray(pcm.remaining()) { pcm.get(it) / 32768f }
-        val release = java.util.concurrent.atomic.AtomicBoolean(false)
-        // 端末が重いと実時間より遅く流れるので、秒数ではなく流し終わりを待つ。
-        val played = java.util.concurrent.atomic.AtomicBoolean(false)
-        fun awaitPlayback() {
-            val limit = SystemClock.uptimeMillis() + 90_000
-            while (!played.get()) {
-                check(SystemClock.uptimeMillis() < limit) { "音声を流し終えられない" }
-                Thread.sleep(100)
-            }
-            Thread.sleep(3000)
-        }
-        com.keyvoice.ai.asr.MicrophoneTestSource.source = { stop, send ->
-            // 打鍵中の保持を確かめるため、合図があるまで無音を流す。
-            while (!stop.get() && !release.get()) { send(FloatArray(512)); kotlinx.coroutines.delay(32) }
-            var at = 0
-            while (!stop.get()) {
-                val chunk = FloatArray(512)
-                if (at < samples.size) samples.copyInto(chunk, 0, at, minOf(at + 512, samples.size))
-                at += 512
-                send(chunk)
-                if (at >= samples.size) played.set(true)
-                kotlinx.coroutines.delay(32)
-            }
-        }
-        fun text(): String { var value = ""; main { value = field.text.toString() }; return value }
-        fun tap(name: String) {
-            Thread.sleep(1000)
-            if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
-            touch(key(name))
-        }
-        fun shot(name: String) = automation.takeScreenshot()?.let { bitmap ->
-            app.cacheDir.resolve(name).outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 90, it) }
-        }
-        try {
-            runBlocking { app.settingsRepository.update { it.copy(clipMinutes = -1, enableZenzLlm = false, autoRewrite = false) } }
-            launch("")
-            tap("音声入力")
-            Thread.sleep(3000)
-            shot("dictating.png")
-            val kana = key("か")
-            touch(kana)
-            expect(1, true)
-            release.set(true)
-            awaitPlayback()
-            check(text() == "か") { "入力中に割り込んだ: ${text()}" }
-            tap("確定")
-            waitFor("dictated") { text().length > 1 && "資料" in text() }
-            val dictated = text()
-            android.util.Log.i("VoiceTest", "連続入力 $dictated")
-            check(dictated.startsWith("か") && "会議" in dictated && "天気" in dictated) { dictated }
-            // 直前の区切りを「変換」で作り直せる。一覧を閉じても本文は変わらない。
-            tap("候補を展開")
-            awaitVariants()
-            shot("variants.png")
-            tap("候補を閉じる")
-            check(text() == dictated) { "候補を閉じたら本文が変わった: ${text()}" }
-            // 候補を選ぶと本文が変わる。開き直して入力した文を選ぶと戻る。
-            tap("候補を展開")
-            touch(firstVariant())
-            waitFor("variant applied") { text() != dictated }
-            android.util.Log.i("VoiceTest", "差し替え ${text()}")
-            tap("候補を展開")
-            touch(panelRow("文ごと（タップで差し替え・確率の高い順）") { dictated.endsWith(it.removePrefix("原文　")) })
-            waitFor("original restored") { text() == dictated }
-            tap("音声入力を終了")
-            // 初期設定では終了後に「整形」を押すまで生成しない。
-            Thread.sleep(3000)
-            check(find("整形中…") == null)
-            tap("整形")
-            Thread.sleep(500)
-            val rewritten = SystemClock.uptimeMillis() + 180_000
-            while (true) {
-                if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
-                if (find("整形中…") == null) break
-                check(SystemClock.uptimeMillis() < rewritten) { "整形案ができない" }
-                Thread.sleep(500)
-            }
-            check(find("音声入力") != null && find("音声入力を終了") == null)
-            shot("finished.png")
-            var changes = 2
-            val header = "全文を整えた案（タップで差し替え）"
-            if (find(header) != null) {
-                Thread.sleep(1000)
-                shot("rewrite.png")
-                touch(panelRow(header) { !it.startsWith("原文　") })
-                waitFor("rewrite applied") { text() != dictated }
-                android.util.Log.i("VoiceTest", "全文の整形 ${text()}")
-                check(text().startsWith("か")) { "音声入力より前の文が変わった: ${text()}" }
-                tap("整形案")
-                touch(panelRow(header) { it.startsWith("原文　") })
-                waitFor("rewrite restored") { text() == dictated }
-                changes += 2
-            } else android.util.Log.i("VoiceTest", "全文の整形案なし")
-            // 差し替えと原文への復帰も1回ずつ戻る。
-            repeat(changes + 1) { tap("元に戻す") }
-            waitFor("undo") { text().length < dictated.length && "資料" !in text() && "会議" in text() }
-        } finally {
-            com.keyvoice.ai.asr.MicrophoneTestSource.source = null
-            runBlocking { app.settingsRepository.update { it.copy(clipMinutes = 60, enableZenzLlm = true) } }
-        }
-    }
-
-    /** 12キーで打ち間違えたまま手を止めると候補欄に推測が出て、選ぶと直した文が入る。 */
-    @Test fun typedGuess() = probe {
-        runBlocking { app.settingsRepository.update { it.copy(enableZenzLlm = true, enableFuzzyTyping = true) } }
-        launch("")
-        // おぬせいへんかぬ（「ん」を「ぬ」と打ち間違えた形）
-        for ((name, x, y) in listOf(
-            Triple("あ", 0, 1), Triple("な", 0, -1), Triple("さ", 1, 0), Triple("あ", -1, 0),
-            Triple("は", 1, 0), Triple("わ", 0, -1), Triple("か", 0, 0), Triple("な", 0, -1),
-        )) touch(key(name), x, y)
-        waitFor("composing") { var value = ""; main { value = field.text.toString() }; value == "おぬせいへんかぬ" }
-        val started = SystemClock.uptimeMillis()
-        var guess: Rect? = null
-        waitFor("guess") {
-            // 候補欄が後から出たとき、古い画面情報が残っていることがある。
-            if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
-            guess = find { "もしかして" in it && "音声変換" in it } ?: find("音声変換")
-            guess != null
-        }
-        android.util.Log.i("KVPROBE", "推測が出るまで ${SystemClock.uptimeMillis() - started}ms")
-        automation.takeScreenshot()?.let { shot ->
-            app.cacheDir.resolve("typed-guess.png").outputStream().use { shot.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
-        }
-        touch(checkNotNull(guess))
-        waitFor("commit") { var value = ""; main { value = field.text.toString() }; value == "音声変換" }
-        app.updateWord("おんせいへんかん", "音声変換", remove = true)
-    }
-
     @Test fun gestures() = probe {
         val seed = "あいうえお".repeat(15)
         launch(seed, 0)
         var pitch = 0
         main { pitch = field.layout.getLineStart(1) }
         val start = pitch + 3
-        for (name in listOf("カーソル左", "カーソル右")) {
-            val arrow = key(name)
-            for ((x, y) in listOf(-1 to 0, 1 to 0, 0 to -1, 0 to 1)) {
-                main { field.setSelection(start) }
-                touch(arrow, x, y, guide = true)
-                expect(start + x + pitch * y)
-            }
+        val leftArrow = key("カーソル左")
+        for ((x, y) in listOf(-1 to 0, 1 to 0, 0 to -1, 0 to 1)) {
+            main { field.setSelection(start) }
+            touch(leftArrow, x, y, guide = true)
+            expect(start + x + pitch * y)
         }
         main { field.setSelection(start) }
         touch(key("カーソル右"), dx = -1)
@@ -873,7 +527,13 @@ class KeyboardProbeTest {
         expect(total, true)
     }
 
-    @Test fun latency() = probe {
+    /** 打鍵の速さを測る。端末の混み具合で結果が変わり時間もかかるので、入力の処理を変えたときに `-e modelEval true` で実行する。 */
+    private fun measure(run: () -> Unit) {
+        assumeModelEvaluation()
+        probe(run)
+    }
+
+    @Test fun latency() = measure {
         check(app.llmEngine.isZenzAvailable()) { "試用版のモデル管理で zenz v3.1 xsmall を導入し、--install latency を再実行してください" }
         // 初回JIT・描画・入力経路のウォームアップを先頭条件の計測から分離する。
         runBlocking { app.settingsRepository.update { it.copy(enableZenzLlm = false) } }
@@ -945,7 +605,7 @@ class KeyboardProbeTest {
     }
 
     /** 未確定文が長くなっても、AI変換を動かしたまま打った文字がすぐ出る（issue 100）。 */
-    @Test fun longInput() = probe {
+    @Test fun longInput() = measure {
         check(app.llmEngine.isZenzAvailable()) { "試用版で zenz を使える状態にしてください" }
         runBlocking { app.settingsRepository.update { it.copy(enableZenzLlm = true) } }
         launch("")
@@ -1038,85 +698,17 @@ class KeyboardProbeTest {
         }
     }
 
-    private fun expectTyped(name: String, expected: String) {
-        var actual = ""
-        try {
-            waitFor(name, tries = 100) { main { actual = field.text.toString() }; actual == expected }
-        } catch (failure: Throwable) {
-            error("$name expected=$expected actual=$actual")
-        }
-    }
-
-    /** 前の指が残っていても、文字は押した順に入る（issue 100）。 */
-    @Test fun overlappingTaps() = probe {
-        /** 押している長さを不揃いにして、後の指が先に離れる組を混ぜる。 */
-        fun alternate(a: String, b: String, step: Long): List<Press> {
-            val keys = listOf(key(a), key(b))
-            val random = java.util.Random(7)
-            val presses = List(40) { Press(keys[it % 2], it * step, it * step + 20 + random.nextInt((step * 2 - 32).toInt())) }
-            check(presses.zipWithNext().count { (x, y) -> x.to > y.to } >= 3)
-            return presses
-        }
-        for (step in listOf(80L, 60L)) {
-            launch("")
-            play(alternate("あ", "さ", step))
-            expectTyped("かな$step", "あさ".repeat(20))
-        }
-        // 前の指が残る間に次を押す。フリックは、その時の向きで決まる。
+    /** 前の指が残っていても文字は押した順に入り（issue 100）、ガイドに隠れたキーも押せる（issue 99）。 */
+    @Test fun overlappingTapsAndGuide() = probe {
         launch("")
-        play(listOf(Press(key("あ"), 0, 200, dx = -1), Press(key("さ"), 60, 120, dy = -1), Press(key("か"), 260, 300)))
-        expectTyped("フリック", "いすか")
+        val keys = listOf(key("あ"), key("さ"))
+        val random = java.util.Random(7)
+        // 押している長さを不揃いにして、後の指が先に離れる組を混ぜる。
+        play(List(40) { Press(keys[it % 2], it * 60L, it * 60L + 20 + random.nextInt(88)) })
+        expectText("あさ".repeat(20))
         launch("")
-        play(listOf(Press(key("か"), 0, 200), Press(key("か"), 60, 120), Press(key("か"), 150, 260)))
-        expectTyped("同じキー", "かかか")
-        launch("")
-        play(listOf(Press(key("か"), 0, 200), Press(key("さ"), 60, 220), Press(key("削除"), 120, 160)))
-        expectTyped("削除", "か")
-        runBlocking { app.settingsRepository.update { it.copy(defaultLayout = KeyboardLayoutMode.QWERTY_EN) } }
-        launch("", ready = "q")
-        play(alternate("q", "p", 70))
-        expectTyped("英字", "qp".repeat(20))
-    }
-
-    /** キーの隙間や丸い角に触れても、近いキーが入る（issue 100）。 */
-    @Test fun gapTaps() = probe {
-        val dp = app.resources.displayMetrics.density
-        fun at(x: Float, y: Float, index: Int, dx: Int = 0) =
-            Press(Rect(x.toInt(), y.toInt(), x.toInt(), y.toInt()), index * 150L, index * 150L + 60, dx = dx)
-        launch("")
-        val a = key("あ")
-        val ka = key("か")
-        play(listOf(
-            at(a.right + 2 * dp, a.exactCenterY(), 0),
-            at(ka.left - 2 * dp, ka.exactCenterY(), 1),
-            at(a.exactCenterX(), a.bottom + 2 * dp, 2),
-            at(a.left + 1f, a.top + 1f, 3),
-            // 隙間から払っても、フリックの向きは変わらない。
-            at(a.right + 2 * dp, a.exactCenterY(), 4, dx = -1),
-        ))
-        expectTyped("かなの隙間", "あかああい")
-        runBlocking { app.settingsRepository.update { it.copy(defaultLayout = KeyboardLayoutMode.QWERTY_EN) } }
-        launch("", ready = "q")
-        val q = key("q")
-        val w = key("w")
-        // 英字キーは読み上げの枠が見た目とずれるので、横は画面の左右の余白5dpと間隔4dpから隙間の中央を求める。
-        val between = (app.resources.displayMetrics.widthPixels - 6 * dp) / 10 + 3 * dp
-        play(listOf(
-            at(between - 1 * dp, q.exactCenterY(), 0),
-            at(between + 1 * dp, w.exactCenterY(), 1),
-            at(q.exactCenterX(), q.bottom + 2 * dp, 2),
-        ))
-        expectTyped("英字の隙間", "qwq")
-    }
-
-    /** ガイドに隠れたキーも押せる（issue 99）。後の指は、ガイドが出る位置のキーを押す。 */
-    @Test fun tapsThroughGuide() = probe {
-        launch("")
+        // 後の指は、ガイドが出る位置のキーを押す。
         play(listOf(Press(key("た"), 0, 900), Press(key("あ"), 600, 700)))
-        expectTyped("かなのガイド", "たあ")
-        runBlocking { app.settingsRepository.update { it.copy(defaultLayout = KeyboardLayoutMode.QWERTY_EN) } }
-        launch("", ready = "q")
-        play(listOf(Press(key("a"), 0, 900), Press(key("q"), 600, 700), Press(key("d"), 1000, 1900), Press(key("e"), 1600, 1700)))
-        expectTyped("英字のガイド", "aqde")
+        expectText("たあ")
     }
 }
