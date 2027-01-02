@@ -83,6 +83,7 @@ class ImeController(
     dictationGuesses: suspend (String) -> List<String> = { emptyList() },
     learnGuess: (raw: String, chosen: String, undo: Boolean) -> Unit = { _, _, _ -> },
     dictationSuspects: suspend (String) -> List<Suspect> = { emptyList() },
+    heardDifferently: suspend (text: String, raw: String) -> List<Suspect> = { _, _ -> emptyList() },
     rewriteDictation: suspend (String) -> String? = { null },
     private val onPersistHistory: suspend () -> Unit = {},
     /** かな漢字変換を実行する場所。null なら打鍵の処理の中で変換し終える。 */
@@ -314,7 +315,7 @@ class ImeController(
     private var currentSettings: KeyVoiceSettings = KeyVoiceSettings()
     private var llmJob: Job? = null
     private var tapJob: Job? = null
-    private val voice = VoiceInserts(_uiState, scope, dictationVariants, dictationSuspects, { currentSettings },
+    private val voice = VoiceInserts(_uiState, scope, dictationVariants, dictationSuspects, heardDifferently, { currentSettings },
         rewriteDictation, ::precedes, ::replacePrecedingExact, { editorBridge?.notifyUser(it) },
         dictationGuesses, learnGuess, ::dictationPhrase, { editorBridge?.returnCursor() },
         { editorBridge?.parkCursor(it) }) { reading, text ->

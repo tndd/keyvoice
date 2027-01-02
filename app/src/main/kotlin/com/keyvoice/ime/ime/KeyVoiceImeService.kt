@@ -175,7 +175,7 @@ class KeyVoiceImeService :
         dictationCancelled = false
         dictationEnded = false
         controller.startDictationSession()
-        dictation.start(app::dictationModel)
+        dictation.start { app.dictationModel()?.also(app::prepareSecondHearing) }
     }
 
     private fun cancelDictation() {
@@ -233,6 +233,7 @@ class KeyVoiceImeService :
             dictationSuspects = { text ->
                 app.dictationSuspects(text, edits.context(text).before, KeyVoiceApp.OPTION_GAIN).map { it.first }
             },
+            heardDifferently = { text, raw -> app.heardDifferently(text, raw, edits.context(text).before) },
         )
         bridge = InputConnectionBridge(
             history = history,

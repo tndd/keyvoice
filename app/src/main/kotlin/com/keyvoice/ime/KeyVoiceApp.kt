@@ -52,6 +52,10 @@ class KeyVoiceApp : Application() {
         const val OPTION_GAIN = -3f
         const val MAX_SUSPECT_TRIALS = 12
         const val MAX_SUSPECTS = 3
+        /** 読みの違う語を聞き取ったとき、これより自然なら勧め、[HEARD_OPTION_GAIN] より自然なら別の表記として並べる。 */
+        const val HEARD_GAIN = 0f
+        const val HEARD_OPTION_GAIN = -6f
+        const val HEARD_TIMEOUT_MS = 4_000L
     }
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -206,6 +210,36 @@ class KeyVoiceApp : Application() {
         return withTimeoutOrNull(AUTO_COMMA_TIMEOUT_MS) { result.await() } ?: raw
     }
 
+    private val secondHearing by lazy {
+        SecondHearing(this, appScope, modelManager) { settingsRepository.settingsFlow.first() }
+    }
+
+    fun prepareSecondHearing(used: ModelId) = secondHearing.prepare(used)
+
+    /** 音声 [raw] を別のモデルで聞き直した結果と [text] が食い違う語のうち、文として通るもの。 */
+    internal suspend fun heardDifferently(text: String, raw: String, before: String): List<Suspect> {
+        val heard = secondHearing.result(raw) ?: return emptyList()
+        return compareHearings(text, heard, before)
+    }
+
+    internal suspend fun compareHearings(text: String, heard: String, before: String): List<Suspect> =
+        withContext(Dispatchers.Default) {
+            if (!llmEngine.isZenzAvailable()) return@withContext emptyList()
+            val changes = CandidateText.changes(japaneseReader.tokens(text), japaneseReader.tokens(heard))
+                .take(MAX_SUSPECT_TRIALS)
+            if (changes.isEmpty()) return@withContext emptyList()
+            val scores = llmEngine.scoreManyTexts(
+                before, listOf(text) + changes.map { text.replaceRange(it.range, it.replacement) },
+            )
+            val base = scores.first() ?: return@withContext emptyList()
+            changes.zip(scores.drop(1)).mapNotNull { (change, score) ->
+                val gain = (score ?: return@mapNotNull null) - base
+                if (gain <= HEARD_OPTION_GAIN) return@mapNotNull null
+                Suspect(change.range.first, change.range.last + 1, change.replacement,
+                    gain > if (change.homophone) SUSPECT_GAIN else HEARD_GAIN)
+            }
+        }
+
     /**
      * 別の表記のほうが自然な箇所。読みから変換し直して食い違う語を、1か所ずつ置き換えて比べる。
      */
@@ -279,7 +313,11 @@ class KeyVoiceApp : Application() {
     suspend fun dictationVariants(raw: String, context: SpeechContext): List<String> {
         val polish = settingsRepository.settingsFlow.first().polish
         val model = resolveOnDemandPolishModel(if (polish == PolishMode.RULES) PolishMode.RAW else polish)
-        return speechVariants(raw, context, model)
+        // 聞き直しで直せる所をまとめて直した文も、候補に入れて並べる。
+        val fixed = withTimeoutOrNull(HEARD_TIMEOUT_MS) { heardDifferently(raw, raw, context.before) }.orEmpty()
+            .filter { it.sure }.sortedByDescending { it.start }
+            .fold(raw) { text, fix -> text.replaceRange(fix.start, fix.end, fix.replacement) }
+        return speechVariants(raw, if (fixed == raw) context else context.copy(alternate = fixed), model)
     }
 
     /** 話し終えた全文をAIで整えた案。候補として出すだけで、自動では差し替えない。 */
@@ -295,7 +333,10 @@ class KeyVoiceApp : Application() {
     fun dictation(
         onActive: (Boolean) -> Unit, onText: (String) -> Unit,
         onMessage: (String) -> Unit, onFinished: () -> Unit,
-    ) = com.keyvoice.ai.asr.ContinuousDictation(this, asrEngine, onActive, onText, onMessage, onFinished)
+    ) = com.keyvoice.ai.asr.ContinuousDictation(this, asrEngine, onActive, { text, samples, model ->
+        secondHearing.start(text, samples, model)
+        onText(text)
+    }, onMessage, onFinished)
 
     fun voiceController(
         allowReplay: Boolean = false,

@@ -294,6 +294,39 @@ class ImeControllerTest {
     }
 
     @Test
+    fun secondHearingIsMergedIntoTheSuspects() = runTest {
+        val heard = mutableListOf<String>()
+        val controller = ImeController(
+            converter = KanaKanjiConverter(TrieDictionary.loadBundled()), scope = this,
+            dictationSuspects = { listOf(Suspect(0, 2, "公演"), Suspect(3, 5, "落胎", sure = false)) },
+            heardDifferently = { text, raw ->
+                heard += "$text/$raw"
+                kotlinx.coroutines.delay(2000)
+                listOf(Suspect(3, 5, "虐待"))
+            },
+        )
+        controller.editorBridge = DictationBridge()
+        fun suspects() = controller.uiState.value.dictationChunk?.suspects?.map { it.replacement }
+
+        controller.onDictationText("講演で落帯、", "講演で落帯")
+        testScheduler.advanceTimeBy(1000)
+        // 聞き直しを待たずに、文字だけで分かる分を出す。
+        assertEquals(listOf("公演", "落胎"), suspects())
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("講演で落帯、/講演で落帯"), heard)
+        assertEquals(listOf("公演", "虐待"), suspects())
+
+        // 次の区切りに移ったら、前の聞き直しは反映しない。
+        controller.onDictationText("一つ目", "一つ目")
+        testScheduler.advanceTimeBy(1000)
+        controller.onDictationText("二つ目", "二つ目")
+        testScheduler.advanceTimeBy(1500)
+        assertEquals(listOf("公演", "落胎"), suspects())
+        controller.dismissDictationChunk()
+        testScheduler.advanceUntilIdle()
+    }
+
+    @Test
     fun romajiCandidateFollowsDeletedKana() = runTest {
         val controller = ImeController(converter = KanaKanjiConverter(TrieDictionary.loadBundled()), scope = this)
         controller.editorBridge = FakeBridge()

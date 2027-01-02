@@ -28,7 +28,8 @@ class ContinuousDictation(
     private val context: Context,
     private val engine: SherpaOnnxAsrEngine,
     private val onActive: (Boolean) -> Unit,
-    private val onText: (String) -> Unit,
+    /** 認識した文と、その音声、使ったモデル。 */
+    private val onText: (String, FloatArray, ModelId) -> Unit,
     private val onMessage: (String) -> Unit,
     private val onFinished: () -> Unit,
 ) {
@@ -88,10 +89,10 @@ class ContinuousDictation(
                 stop.set(true)
                 scope.launch { onMessage("無音が続いたため音声入力を終了しました") }
             },
-        ) { text ->
+        ) { text, samples ->
             withContext(Dispatchers.Main.immediate) {
                 ensureActive()
-                onText(text)
+                onText(text, samples, model)
             }
         }
     }

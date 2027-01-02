@@ -174,7 +174,7 @@ fun SettingsTab(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 SwitchRow(
                     title = "誤変換の可能性がある箇所を示す",
-                    subtitle = "連続入力の区切りごとに zenz で同音の別表記を調べます",
+                    subtitle = "連続入力の区切りごとに zenz で同音の別表記を調べます。Parakeet JA を導入すると、聞き直した結果とも比べます",
                     checked = settings.detectSuspects,
                     onCheckedChange = { v -> onUpdate { it.copy(detectSuspects = v) } },
                 )
