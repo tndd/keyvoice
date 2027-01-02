@@ -13,8 +13,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -22,23 +20,21 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import androidx.test.platform.app.InstrumentationRegistry
 import com.keyvoice.ime.data.ToolbarItem
 import com.keyvoice.ime.ui.ToolbarEditor
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 
 /** 縦にスクロールする設定画面の中で、ドラッグによる並べ替えが効くことを確かめる。 */
+@RunWith(RobolectricTestRunner::class)
 class ToolbarEditorTest {
     @get:Rule val compose = createComposeRule()
 
     private fun shot(name: String) {
-        val dir = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
-        dir.resolve(name).outputStream().use {
-            compose.onNodeWithTag("editor").captureToImage().asAndroidBitmap()
-                .compress(android.graphics.Bitmap.CompressFormat.PNG, 90, it)
-        }
+        compose.onNodeWithTag("editor").saveScreen(name)
     }
 
     @Test fun dragReordersRemovesAndRestores() {

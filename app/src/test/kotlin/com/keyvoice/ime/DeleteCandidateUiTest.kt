@@ -7,9 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
@@ -17,7 +15,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
-import androidx.test.platform.app.InstrumentationRegistry
 import com.keyvoice.converter.Candidate
 import com.keyvoice.converter.CandidateSource
 import com.keyvoice.ime.ime.DictationChunk
@@ -31,8 +28,11 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 
 /** 候補の長押しが選択にならず、消すかの確認につながることを、候補の出る場所ごとに確かめる。 */
+@RunWith(RobolectricTestRunner::class)
 class DeleteCandidateUiTest {
     @get:Rule val compose = createComposeRule()
     private var held by mutableStateOf<String?>(null)
@@ -82,10 +82,7 @@ class DeleteCandidateUiTest {
                 }
             }
         }
-        InstrumentationRegistry.getInstrumentation().targetContext.cacheDir.resolve("delete.png").outputStream().use {
-            compose.onNodeWithTag("strip").captureToImage().asAndroidBitmap()
-                .compress(android.graphics.Bitmap.CompressFormat.PNG, 90, it)
-        }
+        compose.onNodeWithTag("strip").saveScreen("delete.png")
         compose.onNodeWithText("消す").performClick()
         compose.onNodeWithText("やめる").performClick()
         assertEquals(1 to 1, deleted to cancelled)

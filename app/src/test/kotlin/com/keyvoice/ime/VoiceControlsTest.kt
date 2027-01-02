@@ -13,7 +13,13 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+// 設定画面の個人辞書が、アプリ本体の辞書を読む。
+@Config(application = KeyVoiceApp::class)
+@RunWith(RobolectricTestRunner::class)
 class VoiceControlsTest {
     @get:Rule val compose = createComposeRule()
 
