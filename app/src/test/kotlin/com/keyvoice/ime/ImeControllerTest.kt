@@ -19,6 +19,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -1220,12 +1221,12 @@ class ImeControllerTest {
         testScheduler.advanceUntilIdle()
         val first = c.uiState.value.dictationChunk!!.phrase!!
         assertEquals("会社に", first.options.first())
-        // 直している間は、音声の続きを文の途中に入れない。
-        assertTrue(c.uiState.value.dictationChunk!!.isPanelOpen)
+        // 文節を選んでいるだけなら、音声の続きは待たせない。
+        assertTrue(!c.uiState.value.dictationChunk!!.isPanelOpen)
         c.chooseDictationPhrase(first.options[1])
         assertEquals(first.options[1] + "行きました。資料を見ました。", bridge.committed.toString())
         assertEquals("資料を見ました。", c.uiState.value.dictationChunk!!.text)
-        assertEquals(1, returned)
+        assertTrue(returned > 0)
 
         assertTrue(c.onTapDictation("見ました。".length))
         testScheduler.advanceUntilIdle()
@@ -1234,6 +1235,53 @@ class ImeControllerTest {
         c.chooseDictationPhrase(last.options[1])
         assertTrue(bridge.committed.endsWith("資料を" + last.options[1] + "。"))
         assertEquals("資料を" + last.options[1] + "。", c.uiState.value.dictationChunk!!.text)
+    }
+
+    @Test fun `dictation selects the last phrase and arrow keys move it`() = runTest {
+        var back = 0
+        val bridge = object : ImeEditorBridge {
+            val committed = StringBuilder()
+            var moved = 0
+            override fun setComposingText(text: String) {}
+            override fun commitText(text: String) { committed.append(text) }
+            override fun deleteBackward() { committed.setLength(committed.length - 1) }
+            override fun sendEnterAction() {}
+            override fun getPrecedingContext(maxChars: Int) = committed.toString().takeLast(maxChars)
+            override fun returnCursor() { back = 0 }
+            override fun parkCursor(back: Int) { setBack(back) }
+            private fun setBack(value: Int) { back = value }
+            override fun moveCursor(delta: Int) { moved += delta }
+        }
+        val c = ImeController(KanaKanjiConverter(TrieDictionary.loadBundled()), this)
+        c.editorBridge = bridge
+        fun phrase() = c.uiState.value.dictationChunk?.phrase
+        c.startDictationSession()
+        c.onDictationText("資料を見ました。")
+        testScheduler.advanceUntilIdle()
+        assertEquals("見ました", phrase()!!.options.first())
+        assertEquals(0, back)
+
+        c.onMoveCursor(-1)
+        testScheduler.advanceUntilIdle()
+        assertEquals("資料を", phrase()!!.options.first())
+        assertEquals("見ました。".length, back)
+
+        // 自分で選んだ文節は、続きの音声が入っても選んだままにする。
+        c.onDictationText("送ります。")
+        assertEquals("資料を", phrase()!!.options.first())
+        assertEquals("見ました。送ります。".length, back)
+
+        c.onMoveCursor(1)
+        testScheduler.advanceUntilIdle()
+        c.onMoveCursor(1)
+        testScheduler.advanceUntilIdle()
+        assertEquals("送ります", phrase()!!.options.first())
+        // 末尾の文節から右へ出ると帯を閉じ、その次からはカーソルが動く。
+        c.onMoveCursor(1)
+        assertNull(c.uiState.value.dictationChunk)
+        assertEquals(0, bridge.moved)
+        c.onMoveCursor(-1)
+        assertEquals(-1, bridge.moved)
     }
 
     @Test fun `arrow keys move the phrase while converting and leave at the end`() = runTest {

@@ -106,10 +106,8 @@ fun KeyVoiceImeRoot(
     onChooseDictation: (String) -> Unit = {},
     onCloseDictationVariants: () -> Unit = {},
     onChoosePhrase: (String) -> Unit = {},
-    onClosePhrase: () -> Unit = {},
     onOpenRewrite: () -> Unit = {},
     onChooseRewrite: (String) -> Unit = {},
-    onDismissDictation: () -> Unit = {},
     onStopVoice: () -> Unit,
     onCancelVoice: () -> Unit,
     onSwitchToNextIme: () -> Unit,
@@ -267,13 +265,11 @@ fun KeyVoiceImeRoot(
                                 chunk = state.dictationChunk,
                                 dictating = state.isDictating,
                                 onConvert = onConvertDictation,
-                                onChoose = onChooseDictation,
                                 onChoosePhrase = onChoosePhrase,
-                                onClosePhrase = onClosePhrase,
+                                onCloseVariants = onCloseDictationVariants,
                                 onOpenRewrite = onOpenRewrite,
                                 onToggleDictation = onToggleDictation,
                                 onVoiceCommand = onVoiceCommand,
-                                onDismiss = onDismissDictation,
                             )
                         }
                         else -> {
@@ -423,7 +419,7 @@ fun KeyVoiceImeRoot(
                         DictationVariantsPanel(
                             chunk = chunk,
                             onChoose = onChooseDictation,
-                            onClose = onCloseDictationVariants,
+                            onChoosePhrase = onChoosePhrase,
                             modifier = Modifier.matchParentSize().zIndex(1f),
                         )
                     }

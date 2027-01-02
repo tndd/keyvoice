@@ -50,6 +50,21 @@ class TestPadProbeTest {
             Thread.sleep(800) }
         val f = bounds(); tapAt(f.exactCenterX(), f.exactCenterY()); Thread.sleep(1500)
     }
+    /** 帯に並ぶ候補。矢印と同じ高さにある、押せる文字。 */
+    private fun chips(): List<String> {
+        au.clearCache()
+        val arrow = find { it.contentDescription?.toString() == "候補を展開" } ?: return emptyList()
+        val row = Rect().also(arrow::getBoundsInScreen)
+        val found = mutableListOf<Pair<Int, String>>()
+        fun visit(node: AccessibilityNodeInfo?) {
+            if (node == null) return
+            val r = Rect().also(node::getBoundsInScreen)
+            if (r.centerY() in row.top..row.bottom && r.right <= row.left && !node.text.isNullOrEmpty()) found += r.left to node.text.toString()
+            for (i in 0 until node.childCount) visit(node.getChild(i))
+        }
+        au.windows.filter { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD }.forEach { visit(it.root) }
+        return found.sortedBy { it.first }.map { it.second }
+    }
     private fun bounds() = Rect().also { checkNotNull(field()) { "入力欄がない" }.getBoundsInScreen(it) }
     private fun text() = field()?.text?.toString().orEmpty()
     /** 1行目の [index] 文字目（全角）の、少し左寄りに触れる。 */
@@ -88,21 +103,30 @@ class TestPadProbeTest {
             open()
             key("音声入力")
             await("dictation", 60) { "資料" in text() }
-            await("strip") { shown("他の候補") }; Thread.sleep(1500)
+            await("strip", 20) { chips().isNotEmpty() }; Thread.sleep(2500)
             shot("pad-options.png")
             val before = text()
-            tapChar(0); await("phrase") { shown("文節の候補を閉じる") || find { it.contentDescription?.toString() == "文節の候補を閉じる" } != null }
+            Log.i("TapProbe", "音声の直後 ${chips()}")
+            // 左右キーで文節を移ると、本文は変えずにカーソルが文節の後ろへ動く。
+            val start = chips().first()
+            key("カーソル左"); await("previous phrase") { chips().firstOrNull() != start }
+            await("caret") { field()!!.textSelectionStart < before.length }
+            key("カーソル右"); await("back") { chips().firstOrNull() == start }
+            // タップした文節の候補に替わり、選ぶとそこだけが直る。
+            tapChar(0); await("phrase") { chips().firstOrNull()?.let(before::startsWith) == true }
             shot("pad-voice.png")
             check(text() == before) { "触れただけで本文が変わった: ${text()}" }
-            val word = find { it.text?.toString()?.let { t -> t != before && t.length > 1 && before.startsWith(t) } == true && !it.isEditable }!!.text.toString()
-            val row = Rect().also { find { it.text?.toString() == word && !it.isEditable }!!.getBoundsInScreen(it) }
-            tapAt(row.right + 50 * app.resources.displayMetrics.density, row.exactCenterY()); await("replace") { text() != before }
+            val word = chips()[0]; val other = chips()[1]
+            key(other); await("replace") { text() == other + before.substring(word.length) }
             Log.i("TapProbe", "$before -> ${text()}")
-            val picked = text().removeSuffix(before.substring(word.length))
-            app.converter.dictionary.exportUserHistory().filter { it.second == picked }
+            app.converter.dictionary.exportUserHistory().filter { it.second == other }
                 .forEach { app.updateWord(it.first, it.second, remove = true) }
-            check(text().endsWith(before.substring(word.length))) { "$before -> ${text()}" }
-            check(field()!!.textSelectionStart == text().length) { "カーソルが末尾へ戻らない" }
+            await("caret at phrase") { field()!!.textSelectionStart == other.length }
+            Thread.sleep(1000)
+            check(chips().first() == other) { "直した文節から離れた: ${chips()}" }
+            key("候補を展開"); await("panel") { find { it.text?.toString() == "語" } != null }
+            shot("pad-panel.png")
+            key("候補を閉じる")
         } finally { com.keyvoice.ai.asr.MicrophoneTestSource.source = null }
     }
 }

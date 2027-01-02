@@ -529,7 +529,7 @@ class KeyboardProbeTest {
     /** 変換候補の作成を待つ。端末が重いと、整形モデルと重なる間は数秒以上かかる。 */
     private fun awaitVariants() {
         val start = SystemClock.uptimeMillis()
-        while (find("タップで差し替え（確率の高い順）") == null && find("別の候補はありません") == null) {
+        while (find("文ごと（タップで差し替え・確率の高い順）") == null && find("文ごと（別の候補はありません）") == null) {
             check(SystemClock.uptimeMillis() < start + 60_000) { "変換候補が出ない" }
             Thread.sleep(200)
             if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
@@ -538,7 +538,7 @@ class KeyboardProbeTest {
     }
 
     /** 候補一覧の先頭の行。語だけを直す行は除く。 */
-    private fun firstVariant(): Rect = panelRow("タップで差し替え（確率の高い順）") { !it.startsWith("この語だけ直す") }
+    private fun firstVariant(): Rect = panelRow("文ごと（タップで差し替え・確率の高い順）") { !it.startsWith("この語だけ直す") }
 
     /** 一覧の見出しより下で、条件に合う最初の行。 */
     private fun panelRow(title: String, match: (String) -> Boolean): Rect {
@@ -611,7 +611,7 @@ class KeyboardProbeTest {
             tap("音声入力を終了")
             Thread.sleep(1500)
             val dictated = text()
-            tap("他の候補")
+            tap("候補を展開")
             awaitVariants()
             touch(firstVariant())
             waitFor("variant applied") { text() != dictated }
@@ -695,18 +695,18 @@ class KeyboardProbeTest {
             android.util.Log.i("VoiceTest", "連続入力 $dictated")
             check(dictated.startsWith("か") && "会議" in dictated && "天気" in dictated) { dictated }
             // 直前の区切りを「変換」で作り直せる。一覧を閉じても本文は変わらない。
-            tap("他の候補")
+            tap("候補を展開")
             awaitVariants()
             shot("variants.png")
-            tap("変換候補を閉じる")
+            tap("候補を閉じる")
             check(text() == dictated) { "候補を閉じたら本文が変わった: ${text()}" }
             // 候補を選ぶと本文が変わる。開き直して入力した文を選ぶと戻る。
-            tap("他の候補")
+            tap("候補を展開")
             touch(firstVariant())
             waitFor("variant applied") { text() != dictated }
             android.util.Log.i("VoiceTest", "差し替え ${text()}")
-            tap("他の候補")
-            touch(panelRow("タップで差し替え（確率の高い順）") { dictated.endsWith(it.removePrefix("原文　")) })
+            tap("候補を展開")
+            touch(panelRow("文ごと（タップで差し替え・確率の高い順）") { dictated.endsWith(it.removePrefix("原文　")) })
             waitFor("original restored") { text() == dictated }
             tap("音声入力を終了")
             // 初期設定では終了後に「整形」を押すまで生成しない。

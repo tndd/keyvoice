@@ -40,6 +40,8 @@ interface ImeEditorBridge {
     fun forgetLast() {}
     /** タップで動いたカーソルを、最後に入力した位置へ戻す。 */
     fun returnCursor() {}
+    /** カーソルを、最後に入力した位置から [back] 文字戻す。 */
+    fun parkCursor(back: Int) {}
     fun recordDeletion(restore: () -> Unit) {}
     /** 直前の変更を取り消せたら true。 */
     fun undoEditor(): Boolean = false
@@ -314,7 +316,8 @@ class ImeController(
     private var tapJob: Job? = null
     private val voice = VoiceInserts(_uiState, scope, dictationVariants, dictationSuspects, { currentSettings },
         rewriteDictation, ::precedes, ::replacePrecedingExact, { editorBridge?.notifyUser(it) },
-        dictationGuesses, learnGuess, ::dictationPhrase, { editorBridge?.returnCursor() }) { reading, text ->
+        dictationGuesses, learnGuess, ::dictationPhrase, { editorBridge?.returnCursor() },
+        { editorBridge?.parkCursor(it) }) { reading, text ->
         if (_uiState.value.allowLearning && reading.length >= 2 && text != reading) {
             converter.learnSelection(reading, text)
             scope.launch { onPersistHistory() }
@@ -431,6 +434,8 @@ class ImeController(
 
     fun onMoveCursor(delta: Int, vertical: Boolean = false) {
         if (delta == 0) return
+        // 音声で入れた文は、変換中と同じように左右キーで文節を移る。
+        if (!vertical && !_uiState.value.hasComposing && voice.movePhrase(delta)) return
         invalidateRecent()
         if (!_uiState.value.hasComposing) {
             if (vertical) editorBridge?.moveLine(delta) else editorBridge?.moveCursor(delta)
@@ -914,9 +919,10 @@ class ImeController(
 
     /** 連続音声入力の区切りを入力し、後から変換できるように覚える。 */
     fun onDictationText(text: String, raw: String = text) {
+        val kept = voice.suspendPhrase()
         paste(text)
         if (_uiState.value.isPasswordField || text.isEmpty()) return
-        voice.rememberDictation(text, raw)
+        voice.rememberDictation(text, raw, kept)
     }
 
     fun startDictationSession() = voice.startDictationSession()
@@ -930,7 +936,7 @@ class ImeController(
     /** 音声で入れた文の、末尾から [back] 文字戻った所がタップされた。その文でなければ false。 */
     fun onTapDictation(back: Int) = voice.selectPhrase(back)
     fun chooseDictationPhrase(text: String) = voice.choosePhrase(text)
-    fun closeDictationPhrase() = voice.closePhrase()
+    fun releaseDictationPhrase() = voice.releasePhrase()
 
     /** [text] の [offset] の文字を含む文節と候補。 */
     private suspend fun dictationPhrase(text: String, offset: Int): DictationPhrase? =
