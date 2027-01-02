@@ -2,6 +2,9 @@ package com.keyvoice.ai.llm
 
 import com.keyvoice.ai.model.ModelId
 import com.keyvoice.ai.model.ModelManager
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -77,13 +80,15 @@ class LocalLlmEngine(
             val prompt = buildZenzPrompt(hiraganaReading, leftContext)
             val maxTokens = (hiraganaReading.length * 2 + 12).coerceIn(16, 64)
             // 単一候補も終了理由を確認する同じ経路に通す。
-            val rawJoined = LlamaNative.nativeCompleteNBest(
-                handle = zenzHandle,
-                prompt = prompt,
-                maxTokens = maxTokens,
-                stopSeq = "\n",
-                maxCandidates = maxCandidates.coerceIn(1, 5),
-            )
+            val rawJoined = abortable {
+                LlamaNative.nativeCompleteNBest(
+                    handle = zenzHandle,
+                    prompt = prompt,
+                    maxTokens = maxTokens,
+                    stopSeq = "\n",
+                    maxCandidates = maxCandidates.coerceIn(1, 5),
+                )
+            }
             parseNBestOutputs(rawJoined)
         }
     }
@@ -142,9 +147,9 @@ class LocalLlmEngine(
         if (!LlamaNative.isAvailable || texts.isEmpty()) return@withContext unknown
         zenzMutex.withLock {
             if (!ensureZenzLoadedLocked()) return@withLock unknown
-            val scores = score(
-                zenzHandle, prefix, texts.joinToString("\u001E") { it.replace("\u001E", "") },
-            ).split('\u001E').map { it.toFloatOrNull()?.takeIf(Float::isFinite) }
+            val scores = abortable {
+                score(zenzHandle, prefix, texts.joinToString("\u001E") { it.replace("\u001E", "") })
+            }.split('\u001E').map { it.toFloatOrNull()?.takeIf(Float::isFinite) }
             if (scores.size == texts.size) scores else unknown
         }
     }
@@ -161,9 +166,11 @@ class LocalLlmEngine(
         zenzMutex.withLock {
             if (!ensureZenzLoadedLocked()) return@withLock emptyList()
             parseBeamOutputs(
-                LlamaNative.nativeRestoreReading(
-                    zenzHandle, readingPrefix(leftContext), hiraganaToKatakana(reading), RESTORE_WIDTH, flick,
-                ),
+                abortable {
+                    LlamaNative.nativeRestoreReading(
+                        zenzHandle, readingPrefix(leftContext), hiraganaToKatakana(reading), RESTORE_WIDTH, flick,
+                    )
+                },
             )
         }
     }
@@ -178,6 +185,19 @@ class LocalLlmEngine(
             val text = cleanZenzOutput(item.substringAfter('\u001F')) ?: return@mapNotNull null
             ScoredText(text, score)
         }
+
+    /**
+     * zenz の計算 [block] を、呼び出し元が取り消されたら途中でやめる。
+     * 止めないと、打鍵で不要になった計算が CPU を使い続けて入力が詰まる。[zenzMutex] を持って呼ぶ。
+     */
+    private suspend fun <T> abortable(block: () -> T): T = coroutineScope {
+        val handle = zenzHandle
+        LlamaNative.nativeSetAbort(handle, false)
+        val watcher = launch(Dispatchers.Unconfined) {
+            try { awaitCancellation() } finally { LlamaNative.nativeSetAbort(handle, true) }
+        }
+        try { block() } finally { watcher.cancel() }
+    }
 
     private fun ensureZenzLoadedLocked(): Boolean {
         val modelFile = modelManager.resolveSingleModelFile(ModelId.ZENZ_V31_XSMALL)

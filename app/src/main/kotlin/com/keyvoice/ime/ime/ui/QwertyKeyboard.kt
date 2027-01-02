@@ -583,6 +583,7 @@ private fun CharKeyBox(
                 )
                 onMeasureKeyRoot(rect)
             }
+            .snapTarget(shape)
             .clip(shape)
             .background(if (pressed) colors.keyPressed else colors.keyBackground),
         contentAlignment = Alignment.Center,

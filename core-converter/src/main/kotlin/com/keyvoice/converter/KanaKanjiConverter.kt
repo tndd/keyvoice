@@ -30,13 +30,23 @@ class KanaKanjiConverter(
         const val CONTEXT_BONUS = 1200
     }
 
-    /** 入力文字列から変換候補を作る。打鍵ごとに呼ばれる。 */
-    fun convert(request: ConversionRequest): List<Candidate> {
+    /**
+     * 入力文字列から変換候補を作る。打鍵ごとに、別スレッドからも呼ばれる。
+     * [checkActive] は途中で何度か呼ぶので、不要になったら例外を投げてやめさせられる。
+     */
+    fun convert(request: ConversionRequest, checkActive: () -> Unit = {}): List<Candidate> = synchronized(dictionary) {
+        candidates(request, checkActive)
+    }
+
+    private fun candidates(request: ConversionRequest, checkActive: () -> Unit): List<Candidate> {
         val reading = KanaUtils.katakanaToHiragana(request.reading.trim())
         if (reading.isEmpty() && request.rawRomaji.isEmpty()) return emptyList()
 
         val paths = if (reading.isEmpty()) emptyList() else {
-            LatticeSearch(dictionary.lattice) { wordSource.wordsFrom(reading, it, request.enableFuzzy) }.search(reading, N_BEST)
+            LatticeSearch(dictionary.lattice) {
+                checkActive()
+                wordSource.wordsFrom(reading, it, request.enableFuzzy)
+            }.search(reading, N_BEST)
         }
         val ranked = ArrayList<Candidate>()
         for (path in paths) {

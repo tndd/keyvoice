@@ -23,6 +23,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.CoroutineContext
 
 /**
  * InputConnection とのやり取りを抽象化し、単体テストしやすくするためのコールバック群。
@@ -78,6 +80,8 @@ class ImeController(
     dictationSuspects: suspend (String) -> List<Suspect> = { emptyList() },
     rewriteDictation: suspend (String) -> String? = { null },
     private val onPersistHistory: suspend () -> Unit = {},
+    /** かな漢字変換を実行する場所。null なら打鍵の処理の中で変換し終える。 */
+    private val convertContext: CoroutineContext? = null,
 ) {
     private val _uiState = MutableStateFlow(ImeUiState())
     val uiState: StateFlow<ImeUiState> = _uiState.asStateFlow()
@@ -91,8 +95,10 @@ class ImeController(
         if (beforeDeletion == null && !_uiState.value.isPasswordField) beforeDeletion = savedComposition()
     }
 
-    private fun savedComposition() =
-        session.snapshot() to _uiState.value.copy(lastVoiceInsert = null, selectionReconvert = null)
+    private fun savedComposition(): Pair<CompositionSession, ImeUiState> {
+        settleConversion()
+        return session.snapshot() to _uiState.value.copy(lastVoiceInsert = null, selectionReconvert = null)
+    }
 
     internal fun composingRegion(): Pair<String, Int> {
         return session.region(_uiState.value.displayComposing)
@@ -138,6 +144,8 @@ class ImeController(
 
     private fun restoreComposition(saved: Pair<CompositionSession, ImeUiState>) {
         val (before, old) = saved
+        dropConversion()
+        contextBefore = null
         llmJob?.cancel()
         beforeDeletion = null
         session = before.snapshot()
@@ -161,7 +169,9 @@ class ImeController(
         editorBridge?.compose(text, offset)
     }
 
-    private fun freeze(surface: String = _uiState.value.committedText) {
+    private fun freeze(chosen: String? = null) {
+        settleConversion()
+        val surface = chosen ?: _uiState.value.committedText
         llmJob?.cancel()
         val state = _uiState.value
         val parts = state.candidates.firstOrNull { it.text == surface }?.segments.orEmpty()
@@ -704,6 +714,7 @@ class ImeController(
             _uiState.update { it.copy(hasSegments = session.hasContext) }
             updateComposingAndConvert(previous.reading, "", "")
         }
+        settleConversion()
         val state = _uiState.value
         if (state.hasComposing) {
             if (state.candidates.isEmpty()) return
@@ -744,6 +755,7 @@ class ImeController(
      * ライブ変換または変換サイクル中にワンタップで元のひらがな読みへ戻す。
      */
     fun revertLiveToHiragana() {
+        settleConversion()
         val state = _uiState.value
         if (!state.hasComposing) return
         llmJob?.cancel()
@@ -762,6 +774,11 @@ class ImeController(
     }
 
     fun onSelectCandidate(candidate: Candidate) {
+        if (conversion != null) {
+            // 打った直後は前の読みの候補が見えている。今の読みの候補にもあるときだけ選ぶ。
+            settleConversion()
+            if (_uiState.value.candidates.none { it.text == candidate.text }) return
+        }
         val state = _uiState.value
         if (candidate.reading == EnglishSwipeDecoder.SWIPE_READING_TAG) {
             if (lastSwipeInsertedLength > 0 && editorBridge?.matchesLast(englishWord) == true) {
@@ -853,6 +870,7 @@ class ImeController(
      * ユーザーが明示選択した確定）のときのみ学習辞書へ登録する。
      */
     private fun commitCurrentComposing(explicitCommit: Boolean) {
+        settleConversion()
         val state = _uiState.value
         val reading = state.lookupReading
         commitSegment(Segment(reading + state.trailing, state.committedText, session.swipe),
@@ -882,6 +900,8 @@ class ImeController(
     }
 
     private fun clearComposingInternal() {
+        dropConversion()
+        contextBefore = null
         llmJob?.cancel()
         session.reset()
         beforeDeletion = null
@@ -903,71 +923,108 @@ class ImeController(
         }
     }
 
+    /** 候補がまだ出ていない、今の読みの変換。 */
+    private var conversion: ConversionRequest? = null
+    private var convertJob: Job? = null
+
+    private fun dropConversion() {
+        conversion = null
+        convertJob?.cancel()
+    }
+
+    /** 変換の途中なら、その場で終わらせる。候補や変換後の文字を使う操作の前に呼ぶ。 */
+    private fun settleConversion() {
+        val request = conversion ?: return
+        dropConversion()
+        showConversion(request, converter.convert(request))
+    }
+
+    /** 打った文字を先に表示し、変換は [convertContext] で行う。次を打ったら前の変換はやめる。 */
     private fun updateComposingAndConvert(
         composingKana: String,
         pendingRomaji: String,
         rawRomajiBuffer: String,
     ) {
+        dropConversion()
+        llmJob?.cancel()
         val state = _uiState.value
-        val liveEnabled = isLiveModeActive(state)
-
-        val readingForLookup = if (pendingRomaji == "n") composingKana + "ん" else composingKana
-        val baseCandidates = converter.convert(
-            ConversionRequest(
-                reading = readingForLookup,
-                precedingContext = if (state.isPasswordField) "" else precedingContext(state),
-                // フリックや濁点キーと混ぜて打つと読みと合わなくなる。合わないローマ字は候補に使わない。
-                rawRomaji = rawRomajiBuffer.takeIf { RomajiConverter.matches(it, composingKana, pendingRomaji) }.orEmpty(),
-                enableFuzzy = currentSettings.enableFuzzyTyping,
-            )
+        val reading = if (pendingRomaji == "n") composingKana + "ん" else composingKana
+        val request = ConversionRequest(
+            reading = reading,
+            precedingContext = if (state.isPasswordField) "" else precedingContext(state),
+            // フリックや濁点キーと混ぜて打つと読みと合わなくなる。合わないローマ字は候補に使わない。
+            rawRomaji = rawRomajiBuffer.takeIf { RomajiConverter.matches(it, composingKana, pendingRomaji) }.orEmpty(),
+            enableFuzzy = currentSettings.enableFuzzyTyping,
         )
-
-        val liveText = if (liveEnabled && composingKana.length >= 2) {
-            selectBestLiveText(readingForLookup, baseCandidates)
-        } else {
-            ""
-        }
-
-        val display = if (liveEnabled && liveText.isNotEmpty()) {
-            liveText + pendingRomaji.takeUnless { it == "n" }.orEmpty()
-        } else {
-            composingKana + pendingRomaji
-        }
-        render(display)
-
-        val selectedIdx = if (liveEnabled && liveText.isNotEmpty()) {
-            baseCandidates.indexOfFirst { it.text == liveText }.coerceAtLeast(0)
-        } else {
-            0
-        }
-
         _uiState.update {
             it.copy(
                 composingKana = composingKana,
-                liveConvertedText = liveText,
-                selectedCandidateIndex = selectedIdx,
+                liveConvertedText = interimLiveText(state, composingKana),
                 isCandidateCycling = false,
                 userCycledCandidate = false,
                 pendingRomaji = pendingRomaji,
                 rawRomajiBuffer = rawRomajiBuffer,
-                candidates = baseCandidates,
                 isLlmThinking = false,
             )
         }
-
-        scheduleLocalLlmConversion(readingForLookup)
+        val context = convertContext
+        if (context == null || reading.isEmpty()) {
+            showConversion(request, converter.convert(request))
+            return
+        }
+        render(_uiState.value.displayComposing)
+        conversion = request
+        convertJob = scope.launch {
+            val candidates = withContext(context) { converter.convert(request) { ensureActive() } }
+            if (conversion !== request) return@launch
+            conversion = null
+            showConversion(request, candidates)
+        }
     }
 
+    /** ライブ変換の結果が出るまで見せる文字。全体がかなに戻ってちらつかないよう、前の変換に足した分だけをかなで続ける。 */
+    private fun interimLiveText(state: ImeUiState, composingKana: String): String {
+        val shown = state.liveConvertedText
+        return when {
+            !isLiveModeActive(state) || shown.isEmpty() || composingKana.length < 2 -> ""
+            composingKana.startsWith(state.composingKana) -> shown + composingKana.removePrefix(state.composingKana)
+            else -> shown
+        }
+    }
+
+    private fun showConversion(request: ConversionRequest, candidates: List<Candidate>) {
+        val liveText = if (isLiveModeActive(_uiState.value) && _uiState.value.composingKana.length >= 2) {
+            selectBestLiveText(request.reading, candidates)
+        } else {
+            ""
+        }
+        _uiState.update {
+            it.copy(
+                liveConvertedText = liveText,
+                selectedCandidateIndex = if (liveText.isEmpty()) 0
+                    else candidates.indexOfFirst { c -> c.text == liveText }.coerceAtLeast(0),
+                candidates = candidates,
+            )
+        }
+        // 裏で変換した場合、ライブ変換でなければ表示は打った時点のまま変わらない。
+        if (convertContext == null || request.reading.isEmpty() || liveText.isNotEmpty()) render(_uiState.value.displayComposing)
+        scheduleLocalLlmConversion(request.reading)
+    }
+
+    /** 未確定文の手前の文。未確定文が続く間は変わらないので、入力先への問い合わせは最初の1回だけにする。 */
+    private var contextBefore: String? = null
+
     private fun precedingContext(state: ImeUiState): String {
+        contextBefore?.takeIf { state.hasComposing }?.let { return it }
         val composing = session.prefix + state.displayComposing
         return editorBridge?.getPrecedingContext(32 + composing.length).orEmpty()
-            .removeSuffix(composing).takeLast(32)
+            .removeSuffix(composing).takeLast(32).also { contextBefore = it }
     }
 
     private fun scheduleLocalLlmConversion(reading: String) {
         llmJob?.cancel()
         val state = _uiState.value
-        if (state.isPasswordField || !currentSettings.enableZenzLlm || !state.zenzReady || reading.length < 2) {
+        if (state.isPasswordField || !currentSettings.enableZenzLlm || !state.zenzReady || reading.length !in 2..MAX_AI_READING) {
             return
         }
 
@@ -1021,5 +1078,7 @@ class ImeController(
     private companion object {
         /** 通常の候補を出してから、打ち間違いの推測を始めるまでの待ち時間。 */
         const val GUESS_PAUSE_MS = 400L
+        /** これより長い読みは、AI変換が出力の上限で打ち切られて候補にならない。 */
+        const val MAX_AI_READING = 80
     }
 }

@@ -212,6 +212,7 @@ class KeyVoiceImeService :
                 app.llmEngine.convertWithZenzCandidates(reading, leftCtx, maxCandidates = 4)
             },
             typedGuesses = app::typedGuesses,
+            convertContext = Dispatchers.Default,
             polishVoice = { raw ->
                 app.polishVoiceOnDemand(raw, edits.context(raw, ""))
             },
@@ -349,7 +350,8 @@ class KeyVoiceImeService :
 
         refreshCapabilitiesAndScreen()
 
-        return ComposeView(this).apply {
+        val keyAreas = com.keyvoice.ime.ime.ui.KeyAreas()
+        val keyboard = ComposeView(this).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnLifecycleDestroyed(this@KeyVoiceImeService))
             setContent {
                 val state by controller.uiState.collectAsState()
@@ -362,6 +364,7 @@ class KeyVoiceImeService :
                 )
                 androidx.compose.runtime.CompositionLocalProvider(
                     com.keyvoice.ime.ime.ui.LocalGestures provides options,
+                    com.keyvoice.ime.ime.ui.LocalKeyAreas provides keyAreas,
                     com.keyvoice.ime.ime.ui.LocalDictationLevels provides dictation.levels,
                 ) {
                     KeyVoiceImeRoot(
@@ -576,6 +579,7 @@ class KeyVoiceImeService :
                 }
             }
         }
+        return com.keyvoice.ime.ime.ui.SingleTouchLayout(this, keyAreas).apply { addView(keyboard) }
     }
 
     private val panelBack = com.keyvoice.ime.ime.ui.PanelBack()

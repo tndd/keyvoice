@@ -15,6 +15,8 @@ import com.keyvoice.ime.data.KeyboardLayoutMode
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assume.assumeTrue
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** scripts/keyboard-probe.sh から合成文専用のエミュレーターで実行する。 */
@@ -889,5 +891,170 @@ class KeyboardProbeTest {
                 "p95Us=${samples[37]} frames=$frames late=$late missedEstimate=$missed lostReports=$lost"
             instrumentation.sendStatus(0, android.os.Bundle().apply { putString("stream", result + "\n") })
         }
+    }
+
+    /** 未確定文が長くなっても、AI変換を動かしたまま打った文字がすぐ出る（issue 100）。 */
+    @Test fun longInput() = probe {
+        check(app.llmEngine.isZenzAvailable()) { "試用版で zenz を使える状態にしてください" }
+        runBlocking { app.settingsRepository.update { it.copy(enableZenzLlm = true) } }
+        launch("")
+        val count = 200
+        val keys = listOf(key("あ"), key("さ"))
+        val sent = LongArray(count + 1)
+        val seen = LongArray(count + 1)
+        main {
+            field.addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: android.text.Editable) {
+                    if (s.length in seen.indices && seen[s.length] == 0L) seen[s.length] = System.nanoTime()
+                }
+            })
+        }
+        val start = SystemClock.uptimeMillis() + 50
+        for (i in 0 until count) {
+            // 20文字ごとに手を止め、AI変換が始まるようにする。
+            val wait = start + i * 70L + (i / 20) * 260L - SystemClock.uptimeMillis()
+            if (wait > 0) Thread.sleep(wait)
+            val down = SystemClock.uptimeMillis()
+            fun send(type: Int) {
+                val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), type,
+                    keys[i % 2].exactCenterX(), keys[i % 2].exactCenterY(), 0)
+                event.source = InputDevice.SOURCE_TOUCHSCREEN
+                check(automation.injectInputEvent(event, false))
+                event.recycle()
+            }
+            send(MotionEvent.ACTION_DOWN)
+            Thread.sleep(25)
+            sent[i + 1] = System.nanoTime()
+            send(MotionEvent.ACTION_UP)
+        }
+        expect(count, true)
+        main { assertEquals("あさ".repeat(count / 2), field.text.toString()) }
+        val late = (count - 39..count).map { (seen[it] - sent[it]) / 1_000_000 }.sorted()
+        instrumentation.sendStatus(0, android.os.Bundle().apply {
+            putString("stream", "longInput medianMs=${late[late.size / 2]} maxMs=${late.last()}\n")
+        })
+        assertTrue("遅れの中央値=${late[late.size / 2]}ms", late[late.size / 2] < 70)
+    }
+
+    /** [key] を [from] ミリ秒に押し、(dx, dy) へ払って [to] ミリ秒に離す。 */
+    private class Press(val key: Rect, val from: Long, val to: Long, val dx: Int = 0, val dy: Int = 0)
+
+    /** 複数の指の操作を、重なりも含めて時刻どおりに送る。 */
+    private fun play(presses: List<Press>) {
+        val step = 32 * app.resources.displayMetrics.density
+        val order = presses.indices.flatMap { i ->
+            listOfNotNull(Triple(presses[i].from, 2, i), Triple(presses[i].from + 8, 1, i).takeIf { presses[i].dx != 0 || presses[i].dy != 0 },
+                Triple(presses[i].to, 0, i))
+        }.sortedWith(compareBy({ it.first }, { it.second }))
+        val held = java.util.TreeMap<Int, Int>()
+        val moved = mutableSetOf<Int>()
+        val start = SystemClock.uptimeMillis() + 50
+        var down = 0L
+        for ((at, kind, i) in order) {
+            (start + at - SystemClock.uptimeMillis()).takeIf { it > 0 }?.let(Thread::sleep)
+            val now = SystemClock.uptimeMillis()
+            if (kind == 2) {
+                if (held.isEmpty()) down = now
+                held[(0..9).first { it !in held }] = i
+            }
+            if (kind == 1) moved += i
+            val ids = held.keys.toList()
+            val index = ids.indexOfFirst { held[it] == i }
+            val action = when {
+                kind == 1 -> MotionEvent.ACTION_MOVE
+                ids.size == 1 -> if (kind == 2) MotionEvent.ACTION_DOWN else MotionEvent.ACTION_UP
+                else -> (if (kind == 2) MotionEvent.ACTION_POINTER_DOWN else MotionEvent.ACTION_POINTER_UP) or (index shl 8)
+            }
+            val properties = Array(ids.size) { n ->
+                MotionEvent.PointerProperties().apply { id = ids[n]; toolType = MotionEvent.TOOL_TYPE_FINGER }
+            }
+            val coords = Array(ids.size) { n ->
+                val press = presses[held.getValue(ids[n])]
+                val shift = if (held.getValue(ids[n]) in moved) step else 0f
+                MotionEvent.PointerCoords().apply {
+                    x = press.key.exactCenterX() + press.dx * shift
+                    y = press.key.exactCenterY() + press.dy * shift
+                    pressure = 1f
+                    size = 1f
+                }
+            }
+            val event = MotionEvent.obtain(down, now, action, ids.size, properties, coords, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
+            check(automation.injectInputEvent(event, false))
+            event.recycle()
+            if (kind == 0) held.remove(ids[index])
+        }
+    }
+
+    private fun expectTyped(name: String, expected: String) {
+        var actual = ""
+        try {
+            waitFor(name, tries = 100) { main { actual = field.text.toString() }; actual == expected }
+        } catch (failure: Throwable) {
+            error("$name expected=$expected actual=$actual")
+        }
+    }
+
+    /** 前の指が残っていても、文字は押した順に入る（issue 100）。 */
+    @Test fun overlappingTaps() = probe {
+        /** 押している長さを不揃いにして、後の指が先に離れる組を混ぜる。 */
+        fun alternate(a: String, b: String, step: Long): List<Press> {
+            val keys = listOf(key(a), key(b))
+            val random = java.util.Random(7)
+            val presses = List(40) { Press(keys[it % 2], it * step, it * step + 20 + random.nextInt((step * 2 - 32).toInt())) }
+            check(presses.zipWithNext().count { (x, y) -> x.to > y.to } >= 3)
+            return presses
+        }
+        for (step in listOf(80L, 60L)) {
+            launch("")
+            play(alternate("あ", "さ", step))
+            expectTyped("かな$step", "あさ".repeat(20))
+        }
+        // 前の指が残る間に次を押す。フリックは、その時の向きで決まる。
+        launch("")
+        play(listOf(Press(key("あ"), 0, 200, dx = -1), Press(key("さ"), 60, 120, dy = -1), Press(key("か"), 260, 300)))
+        expectTyped("フリック", "いすか")
+        launch("")
+        play(listOf(Press(key("か"), 0, 200), Press(key("か"), 60, 120), Press(key("か"), 150, 260)))
+        expectTyped("同じキー", "かかか")
+        launch("")
+        play(listOf(Press(key("か"), 0, 200), Press(key("さ"), 60, 220), Press(key("削除"), 120, 160)))
+        expectTyped("削除", "か")
+        runBlocking { app.settingsRepository.update { it.copy(defaultLayout = KeyboardLayoutMode.QWERTY_EN) } }
+        launch("", ready = "q")
+        play(alternate("q", "p", 70))
+        expectTyped("英字", "qp".repeat(20))
+    }
+
+    /** キーの隙間や丸い角に触れても、近いキーが入る（issue 100）。 */
+    @Test fun gapTaps() = probe {
+        val dp = app.resources.displayMetrics.density
+        fun at(x: Float, y: Float, index: Int, dx: Int = 0) =
+            Press(Rect(x.toInt(), y.toInt(), x.toInt(), y.toInt()), index * 150L, index * 150L + 60, dx = dx)
+        launch("")
+        val a = key("あ")
+        val ka = key("か")
+        play(listOf(
+            at(a.right + 2 * dp, a.exactCenterY(), 0),
+            at(ka.left - 2 * dp, ka.exactCenterY(), 1),
+            at(a.exactCenterX(), a.bottom + 2 * dp, 2),
+            at(a.left + 1f, a.top + 1f, 3),
+            // 隙間から払っても、フリックの向きは変わらない。
+            at(a.right + 2 * dp, a.exactCenterY(), 4, dx = -1),
+        ))
+        expectTyped("かなの隙間", "あかああい")
+        runBlocking { app.settingsRepository.update { it.copy(defaultLayout = KeyboardLayoutMode.QWERTY_EN) } }
+        launch("", ready = "q")
+        val q = key("q")
+        val w = key("w")
+        // 英字キーは読み上げの枠が見た目とずれるので、横は画面の左右の余白5dpと間隔4dpから隙間の中央を求める。
+        val between = (app.resources.displayMetrics.widthPixels - 6 * dp) / 10 + 3 * dp
+        play(listOf(
+            at(between - 1 * dp, q.exactCenterY(), 0),
+            at(between + 1 * dp, w.exactCenterY(), 1),
+            at(q.exactCenterX(), q.bottom + 2 * dp, 2),
+        ))
+        expectTyped("英字の隙間", "qwq")
     }
 }
