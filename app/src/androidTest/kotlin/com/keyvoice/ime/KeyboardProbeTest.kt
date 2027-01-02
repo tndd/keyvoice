@@ -182,11 +182,17 @@ class KeyboardProbeTest {
         }
     }
 
-    /** 画面の切り替わり後に押すため、ボタンの位置は少し待ってから取り直す。 */
+    /** キーボードがせり上がる途中の位置を押すと別のキーに当たるので、ボタンが止まってから押す。 */
     private fun tap(name: String) {
-        Thread.sleep(500)
-        if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
-        touch(key(name))
+        var rect: Rect? = null
+        waitFor("tap=$name", tries = 30) {
+            Thread.sleep(250)
+            if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
+            val before = rect
+            rect = find(name)
+            rect != null && rect == before
+        }
+        touch(checkNotNull(rect))
     }
 
     /** キーボードを閉じて開き直しても、履歴と、閉じている間のコピーを使える。 */
@@ -271,20 +277,32 @@ class KeyboardProbeTest {
 
     /** 横画面で入力欄とキーが両方見え、打てること。 */
     @Test fun landscape() = probe {
-        // 回転で Activity が作り直されるため、先に端末を回してから開く。
-        check(automation.setRotation(android.app.UiAutomation.ROTATION_FREEZE_90))
+        val display = app.getSystemService(android.hardware.display.DisplayManager::class.java)
+            .getDisplay(android.view.Display.DEFAULT_DISPLAY)
+        val screen = android.util.DisplayMetrics()
         try {
-            Thread.sleep(2000)
+            // ホーム画面は縦のままなので、入力欄を開いてから回転を待つ。回転で Activity が作り直されるため、開き直す。
+            check(automation.setRotation(android.app.UiAutomation.ROTATION_FREEZE_90))
             launch("")
-            Thread.sleep(1000)
-            if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
-            val screen = android.util.DisplayMetrics().also {
-                @Suppress("DEPRECATION") activity.windowManager.defaultDisplay.getRealMetrics(it)
+            var polls = 0
+            waitFor("rotation", tries = 300) {
+                // 画面の切り替わりと重なると、回転の要求が無視されることがある。
+                if (++polls % 40 == 0) automation.setRotation(android.app.UiAutomation.ROTATION_FREEZE_90)
+                @Suppress("DEPRECATION") display.getRealMetrics(screen)
+                screen.widthPixels > screen.heightPixels
             }
-            val top = key("絵文字")
+            launch("")
+            var top: Rect? = null
+            try {
+                waitFor("compact") {
+                    if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
+                    top = find("絵文字")
+                    top?.let { it.top > screen.heightPixels * 2 / 5 } == true
+                }
+            } catch (failure: Throwable) {
+                error("keyboard too tall: $top/${screen.heightPixels}")
+            }
             val letter = key("か")
-            check(screen.widthPixels > screen.heightPixels) { "not landscape" }
-            check(top.top > screen.heightPixels * 2 / 5) { "keyboard too tall: ${top.top}/${screen.heightPixels}" }
             check(letter.centerX() > screen.widthPixels / 2) { "keys not on right: $letter" }
             touch(letter); expect(1, true)
         } finally {
@@ -378,6 +396,10 @@ class KeyboardProbeTest {
             val opened = SystemClock.uptimeMillis() + 20_000
             while (area() == null) { check(SystemClock.uptimeMillis() < opened) { "入力欄が出ない" }; Thread.sleep(200) }
             touch(Rect().also { area()!!.getBoundsInScreen(it) })
+            waitFor("keyboard", tries = 300) {
+                if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
+                find("音声入力") != null
+            }
             tap("音声入力")
             touch(key("か"))
             waitFor("composing") { text() == "か" }

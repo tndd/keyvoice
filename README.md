@@ -86,7 +86,7 @@ Android 端末から最新の `keyvoice-*.apk` をダウンロードしてその
 ./gradlew :core-converter:test :app:testDebugUnitTest :app:assembleDebug
 ```
 
-帯や設定画面の試験も、Robolectric で端末を使わずに動きます（初回だけ約190MBを取得します）。画面の画像は `app/build/screens` に残ります。
+キーボード・帯・設定画面の試験も、Robolectric で端末を使わずに動きます（初回だけ約190MBを取得します）。画面の画像は `app/build/screens` に残ります。
 
 試用版（`com.keyvoice.ime.trial`）のデータや配置済みモデルを消去せずにエミュレーター上で計装テスト・実タッチ回帰を実行する場合は、上書きインストール対応のスクリプトを使用します。
 
