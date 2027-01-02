@@ -24,6 +24,13 @@ class KanaKanjiConverterTest {
     }
 
     @Test
+    fun keepsSwipeAsOneLoanword() {
+        for ((reading, text) in listOf("すわいぷ" to "スワイプ", "すわいぷにゅうりょく" to "スワイプ入力")) {
+            assertEquals(text, converter.convert(ConversionRequest(reading = reading)).first().text)
+        }
+    }
+
+    @Test
     fun convertsCommonJapaneseWordsAndPhrases() {
         val res1 = converter.convert(ConversionRequest(reading = "にほんご"))
         assertTrue("Expected 日本語 in ${res1.map { it.text }}", res1.any { it.text == "日本語" })
