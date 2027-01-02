@@ -350,7 +350,7 @@ class KeyVoiceImeService :
 
         refreshCapabilitiesAndScreen()
 
-        return ComposeView(this).apply {
+        val keyboard = ComposeView(this).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnLifecycleDestroyed(this@KeyVoiceImeService))
             setContent {
                 val state by controller.uiState.collectAsState()
@@ -577,6 +577,7 @@ class KeyVoiceImeService :
                 }
             }
         }
+        return com.keyvoice.ime.ime.ui.SingleTouchLayout(this).apply { addView(keyboard) }
     }
 
     private val panelBack = com.keyvoice.ime.ime.ui.PanelBack()

@@ -937,4 +937,93 @@ class KeyboardProbeTest {
         })
         assertTrue("遅れの中央値=${late[late.size / 2]}ms", late[late.size / 2] < 70)
     }
+
+    /** [key] を [from] ミリ秒に押し、(dx, dy) へ払って [to] ミリ秒に離す。 */
+    private class Press(val key: Rect, val from: Long, val to: Long, val dx: Int = 0, val dy: Int = 0)
+
+    /** 複数の指の操作を、重なりも含めて時刻どおりに送る。 */
+    private fun play(presses: List<Press>) {
+        val step = 32 * app.resources.displayMetrics.density
+        val order = presses.indices.flatMap { i ->
+            listOfNotNull(Triple(presses[i].from, 2, i), Triple(presses[i].from + 8, 1, i).takeIf { presses[i].dx != 0 || presses[i].dy != 0 },
+                Triple(presses[i].to, 0, i))
+        }.sortedWith(compareBy({ it.first }, { it.second }))
+        val held = java.util.TreeMap<Int, Int>()
+        val moved = mutableSetOf<Int>()
+        val start = SystemClock.uptimeMillis() + 50
+        var down = 0L
+        for ((at, kind, i) in order) {
+            (start + at - SystemClock.uptimeMillis()).takeIf { it > 0 }?.let(Thread::sleep)
+            val now = SystemClock.uptimeMillis()
+            if (kind == 2) {
+                if (held.isEmpty()) down = now
+                held[(0..9).first { it !in held }] = i
+            }
+            if (kind == 1) moved += i
+            val ids = held.keys.toList()
+            val index = ids.indexOfFirst { held[it] == i }
+            val action = when {
+                kind == 1 -> MotionEvent.ACTION_MOVE
+                ids.size == 1 -> if (kind == 2) MotionEvent.ACTION_DOWN else MotionEvent.ACTION_UP
+                else -> (if (kind == 2) MotionEvent.ACTION_POINTER_DOWN else MotionEvent.ACTION_POINTER_UP) or (index shl 8)
+            }
+            val properties = Array(ids.size) { n ->
+                MotionEvent.PointerProperties().apply { id = ids[n]; toolType = MotionEvent.TOOL_TYPE_FINGER }
+            }
+            val coords = Array(ids.size) { n ->
+                val press = presses[held.getValue(ids[n])]
+                val shift = if (held.getValue(ids[n]) in moved) step else 0f
+                MotionEvent.PointerCoords().apply {
+                    x = press.key.exactCenterX() + press.dx * shift
+                    y = press.key.exactCenterY() + press.dy * shift
+                    pressure = 1f
+                    size = 1f
+                }
+            }
+            val event = MotionEvent.obtain(down, now, action, ids.size, properties, coords, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
+            check(automation.injectInputEvent(event, false))
+            event.recycle()
+            if (kind == 0) held.remove(ids[index])
+        }
+    }
+
+    private fun expectTyped(name: String, expected: String) {
+        var actual = ""
+        try {
+            waitFor(name, tries = 100) { main { actual = field.text.toString() }; actual == expected }
+        } catch (failure: Throwable) {
+            error("$name expected=$expected actual=$actual")
+        }
+    }
+
+    /** 前の指が残っていても、文字は押した順に入る（issue 100）。 */
+    @Test fun overlappingTaps() = probe {
+        /** 押している長さを不揃いにして、後の指が先に離れる組を混ぜる。 */
+        fun alternate(a: String, b: String, step: Long): List<Press> {
+            val keys = listOf(key(a), key(b))
+            val random = java.util.Random(7)
+            val presses = List(40) { Press(keys[it % 2], it * step, it * step + 20 + random.nextInt((step * 2 - 32).toInt())) }
+            check(presses.zipWithNext().count { (x, y) -> x.to > y.to } >= 3)
+            return presses
+        }
+        for (step in listOf(80L, 60L)) {
+            launch("")
+            play(alternate("あ", "さ", step))
+            expectTyped("かな$step", "あさ".repeat(20))
+        }
+        // 前の指が残る間に次を押す。フリックは、その時の向きで決まる。
+        launch("")
+        play(listOf(Press(key("あ"), 0, 200, dx = -1), Press(key("さ"), 60, 120, dy = -1), Press(key("か"), 260, 300)))
+        expectTyped("フリック", "いすか")
+        launch("")
+        play(listOf(Press(key("か"), 0, 200), Press(key("か"), 60, 120), Press(key("か"), 150, 260)))
+        expectTyped("同じキー", "かかか")
+        launch("")
+        play(listOf(Press(key("か"), 0, 200), Press(key("さ"), 60, 220), Press(key("削除"), 120, 160)))
+        expectTyped("削除", "か")
+        runBlocking { app.settingsRepository.update { it.copy(defaultLayout = KeyboardLayoutMode.QWERTY_EN) } }
+        launch("", ready = "q")
+        play(alternate("q", "p", 70))
+        expectTyped("英字", "qp".repeat(20))
+    }
 }
