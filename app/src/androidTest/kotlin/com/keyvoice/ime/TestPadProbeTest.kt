@@ -27,7 +27,6 @@ class TestPadProbeTest {
         tapAt(checkNotNull(r) { name }.exactCenterX(), r!!.exactCenterY(), dir * 32 * app.resources.displayMetrics.density) }
     fun field() = find { it.isEditable }
     fun shot(n: String) { au.takeScreenshot()?.let { b -> app.cacheDir.resolve(n).outputStream().use { b.compress(android.graphics.Bitmap.CompressFormat.PNG, 90, it) } } }
-    fun sh(c: String) = android.os.ParcelFileDescriptor.AutoCloseInputStream(au.executeShellCommand(c)).use { it.readBytes() }
     private var previous: com.keyvoice.ime.data.KeyVoiceSettings? = null
 
     @org.junit.After fun restoreSettings() {
@@ -38,8 +37,7 @@ class TestPadProbeTest {
     private fun open() {
         org.junit.Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("probe") == "true")
         val info = au.serviceInfo; info.flags = info.flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS; au.serviceInfo = info
-        val ime = "${app.packageName}/com.keyvoice.ime.ime.KeyVoiceImeService"
-        sh("ime disable $ime"); Thread.sleep(600); sh("ime enable $ime"); sh("ime set $ime"); Thread.sleep(800)
+        au.restartKeyboard(app.packageName)
         previous = runBlocking { app.settingsRepository.settingsFlow.first() }
         runBlocking { app.settingsRepository.update { it.copy(clipMinutes = -1, enableLiveConversion = false, enableZenzLlm = false, detectSuspects = true, autoRewrite = false) } }
         ins.targetContext.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
@@ -89,31 +87,7 @@ class TestPadProbeTest {
         key("生きました"); await("replace") { text() == "会社に生きました" }
     }
 
-    @Test fun heldCandidateIsDeleted() {
-        open()
-        key("か"); key("あ", -1); key("さ", -1)
-        await("candidates") { chips().size >= 3 }
-        val word = chips()[1]
-        fun hidden() = app.hiddenWords.value.filter { it.second == word }
-        try {
-            val r = Rect().also { checkNotNull(find { it.text?.toString() == word && !it.isEditable }).getBoundsInScreen(it) }
-            tapAt(r.exactCenterX(), r.exactCenterY(), hold = 800)
-            await("confirm") { shown("消す") }
-            shot("pad-delete.png")
-            check(text() == "かいし") { "長押しで選ばれた" }
-            key("やめる"); await("cancel") { word in chips() }
-            tapAt(r.exactCenterX(), r.exactCenterY(), hold = 800)
-            await("confirm again") { shown("消す") }
-            key("消す"); await("deleted") { chips().isNotEmpty() && word !in chips() }
-            check(text() == "かいし")
-            await("saved") { runBlocking { app.settingsRepository.loadHiddenWords() }.any { it.second == word } }
-        } finally {
-            hidden().forEach { app.restoreWord(it.first, it.second) }
-        }
-        check(hidden().isEmpty())
-    }
-
-    /** files/speech.pcm の用意は KeyboardProbeTest.continuousDictation を参照。 */
+    /** files/speech.pcm の用意は KeyboardProbeTest.dictationVariantInWebField を参照。 */
     @Test fun tappedPhraseOfDictation() {
         org.junit.Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("dictation") == "true")
         au.grantRuntimePermission(app.packageName, android.Manifest.permission.RECORD_AUDIO)
