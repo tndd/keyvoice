@@ -41,8 +41,8 @@ class KeyboardProbeTest {
         return null
     }
 
-    private fun waitFor(label: String, ready: () -> Boolean) {
-        repeat(60) {
+    private fun waitFor(label: String, tries: Int = 60, ready: () -> Boolean) {
+        repeat(tries) {
             if (ready()) return
             Thread.sleep(50)
         }
@@ -99,7 +99,15 @@ class KeyboardProbeTest {
             field.windowInsetsController?.show(android.view.WindowInsets.Type.ime())
             imm.showSoftInput(field, 0)
         }
-        key(ready)
+        // 計測の開始直後はキーボードが起動し直すため、表示に時間がかかり、表示要求が取り消されることもある。
+        var polls = 0
+        waitFor("key=$ready", tries = 300) {
+            val shown = find(ready) != null
+            if (!shown && ++polls % 40 == 0) main {
+                app.getSystemService(InputMethodManager::class.java).showSoftInput(field, 0)
+            }
+            shown
+        }
         Thread.sleep(400)
     }
 
@@ -122,7 +130,16 @@ class KeyboardProbeTest {
     private fun probe(run: () -> Unit) {
         assumeTrue(InstrumentationRegistry.getArguments().getString("probe") == "true")
         val ime = android.content.ComponentName(app, com.keyvoice.ime.ime.KeyVoiceImeService::class.java).flattenToShortString()
-        android.os.ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand("ime set $ime")).use { it.readBytes() }
+        fun shell(command: String) {
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command)).use { it.readBytes() }
+        }
+        // 直前のコピーが残っていると、貼り付け候補がツールバーを覆う。
+        main { app.getSystemService(android.content.ClipboardManager::class.java).clearPrimaryClip() }
+        // 同じプロセスで先に流れた画面テストがキーボードを表示すると、画面の更新が止まったまま残るため、作り直す。
+        shell("ime disable $ime")
+        Thread.sleep(600)
+        shell("ime enable $ime")
+        shell("ime set $ime")
         Thread.sleep(600)
         val repo = app.settingsRepository
         val previous = runBlocking { repo.settingsFlow.first() }
