@@ -74,7 +74,6 @@ class ImeController(
         listOfNotNull(zenzConvert(reading, leftCtx))
     },
     private val typedGuesses: suspend (reading: String, leftContext: String) -> List<Pair<String, String>> = { _, _ -> emptyList() },
-    polishVoice: suspend (rawText: String) -> PolishResult? = { null },
     private val reconvertSelectionLlm: suspend (selected: String, left: String, right: String) -> List<String> = { _, _, _ -> emptyList() },
     dictationVariants: suspend (String) -> List<String> = { emptyList() },
     dictationGuesses: suspend (String) -> List<String> = { emptyList() },
@@ -99,7 +98,7 @@ class ImeController(
 
     private fun savedComposition(): Pair<CompositionSession, ImeUiState> {
         settleConversion()
-        return session.snapshot() to _uiState.value.copy(lastVoiceInsert = null, selectionReconvert = null)
+        return session.snapshot() to _uiState.value.copy(selectionReconvert = null)
     }
 
     internal fun composingRegion(): Pair<String, Int> {
@@ -257,7 +256,7 @@ class ImeController(
 
     private var currentSettings: KeyVoiceSettings = KeyVoiceSettings()
     private var llmJob: Job? = null
-    private val voice = VoiceInserts(_uiState, scope, polishVoice, dictationVariants, dictationSuspects, { currentSettings },
+    private val voice = VoiceInserts(_uiState, scope, dictationVariants, dictationSuspects, { currentSettings },
         rewriteDictation, ::precedes, ::replacePrecedingExact, { editorBridge?.notifyUser(it) },
         dictationGuesses, learnGuess)
     private val selection = SelectionReconverter(
@@ -330,7 +329,7 @@ class ImeController(
     ) {
         invalidateRecent()
         clearComposingInternal()
-        dismissLastVoiceInsert()
+        dismissDictationChunk()
         clearSelectionReconvert()
         clearSwipeState()
         val initialLayout = when {
@@ -338,14 +337,8 @@ class ImeController(
             isPassword || isNumericOrAscii -> KeyboardLayoutMode.QWERTY_EN
             else -> currentSettings.defaultLayout
         }
-        val initialMode = if (!isPassword && currentSettings.startInVoiceMode) {
-            InputMode.VOICE
-        } else {
-            InputMode.KEYBOARD
-        }
         _uiState.update {
             it.copy(
-                inputMode = initialMode,
                 layoutMode = initialLayout,
                 kanaLayout = currentSettings.defaultLayout.takeIf(KeyboardLayoutMode::isKana) ?: it.kanaLayout,
                 inputSession = it.inputSession + 1,
@@ -359,13 +352,6 @@ class ImeController(
         }
     }
 
-    fun setInputMode(mode: InputMode) {
-        if (mode == InputMode.VOICE && _uiState.value.hasComposing) {
-            commitCurrentComposing(explicitCommit = false)
-        }
-        _uiState.update { it.copy(inputMode = mode) }
-    }
-
     fun setLayoutMode(layout: KeyboardLayoutMode) {
         invalidateRecent()
         val state = _uiState.value
@@ -373,7 +359,7 @@ class ImeController(
             commitCurrentComposing(explicitCommit = false)
         }
         _uiState.update {
-            it.copy(layoutMode = layout, inputMode = InputMode.KEYBOARD,
+            it.copy(layoutMode = layout,
                 kanaLayout = if (layout.isKana) layout else it.kanaLayout)
         }
     }
@@ -420,7 +406,7 @@ class ImeController(
      */
     fun onFlickChar(ch: Char) {
         beforeDeletion = null
-        dismissLastVoiceInsert()
+        dismissDictationChunk()
         clearSelectionReconvert()
         var state = _uiState.value
         if (state.isPasswordField) {
@@ -463,7 +449,7 @@ class ImeController(
      */
     fun onQwertyChar(ch: Char) {
         restore = null
-        dismissLastVoiceInsert()
+        dismissDictationChunk()
         clearSelectionReconvert()
         clearSwipeState()
         var state = _uiState.value
@@ -507,7 +493,7 @@ class ImeController(
         path: List<SwipePoint>,
         keyCenters: Map<Int, SwipePoint> = Japanese12KeySwipeDecoder.DEFAULT_KEY_CENTERS,
     ) {
-        dismissLastVoiceInsert()
+        dismissDictationChunk()
         clearSelectionReconvert()
         val state = _uiState.value
         if (state.isPasswordField || !currentSettings.enableJapaneseSwipe || state.layoutMode != KeyboardLayoutMode.FLICK_12KEY) {
@@ -617,7 +603,7 @@ class ImeController(
      */
     fun onDirectText(text: String) {
         if (text.isEmpty()) return
-        dismissLastVoiceInsert()
+        dismissDictationChunk()
         clearSelectionReconvert()
         clearSwipeState()
         restore = null
@@ -883,26 +869,10 @@ class ImeController(
     fun chooseDictationVariant(text: String) = voice.chooseDictationVariant(text)
     fun closeDictationVariants() = voice.closeDictationVariants()
     fun dismissDictationChunk() = voice.dismissDictationChunk()
-    fun togglePolishLastVoiceInsert() = voice.togglePolish()
-    fun dismissLastVoiceInsert() = voice.dismiss()
-
-    /** 音声認識の結果をすぐ入力し、後から「整形／戻す」できるように覚える。 */
-    fun onVoiceInstantCommitted(
-        rawText: String,
-        polishedText: String? = null,
-        alreadyPolished: Boolean = false,
-        statusMessage: String = "",
-    ) {
-        clearSwipeState()
-        if (rawText.isBlank()) return
-        if (_uiState.value.hasComposing) commitCurrentComposing(explicitCommit = false)
-        editorBridge?.commitText(voice.record(rawText, polishedText, alreadyPolished, statusMessage))
-    }
-
     /** 未確定文があれば確定してから、本文をそのまま貼り付ける。 */
     fun paste(text: String) {
         if (_uiState.value.isPasswordField || text.isEmpty()) return
-        dismissLastVoiceInsert()
+        dismissDictationChunk()
         clearSelectionReconvert()
         invalidateRecent()
         if (_uiState.value.hasComposing) commitCurrentComposing(explicitCommit = false)

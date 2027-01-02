@@ -698,38 +698,6 @@ class ImeControllerTest {
     }
 
     @Test
-    fun instantVoiceCommitSupportsOptionalPolishAndRevert() = runTest {
-        val converter = KanaKanjiConverter(TrieDictionary.loadBundled())
-        val bridge = FakeBridge()
-        val controller = ImeController(
-            converter = converter,
-            scope = this,
-            polishVoice = { raw ->
-                if (raw == "えーと明日の会議です") PolishResult("明日の会議です。", "LFM 2.5 JP AI校正済み")
-                else PolishResult(raw, "変更なし")
-            },
-        )
-        controller.editorBridge = bridge
-
-        // 1. 録音停止で生テキストを即入力
-        controller.onVoiceInstantCommitted(rawText = "えーと明日の会議です")
-        assertEquals("えーと明日の会議です", bridge.committed.toString())
-        assertEquals(false, controller.uiState.value.lastVoiceInsert?.isPolishedApplied)
-
-        // 2. 任意で「整形」をタップ -> 整形済みへ差し替え＆ステータス反映
-        controller.togglePolishLastVoiceInsert()
-        advanceTimeBy(50)
-        assertEquals("明日の会議です。", bridge.committed.toString())
-        assertEquals(true, controller.uiState.value.lastVoiceInsert?.isPolishedApplied)
-        assertEquals("LFM 2.5 JP AI校正済み", controller.uiState.value.lastVoiceInsert?.statusMessage)
-
-        // 3. もう一度タップ（「戻す」）-> 原文へ復元
-        controller.togglePolishLastVoiceInsert()
-        assertEquals("えーと明日の会議です", bridge.committed.toString())
-        assertEquals(false, controller.uiState.value.lastVoiceInsert?.isPolishedApplied)
-    }
-
-    @Test
     fun selectionReconvertGeneratesLlmCandidatesOnlyOnExplicitTriggerAndSupportsUndo() = runTest {
         val converter = KanaKanjiConverter(TrieDictionary.loadBundled())
         val bridge = FakeBridge()

@@ -25,7 +25,7 @@ class VoiceSettingsTest {
     fun toolbarKeepsSavedOrderAndIgnoresUnknownItems() {
         assertEquals(ToolbarItem.entries, ToolbarItem.parse(null))
         assertEquals(emptyList<ToolbarItem>(), ToolbarItem.parse(""))
-        assertEquals(listOf(ToolbarItem.VOICE, ToolbarItem.UNDO), ToolbarItem.parse("VOICE,UNKNOWN,UNDO,VOICE"))
+        assertEquals(listOf(ToolbarItem.VOICE, ToolbarItem.REDO), ToolbarItem.parse("VOICE,UNKNOWN,REDO,VOICE"))
         // 以前の版の設定は、メニューを左端に置いた並びとして引き継ぐ。
         assertEquals(ToolbarItem.entries, ToolbarItem.parseLegacy(null, showMenu = true))
         assertEquals(listOf(ToolbarItem.MENU, ToolbarItem.VOICE), ToolbarItem.parseLegacy("VOICE", showMenu = true))
@@ -103,11 +103,11 @@ class VoiceSettingsTest {
 
     @Test
     fun toolbarItemMovesToFingerPosition() {
-        val bar = listOf(ToolbarItem.MENU, ToolbarItem.UNDO, ToolbarItem.VOICE)
+        val bar = listOf(ToolbarItem.MENU, ToolbarItem.REDO, ToolbarItem.VOICE)
         fun move(item: ToolbarItem, inBar: Boolean, x: Float) = com.keyvoice.ime.ui.moveToolbarItem(bar, item, inBar, x)
-        assertEquals(listOf(ToolbarItem.UNDO, ToolbarItem.VOICE, ToolbarItem.MENU), move(ToolbarItem.MENU, true, 1f))
-        assertEquals(listOf(ToolbarItem.VOICE, ToolbarItem.MENU, ToolbarItem.UNDO), move(ToolbarItem.VOICE, true, 0f))
-        assertEquals(listOf(ToolbarItem.MENU, ToolbarItem.VOICE), move(ToolbarItem.UNDO, false, 0.5f))
-        assertEquals(listOf(ToolbarItem.MENU, ToolbarItem.EMOJI, ToolbarItem.UNDO, ToolbarItem.VOICE), move(ToolbarItem.EMOJI, true, 0.3f))
+        assertEquals(listOf(ToolbarItem.REDO, ToolbarItem.VOICE, ToolbarItem.MENU), move(ToolbarItem.MENU, true, 1f))
+        assertEquals(listOf(ToolbarItem.VOICE, ToolbarItem.MENU, ToolbarItem.REDO), move(ToolbarItem.VOICE, true, 0f))
+        assertEquals(listOf(ToolbarItem.MENU, ToolbarItem.VOICE), move(ToolbarItem.REDO, false, 0.5f))
+        assertEquals(listOf(ToolbarItem.MENU, ToolbarItem.EMOJI, ToolbarItem.REDO, ToolbarItem.VOICE), move(ToolbarItem.EMOJI, true, 0.3f))
     }
 }

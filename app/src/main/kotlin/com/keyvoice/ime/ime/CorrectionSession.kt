@@ -53,43 +53,34 @@ class CorrectionSession(
     var action by mutableStateOf<VoiceAction?>(null)
         private set
     var record: () -> Unit = {}
+    var stopRecording: () -> Unit = {}
     private var learned = emptyList<Pair<String, String>>()
-    private var preview = ""
 
     fun clear() {
         job?.cancel()
         state = null
+        // 録音中にキーを打つなどして閉じたら、録音もやめる。
+        if (action != null) stopRecording()
         action = null
         learned = emptyList()
-        preview = ""
     }
 
     fun context(raw: String, alt: String): SpeechContext {
         val ic = bridge ?: return SpeechContext()
         if (ime.uiState.value.isPasswordField) return SpeechContext()
-        return words.context(raw, alt.ifBlank { preview }, ic.getPrecedingContext(48 + raw.length).removeSuffix(raw).takeLast(48), ic.following())
+        return words.context(raw, alt, ic.getPrecedingContext(48 + raw.length).removeSuffix(raw).takeLast(48), ic.following())
     }
 
-    fun openVoice(text: String, alternate: String) {
-        clear()
-        preview = alternate
-        if (open(text)) {
-            val options = listOf(text, words.learned(text), alternate).filter { it.isNotBlank() }.distinct()
-            if (options.size > 1) state = state?.copy(options = options, message = "別の表記")
-        }
-    }
-
-    private fun open(voice: String? = null): Boolean {
+    private fun open(): Boolean {
         if (ime.uiState.value.isPasswordField) return false
         val ic = bridge ?: return false
         val original = ime.uiState.value
         val composing = original.hasComposing
         if (composing) ime.finishCompositionForEdit()
         val selected = ic.selected()
-        val preceding = ic.getPrecedingContext(maxOf(360, voice?.length ?: 0))
+        val preceding = ic.getPrecedingContext(360)
         val text = selected.ifEmpty {
             when {
-                voice != null -> voice
                 composing -> original.committedText
                 else -> preceding.substringAfterLast('\n').takeLast(240)
             }
@@ -99,7 +90,7 @@ class CorrectionSession(
         state = Correction(
             parts = words.split(text), selected = selected.isNotEmpty(),
             before = (if (selected.isEmpty()) prefix.dropLast(text.length) else prefix).takeLast(32),
-            after = ic.following(), alternate = preview,
+            after = ic.following(), alternate = "",
             options = if (composing && text == original.committedText && original.trailing.isEmpty()) {
                 (listOf(text) + original.candidates.map { it.text }).distinct()
             } else emptyList(),
@@ -118,7 +109,6 @@ class CorrectionSession(
     fun focus(index: Int, filter: String? = null) {
         val s = state ?: return
         if (index !in s.parts.indices) return
-        if (filter != null) ime.setInputMode(InputMode.KEYBOARD)
         job?.cancel()
         val part = s.copy(index = index, choice = 0, filter = filter, message = "", busy = false)
         val raw = filter.orEmpty()
@@ -200,16 +190,13 @@ class CorrectionSession(
         job?.cancel()
         this.action = action
         state = s.copy(busy = false, message = "")
-        ime.setInputMode(InputMode.VOICE)
         record()
     }
 
-    fun cancelRecording() { action = null }
 
     fun receive(raw: String) {
         val mode = action ?: return
         action = null
-        ime.setInputMode(InputMode.KEYBOARD)
         val s = state ?: return
         if (!valid(s)) return clear()
         suggest(s) {
@@ -243,7 +230,7 @@ class CorrectionSession(
         val replacement = if (undo) value else s.left + value + s.right
         if (replacement == s.text || replacement.isBlank()) return
         job?.cancel()
-        ime.dismissLastVoiceInsert()
+        ime.dismissDictationChunk()
         ime.clearSelectionReconvert()
         val ic = bridge ?: return
         if (s.selected) ic.commitText(replacement)

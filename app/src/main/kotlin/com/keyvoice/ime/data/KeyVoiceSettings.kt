@@ -44,7 +44,6 @@ enum class KeyboardHeightLevel(val percent: Int, val label: String) {
 /** ツールバーに並べる機能。 */
 enum class ToolbarItem(val label: String) {
     MENU("メニュー"),
-    UNDO("元に戻す"),
     REDO("やり直す"),
     CLIPBOARD("クリップボード"),
     EMOJI("絵文字"),
@@ -64,10 +63,6 @@ enum class ToolbarItem(val label: String) {
 }
 
 enum class WideLayoutMode(val label: String, val description: String) {
-    FLICK_WITH_VOICE_DOCK(
-        label = "12キー ＋ 音声ドック（推奨）",
-        description = "左にフリックキーボード、右にローカル音声コントロールを同時表示",
-    ),
     SPLIT_QWERTY(
         label = "分割 QWERTY",
         description = "広い画面で両手親指が届くエルゴノミクス分割配列",
@@ -92,7 +87,7 @@ data class KeyVoiceSettings(
     val polishStyle: SpeechPolishStyle = SpeechPolishStyle.SMART_EDIT,
     val memoryPolicy: MemoryPolicy = MemoryPolicy.KEEP_WARM_FOLD,
     val defaultLayout: KeyboardLayoutMode = KeyboardLayoutMode.FLICK_12KEY,
-    val wideLayout: WideLayoutMode = WideLayoutMode.FLICK_WITH_VOICE_DOCK,
+    val wideLayout: WideLayoutMode = WideLayoutMode.FULL_QWERTY,
     val landscapeKeysLeft: Boolean = false,
     val toolbar: List<ToolbarItem> = ToolbarItem.entries,
     val keyboardHeight: KeyboardHeightLevel = KeyboardHeightLevel.STANDARD,
@@ -106,7 +101,6 @@ data class KeyVoiceSettings(
     val separateScreens: Boolean = false,
     val screen: String = "",
     val keyboardHeightPercent: Int = KeyboardHeightLevel.DEFAULT_PERCENT,
-    val startInVoiceMode: Boolean = false,
     val hapticFeedback: Boolean = true,
     /** 音声認識の結果に、自信がある読点を足してから入力する。 */
     val autoComma: Boolean = true,

@@ -93,15 +93,12 @@ class CorrectionSessionTest {
             onStartInput(false, false, allowLearning = false)
         }
         val edits = CorrectionSession(ime, converter, this, { _, _, _ -> emptyList() }, { _, _ -> null }, { fail() })
-        edits.openVoice(editor.text, "会議の試料")
-        edits.move(0, 1)
+        edits.move(0, 0)
         assertEquals("資料", edits.state!!.target)
-        edits.release()
-        assertEquals("会議の試料", editor.text)
         edits.focus(edits.state!!.parts.lastIndex, "")
         assertTrue(edits.filterInput('し'))
         assertTrue(edits.state!!.options.contains("資料"))
-        assertEquals("会議の試料", editor.text)
+        assertEquals("会議の資料", editor.text)
         assertTrue(dict.exportUserHistory().isEmpty())
     }
 
@@ -111,7 +108,7 @@ class CorrectionSessionTest {
         val edits = CorrectionSession(ime, converter, this, { _, _, _ -> emptyList() }, { _, _ -> null }, {})
         dict.recordSelection("しりょう", "試料")
         val original = dict.exportUserHistory()
-        edits.openVoice("資料", "試料")
+        edits.move(0, 0)
         edits.focus(0)
         edits.apply("試料")
         assertNotEquals(original, dict.exportUserHistory())

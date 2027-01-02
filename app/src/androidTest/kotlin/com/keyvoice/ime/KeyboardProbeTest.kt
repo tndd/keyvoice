@@ -163,7 +163,7 @@ class KeyboardProbeTest {
         try {
             runBlocking {
                 repo.update { it.copy(defaultLayout = KeyboardLayoutMode.FLICK_12KEY,
-                    startInVoiceMode = false, enableJapaneseSwipe = true, flickDistanceDp = 20, enableZenzLlm = false,
+                    enableJapaneseSwipe = true, flickDistanceDp = 20, enableZenzLlm = false,
                     guideDelayMs = 500, repeatDelayMs = 800, enableLiveConversion = false) }
             }
             run()
@@ -450,11 +450,11 @@ class KeyboardProbeTest {
         shot("menu.png")
         tap("メニューを閉じる")
         runBlocking {
-            app.settingsRepository.update { it.copy(toolbar = listOf(ToolbarItem.VOICE, ToolbarItem.UNDO, ToolbarItem.MENU)) }
+            app.settingsRepository.update { it.copy(toolbar = listOf(ToolbarItem.VOICE, ToolbarItem.REDO, ToolbarItem.MENU)) }
         }
         Thread.sleep(1500)
         if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
-        check(key("音声入力").left < key("元に戻す").left)
+        check(key("音声入力").left < key("やり直す").left)
         check(key("元に戻す").left < key("メニュー").left)
         check(find("絵文字") == null)
         // 外した機能はメニューから使える。
@@ -681,24 +681,6 @@ class KeyboardProbeTest {
             // 差し替えと原文への復帰も1回ずつ戻る。
             repeat(changes + 1) { tap("元に戻す") }
             waitFor("undo") { text().length < dictated.length && "資料" !in text() && "会議" in text() }
-            // 長押しで開く従来の音声パネルも、同じ録音処理で送信まで通す。
-            launch("")
-            Thread.sleep(1000)
-            if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
-            played.set(false)
-            touch(key("音声入力"), holdMs = 800)
-            awaitPlayback()
-            shot("panel.png")
-            tap("決定")
-            val recognized = SystemClock.uptimeMillis() + 60_000
-            while (find("認識結果") == null) {
-                check(SystemClock.uptimeMillis() < recognized) { "認識結果が出ない" }
-                Thread.sleep(200)
-                if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
-            }
-            tap("送信")
-            waitFor("panel send") { "資料" in text() && "天気" in text() }
-            android.util.Log.i("VoiceTest", "音声パネル " + text())
         } finally {
             com.keyvoice.ai.asr.MicrophoneTestSource.source = null
             runBlocking { app.settingsRepository.update { it.copy(clipMinutes = 60, enableZenzLlm = true) } }

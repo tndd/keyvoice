@@ -1,5 +1,7 @@
 package com.keyvoice.ime.ime.ui
 
+import com.keyvoice.converter.CandidateText
+import androidx.compose.runtime.remember
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -48,8 +50,7 @@ internal fun DictationChunkStrip(
     onConvert: () -> Unit,
     onOpenRewrite: () -> Unit,
     onToggleDictation: () -> Unit,
-    onVoicePanel: () -> Unit,
-    onUndo: () -> Unit,
+    onVoiceCommand: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val colors = KeyVoiceColors
@@ -68,9 +69,7 @@ internal fun DictationChunkStrip(
         }
         // 全文を差し替えた後は、直前の区切りだけを作り直せない。
         if (chunk.rewrite?.applied != true) StripButton("変換", onConvert)
-        ToolbarAction(KeyVoiceIcons.Undo, "元に戻す", onClick = onUndo)
-        ToolbarAction(KeyVoiceIcons.VoiceWave, if (dictating) "音声入力を終了" else "音声入力",
-            highlighted = dictating, onLongClick = onVoicePanel, onClick = onToggleDictation)
+        MicButton(dictating, onToggleDictation, onVoiceCommand)
     }
 }
 
@@ -215,4 +214,17 @@ private fun VariantRow(text: AnnotatedString, current: Boolean, onClick: () -> U
         .border(1.5.dp, if (current) colors.primaryAccent else Color.Transparent, shape)
         .semantics { selected = current }.clickable(onClick = onClick).padding(12.dp),
         color = colors.textPrimary, fontSize = 16.sp)
+}
+
+/** 候補どうしで食い違う語に色を付け、確認する箇所を示す。 */
+@Composable
+internal fun markDifferences(text: String, others: List<String>): AnnotatedString {
+    val color = KeyVoiceColors.secondaryAccent
+    val ranges = remember(text, others) { CandidateText.differences(text, others) }
+    return buildAnnotatedString {
+        append(text)
+        for (range in ranges) {
+            addStyle(SpanStyle(color = color, fontWeight = FontWeight.Bold), range.first, range.last + 1)
+        }
+    }
 }

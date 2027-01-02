@@ -41,7 +41,7 @@ import com.keyvoice.ime.ime.SelectionReconvertState
 
 @Composable
 internal fun OnDemandCandidateStrip(
-    undo: () -> Unit,
+    mic: @Composable () -> Unit,
     expanded: Boolean,
     onToggle: () -> Unit,
     state: ImeUiState,
@@ -117,11 +117,6 @@ internal fun OnDemandCandidateStrip(
             }
         }
         if (state.candidates.isNotEmpty()) {
-            if (state.hasComposing) {
-                Box(Modifier.size(42.dp).clickable(onClick = undo), contentAlignment = Alignment.Center) {
-                    Icon(KeyVoiceIcons.Undo, "元に戻す", Modifier.size(22.dp), tint = KeyVoiceColors.textPrimary)
-                }
-            }
             Box(Modifier.size(42.dp).clickable(onClick = onToggle), contentAlignment = Alignment.Center) {
                 Icon(
                     if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
@@ -130,6 +125,7 @@ internal fun OnDemandCandidateStrip(
                 )
             }
         }
+        mic()
     }
 }
 
@@ -140,6 +136,7 @@ internal fun SelectionReconvertStrip(
     onTriggerLlm: () -> Unit,
     onUndo: () -> Unit,
     onDismiss: () -> Unit,
+    mic: @Composable () -> Unit,
 ) {
     val colors = KeyVoiceColors
     Row(
@@ -184,6 +181,7 @@ internal fun SelectionReconvertStrip(
                     modifier = Modifier.size(14.dp),
                 )
             }
+            mic()
             return
         }
 
@@ -228,6 +226,7 @@ internal fun SelectionReconvertStrip(
                 )
             }
         }
+        mic()
     }
 }
 

@@ -37,11 +37,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.keyvoice.ime.ime.ImeUiState
+import com.keyvoice.ime.ime.VoiceAction
+import com.keyvoice.ai.asr.VoiceSessionState
 
 internal val ToolbarItem.icon: ImageVector
     get() = when (this) {
         ToolbarItem.MENU -> Icons.Rounded.GridView
-        ToolbarItem.UNDO -> KeyVoiceIcons.Undo
         ToolbarItem.REDO -> KeyVoiceIcons.Redo
         ToolbarItem.CLIPBOARD -> Icons.Rounded.ContentPaste
         ToolbarItem.EMOJI -> Icons.Rounded.SentimentSatisfied
@@ -91,11 +92,10 @@ internal class ToolbarActions(
     val emoji: () -> Unit,
     val settings: () -> Unit,
     val dictation: () -> Unit,
-    val voicePanel: () -> Unit,
+    val voiceCommand: () -> Unit,
 ) {
     fun run(item: ToolbarItem) = when (item) {
         ToolbarItem.MENU -> menu()
-        ToolbarItem.UNDO -> undo()
         ToolbarItem.REDO -> redo()
         ToolbarItem.CLIPBOARD -> clipboard()
         ToolbarItem.EMOJI -> emoji()
@@ -145,7 +145,7 @@ internal fun IdleTopStrip(
                 active = item == ToolbarItem.CLIPBOARD && clips.isNotEmpty(),
                 highlighted = dictating,
                 modifier = Modifier.weight(1f),
-                onLongClick = actions.voicePanel.takeIf { item == ToolbarItem.VOICE },
+                onLongClick = actions.voiceCommand.takeIf { item == ToolbarItem.VOICE },
             ) { actions.run(item) }
         }
     }
@@ -155,7 +155,6 @@ internal fun IdleTopStrip(
 @Composable
 internal fun ToolbarMenuPanel(
     onPick: (ToolbarItem) -> Unit,
-    onVoicePanel: () -> Unit,
     onHeightAdjust: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
@@ -163,7 +162,6 @@ internal fun ToolbarMenuPanel(
     val colors = KeyVoiceColors
     val entries: List<Triple<ImageVector, String, () -> Unit>> =
         (ToolbarItem.entries - ToolbarItem.MENU).map { item -> Triple(item.icon, item.label) { onPick(item) } } + listOf(
-            Triple(KeyVoiceIcons.VoiceWaveSimple, "音声パネル", onVoicePanel),
             Triple(Icons.Rounded.Height, "高さ調整", onHeightAdjust),
         )
     Column(modifier.background(colors.surfaceBar)) {
@@ -181,6 +179,38 @@ internal fun ToolbarMenuPanel(
                     Icon(icon, null, Modifier.size(24.dp), tint = colors.textPrimary)
                     Text(label, color = colors.textPrimary, fontSize = 12.sp, maxLines = 1)
                 }
+            }
+        }
+    }
+}
+
+/** どの帯でも右端に置くマイク。長押しは、直前の文への音声での編集指示。 */
+@Composable
+internal fun MicButton(dictating: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) =
+    ToolbarAction(KeyVoiceIcons.VoiceWave, if (dictating) "音声入力を終了" else "音声入力",
+        highlighted = dictating, onLongClick = onLongClick, onClick = onClick)
+
+/** 話し直しや編集指示の録音中に出す帯。 */
+@Composable
+internal fun VoiceEditStrip(action: VoiceAction, voice: VoiceSessionState, onDone: () -> Unit, onCancel: () -> Unit) {
+    val colors = KeyVoiceColors
+    Row(Modifier.fillMaxWidth().height(42.dp).background(colors.surfaceBar), verticalAlignment = Alignment.CenterVertically) {
+        ToolbarAction(Icons.Rounded.Close, "録音をやめる", onClick = onCancel)
+        Text(
+            when {
+                voice is VoiceSessionState.Error -> voice.message
+                voice is VoiceSessionState.Processing -> "認識中…"
+                voice is VoiceSessionState.LoadingModel -> "モデルを起動中…"
+                action == VoiceAction.COMMAND -> "編集指示を話してください"
+                else -> "選んだ部分を話し直してください"
+            },
+            Modifier.weight(1f), color = if (voice is VoiceSessionState.Error) colors.errorText else colors.textPrimary,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+        if (voice is VoiceSessionState.Listening) {
+            Box(Modifier.padding(end = 8.dp).clip(RoundedCornerShape(14.dp)).background(colors.primaryContainer)
+                .clickable(onClick = onDone).padding(horizontal = 14.dp, vertical = 7.dp)) {
+                Text("決定", color = colors.primaryAccent, fontSize = 14.sp)
             }
         }
     }

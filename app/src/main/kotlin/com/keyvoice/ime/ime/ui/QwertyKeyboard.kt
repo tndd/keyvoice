@@ -107,7 +107,7 @@ fun QwertyKeyboard(
     onCycleLayout: () -> Unit,
     onSwitchNumpad: () -> Unit,
     onOpenQuickMenu: () -> Unit,
-    onToggleVoice: () -> Unit,
+    onUndo: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = KeyVoiceColors
@@ -238,13 +238,12 @@ fun QwertyKeyboard(
                                 modifier = Modifier
                                     .width(56.dp)
                                     .fillMaxHeight(),
-                                onClick = onToggleVoice,
-                                onHold = { edits.start(com.keyvoice.ime.ime.VoiceAction.COMMAND) },
+                                onClick = onUndo,
                             ) {
                                 Icon(
-                                    imageVector = KeyVoiceIcons.VoiceWave,
-                                    contentDescription = "音声",
-                                    tint = colors.secondaryAccent,
+                                    imageVector = KeyVoiceIcons.Undo,
+                                    contentDescription = "元に戻す",
+                                    tint = colors.textPrimary,
                                     modifier = Modifier.size(22.dp),
                                 )
                             }
@@ -467,13 +466,12 @@ fun QwertyKeyboard(
                     .weight(0.95f)
                     .fillMaxHeight(),
                 shape = RoundedCornerShape(9.dp),
-                onClick = onToggleVoice,
-                onHold = { edits.start(com.keyvoice.ime.ime.VoiceAction.COMMAND) },
+                onClick = onUndo,
             ) {
                 Icon(
-                    imageVector = KeyVoiceIcons.VoiceWave,
-                    contentDescription = "音声入力",
-                    tint = colors.secondaryAccent,
+                    imageVector = KeyVoiceIcons.Undo,
+                    contentDescription = "元に戻す",
+                    tint = colors.textPrimary,
                     modifier = Modifier.size(20.dp),
                 )
             }

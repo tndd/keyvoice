@@ -22,10 +22,8 @@ import com.keyvoice.ime.ime.VoiceAction
 @Composable
 internal fun CorrectionBar(
     edits: CorrectionSession,
-    undo: () -> Unit = {},
     redo: () -> Unit = {},
-    /** 直前の音声入力の全文を整形・復元する操作。 */
-    polish: Pair<String, () -> Unit>? = null,
+    mic: @Composable () -> Unit = {},
 ) {
     val s = edits.state ?: return
     val parts = rememberLazyListState()
@@ -40,9 +38,9 @@ internal fun CorrectionBar(
                 }
             }
             if (s.undo != null) EditItem("戻す") { edits.apply(s.undo, undo = true) }
-            ToolbarAction(KeyVoiceIcons.Undo, "元に戻す") { edits.clear(); undo() }
             ToolbarAction(KeyVoiceIcons.Redo, "やり直す") { edits.clear(); redo() }
             EditItem("閉じる") { edits.clear() }
+            mic()
         }
         LazyRow(verticalAlignment = Alignment.CenterVertically) {
             if (s.busy) item { Text("候補を生成中…", color = KeyVoiceColors.textPrimary) }
@@ -53,7 +51,6 @@ internal fun CorrectionBar(
                 } }
                 item { EditItem("話し直す") { edits.start(VoiceAction.REPLACE) } }
             } else if (s.message.isEmpty() && !s.busy) item { Text("語をタップして修正", color = KeyVoiceColors.textPrimary, fontSize = 12.sp) }
-            if (polish != null) item { EditItem(polish.first, click = polish.second) }
             item { EditItem("AI候補") { edits.propose() } }
             item { EditItem("音声指示") { edits.start(VoiceAction.COMMAND) } }
         }
