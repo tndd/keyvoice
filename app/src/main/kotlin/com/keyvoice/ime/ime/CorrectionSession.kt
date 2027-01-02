@@ -21,7 +21,6 @@ data class Correction(
     val selected: Boolean = false,
     val before: String = "",
     val after: String = "",
-    val alternate: String = "",
     val options: List<String> = emptyList(),
     val choice: Int = 0,
     val filter: String? = null,
@@ -65,10 +64,10 @@ class CorrectionSession(
         learned = emptyList()
     }
 
-    fun context(raw: String, alt: String): SpeechContext {
+    fun context(raw: String): SpeechContext {
         val ic = bridge ?: return SpeechContext()
         if (ime.uiState.value.isPasswordField) return SpeechContext()
-        return words.context(raw, alt, ic.getPrecedingContext(48 + raw.length).removeSuffix(raw).takeLast(48), ic.following())
+        return words.context(raw, "", ic.getPrecedingContext(48 + raw.length).removeSuffix(raw).takeLast(48), ic.following())
     }
 
     private fun open(): Boolean {
@@ -76,12 +75,12 @@ class CorrectionSession(
         val ic = bridge ?: return false
         val original = ime.uiState.value
         val composing = original.hasComposing
-        if (composing) ime.finishCompositionForEdit()
+        val composed = ime.finishCompositionForEdit()
         val selected = ic.selected()
-        val preceding = ic.getPrecedingContext(360)
+        val preceding = ic.getPrecedingContext(maxOf(360, composed.length))
         val text = selected.ifEmpty {
             when {
-                composing -> original.committedText
+                composing -> composed
                 else -> preceding.substringAfterLast('\n').takeLast(240)
             }
         }
@@ -90,7 +89,7 @@ class CorrectionSession(
         state = Correction(
             parts = words.split(text), selected = selected.isNotEmpty(),
             before = (if (selected.isEmpty()) prefix.dropLast(text.length) else prefix).takeLast(32),
-            after = ic.following(), alternate = "",
+            after = ic.following(),
             options = if (composing && text == original.committedText && original.trailing.isEmpty()) {
                 (listOf(text) + original.candidates.map { it.text }).distinct()
             } else emptyList(),
@@ -117,14 +116,10 @@ class CorrectionSession(
             converted.confirmedKana + converted.pendingRomaji
         }
         val local = converter.convert(ConversionRequest(query, precedingContext = s.before + part.left))
-        val alternate = CorrectionText.alternative(part.left, part.right, s.alternate)
-        val history = words.context(part.target, alternate.orEmpty(), s.before + part.left, part.right + s.after)
+        val history = words.context(part.target, "", s.before + part.left, part.right + s.after)
         val choices = buildList {
             add(part.target)
-            if (raw.isBlank()) {
-                addAll(history.words.map { it.second })
-                alternate?.let { add(it) }
-            }
+            if (raw.isBlank()) addAll(history.words.map { it.second })
             addAll(local.map { it.text })
             if (raw.isNotBlank()) add(raw)
         }.filter { it.isNotBlank() }.distinct()
@@ -184,7 +179,10 @@ class CorrectionSession(
     }
 
     fun start(action: VoiceAction) {
-        if (state == null && !open()) return
+        if (state == null && !open()) {
+            bridge?.notifyUser("編集する文がありません")
+            return
+        }
         val s = state ?: return
         if (!valid(s)) return clear()
         job?.cancel()
@@ -192,7 +190,6 @@ class CorrectionSession(
         state = s.copy(busy = false, message = "")
         record()
     }
-
 
     fun receive(raw: String) {
         val mode = action ?: return

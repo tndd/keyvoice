@@ -102,7 +102,7 @@ class KeyVoiceApp : Application() {
         persistWords()
     }
 
-    private val japaneseReader by lazy { JapaneseReader() }
+    internal val japaneseReader by lazy { JapaneseReader() }
     private val guesses by lazy {
         SpeechGuesses(llmEngine, japaneseReader, SimilarWords(converter.dictionary::allEntries), converter.dictionary::exportUserHistory)
     }
@@ -256,7 +256,7 @@ class KeyVoiceApp : Application() {
             .firstOrNull { it.isAsr && it != ModelId.NEMOTRON && modelManager.isInstalled(it) }
     }
 
-    /** 連続音声入力の区切りを、音声パネルの「変換」と同じ方法で作り直す。 */
+    /** 連続音声入力の区切りを、全文の候補として作り直す。 */
     suspend fun dictationVariants(raw: String, context: SpeechContext): List<String> {
         val polish = settingsRepository.settingsFlow.first().polish
         val model = resolveOnDemandPolishModel(if (polish == PolishMode.RULES) PolishMode.RAW else polish)
@@ -280,7 +280,6 @@ class KeyVoiceApp : Application() {
 
     fun voiceController(
         allowReplay: Boolean = false,
-        context: (String, String) -> SpeechContext = { _, alt -> SpeechContext(alternate = alt) },
     ) = VoiceSessionController(
         context = this,
         asrEngine = asrEngine,
@@ -298,7 +297,7 @@ class KeyVoiceApp : Application() {
                     PolishMode.RULES -> speechPostProcessor.process(raw, model = null, style = settings.polishStyle)
                     PolishMode.LFM, PolishMode.QWEN -> {
                         val model = resolveConfiguredPolishModel(settings.polish)
-                        speechPostProcessor.process(raw, model = model, style = settings.polishStyle, context = context(raw, alt))
+                        speechPostProcessor.process(raw, model = model, style = settings.polishStyle, context = SpeechContext(alternate = alt))
                     }
                 }
             }

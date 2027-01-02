@@ -157,7 +157,7 @@ class KeyVoiceImeService :
         punctuation = serviceScope.launch {
             previous?.join()
             val waiting = pendingDictation.joinToString("") { it.first }
-            val text = app.autoCommas(raw, edits.context("", "").before + waiting)
+            val text = app.autoCommas(raw, edits.context("").before + waiting)
             // 待つ間に取り消された分は入力しない。
             if (generation != dictationGeneration) return@launch
             punctuating--
@@ -213,12 +213,15 @@ class KeyVoiceImeService :
             },
             typedGuesses = app::typedGuesses,
             convertContext = Dispatchers.Default,
-            dictationVariants = { raw -> app.dictationVariants(raw, edits.context(raw, "")) },
-            dictationGuesses = { raw -> app.speechGuesses(raw, edits.context(raw, "").before) },
+            reader = app::japaneseReader,
+            reconvertSelectionLlm = app::reconvertSelectionWithLlm,
+            onPersistHistory = app::persistWords,
+            dictationVariants = { raw -> app.dictationVariants(raw, edits.context(raw)) },
+            dictationGuesses = { raw -> app.speechGuesses(raw, edits.context(raw).before) },
             learnGuess = app::learnGuess,
             rewriteDictation = { text ->
                 try {
-                    app.rewriteDictation(text, edits.context(text, ""))
+                    app.rewriteDictation(text, edits.context(text))
                 } finally {
                     // 整形モデルを読み込んだので、省メモリ設定に合わせて解放を予約し直す。
                     if (!dictation.isActive && voiceController.state.value is VoiceSessionState.Idle) {
@@ -227,7 +230,7 @@ class KeyVoiceImeService :
                 }
             },
             dictationSuspects = { text ->
-                app.dictationSuspects(text, edits.context(text, "").before).map { it.first }
+                app.dictationSuspects(text, edits.context(text).before).map { it.first }
             },
         )
         controller.editorBridge = InputConnectionBridge(
@@ -243,7 +246,7 @@ class KeyVoiceImeService :
         edits = CorrectionSession(controller, app.converter, serviceScope,
             app::reconvertSelectionWithLlm, app::editByVoice, app::persistWords, app::chooseCandidate)
         clipboard.addPrimaryClipChangedListener(clipListener)
-        voiceController = app.voiceController(context = edits::context)
+        voiceController = app.voiceController()
         edits.stopRecording = { voiceController.cancelSession() }
         edits.record = {
             cancelDictation()
