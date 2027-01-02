@@ -38,7 +38,7 @@ class DictationSuspectUiTest {
         compose.setContent {
             MaterialTheme {
                 Column(Modifier.width(344.dp).testTag("dictation")) {
-                    DictationVariantsPanel(chunk, { chosen = it }, {}, Modifier.height(280.dp))
+                    DictationVariantsPanel(chunk, { chosen = it }, Modifier.height(280.dp))
                 }
             }
         }
@@ -51,24 +51,27 @@ class DictationSuspectUiTest {
         assertEquals("キーボードの設定", chosen)
     }
 
-    @Test fun expandButtonTogglesVariantsAndPhrase() {
-        var chunk by mutableStateOf(DictationChunk("資料を見ます", suspects = listOf(Suspect(0, 2, "飼料"))))
-        var phraseExpanded by mutableStateOf(false)
+    @Test fun stripShowsWordsAndExpandsToWordsAndSentences() {
+        var chunk by mutableStateOf(DictationChunk("資料を見ます", variants = listOf("飼料を見ます"),
+            phrase = DictationPhrase(0, 3, "しりょうを", listOf("資料を", "飼料を"))))
+        var word = ""
         compose.setContent {
             MaterialTheme {
                 Column(Modifier.width(344.dp)) {
-                    DictationChunkStrip(chunk, false, { chunk = chunk.copy(open = true) }, {}, {}, {}, {}, {},
-                        onCloseVariants = { chunk = chunk.copy(open = false) },
-                        phraseExpanded = phraseExpanded, onTogglePhrase = { phraseExpanded = !phraseExpanded })
+                    DictationChunkStrip(chunk, false, { chunk = chunk.copy(open = true) }, {}, {}, {},
+                        onChoosePhrase = { word = it }, onCloseVariants = { chunk = chunk.copy(open = false) })
+                    if (chunk.open) DictationVariantsPanel(chunk, {}, Modifier.height(280.dp))
                 }
             }
         }
+        compose.onNodeWithText("飼料を").performClick()
+        assertEquals("飼料を", word)
         compose.onNodeWithContentDescription("候補を展開").performClick()
+        compose.onNodeWithText("語").assertExists()
+        compose.onNodeWithText("文ごと", substring = true).assertExists()
+        compose.onNodeWithText("飼料を見ます").assertExists()
         compose.onNodeWithContentDescription("候補を閉じる").performClick()
         assertEquals(false, chunk.open)
-        chunk = chunk.copy(phrase = DictationPhrase(0, 3, "しりょうを", listOf("資料を", "飼料を")))
-        compose.onNodeWithContentDescription("候補を展開").performClick()
-        assertEquals(true, phraseExpanded)
     }
 
     @Test fun marksWordAndReplacesOnlyIt() {
@@ -80,8 +83,8 @@ class DictationSuspectUiTest {
         compose.setContent {
             MaterialTheme {
                 Column(Modifier.width(344.dp).testTag("dictation")) {
-                    DictationChunkStrip(chunk, false, {}, {}, {}, {}, {}, {})
-                    DictationVariantsPanel(chunk, { chosen = it }, {}, Modifier.height(240.dp))
+                    DictationChunkStrip(chunk, false, {}, {}, {}, {})
+                    DictationVariantsPanel(chunk, { chosen = it }, Modifier.height(240.dp))
                 }
             }
         }

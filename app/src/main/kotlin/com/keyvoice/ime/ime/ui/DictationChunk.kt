@@ -5,12 +5,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -18,11 +18,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -41,65 +43,35 @@ import com.keyvoice.ime.ime.DictationChunk
 import com.keyvoice.ime.ime.DictationRewrite
 import com.keyvoice.ime.ui.KeyVoiceIcons
 
-/** 直前に音声入力した区切りの、直せる語と操作を出すバー。音声入力の開始・終了は隠さない。 */
+/** 直前に音声入力した文の帯。選んでいる文節の候補を、打鍵の変換と同じように並べる。 */
 @Composable
 internal fun DictationChunkStrip(
     chunk: DictationChunk,
     dictating: Boolean,
     onConvert: () -> Unit,
-    onChoose: (String) -> Unit,
     onOpenRewrite: () -> Unit,
     onToggleDictation: () -> Unit,
     onVoiceCommand: () -> Unit,
-    onDismiss: () -> Unit,
     onChoosePhrase: (String) -> Unit = {},
-    onClosePhrase: () -> Unit = {},
     onCloseVariants: () -> Unit = {},
-    phraseExpanded: Boolean = false,
-    onTogglePhrase: () -> Unit = {},
 ) {
     val colors = KeyVoiceColors
-    Row(Modifier.fillMaxWidth().height(42.dp).background(colors.surfaceBar), verticalAlignment = Alignment.CenterVertically) {
-        val phrase = chunk.phrase
-        if (phrase != null) {
-            ToolbarAction(Icons.Rounded.Close, "文節の候補を閉じる", onClick = onClosePhrase)
-            LazyRow(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                items(phrase.options) { StripButton(it, strong = it == phrase.options.first()) { onChoosePhrase(it) } }
-            }
-            ExpandButton(phraseExpanded, onTogglePhrase)
-            MicButton(dictating, onToggleDictation, onVoiceCommand)
-            return@Row
+    Row(Modifier.fillMaxWidth().height(42.dp).background(colors.surfaceBar).padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        val options = chunk.phrase?.options.orEmpty()
+        val list = rememberLazyListState()
+        LaunchedEffect(chunk.phrase?.start, options.firstOrNull()) { list.scrollToItem(0) }
+        LazyRow(Modifier.weight(1f), state = list, verticalAlignment = Alignment.CenterVertically) {
+            // 先頭は今の表記。
+            items(options) { StripButton(it, strong = it == options.first()) { onChoosePhrase(it) } }
         }
-        ToolbarAction(Icons.Rounded.Close, "音声の区切りを閉じる", onClick = onDismiss)
-        // 長い文は帯で読めないため、本文は出さず、直せる語と操作だけを並べる。
-        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-            // 誤りらしい語を先に、あり得る別の表記をその後に並べる。
-            for (suspect in chunk.suspects.sortedByDescending { it.sure }) {
-                val word = chunk.text.substring(suspect.start, suspect.end)
-                StripButton("$word → ${suspect.replacement}", strong = suspect.sure) {
-                    onChoose(chunk.text.replaceRange(suspect.start, suspect.end, suspect.replacement))
-                }
-            }
-            chunk.rewrite?.let {
-                if (it.awaitingTap) StripButton("整形", onClick = onOpenRewrite)
-                else if (it.text == null) Text("整形中…", Modifier.padding(horizontal = 6.dp), color = colors.textSecondary, fontSize = 12.sp)
-                else StripButton("整形案", onClick = onOpenRewrite)
-            }
+        chunk.rewrite?.let {
+            if (it.awaitingTap) StripButton("整形", strong = false, onClick = onOpenRewrite)
+            else if (it.text == null) Text("整形中…", Modifier.padding(horizontal = 6.dp), color = colors.textSecondary, fontSize = 12.sp)
+            else StripButton("整形案", strong = false, onClick = onOpenRewrite)
         }
-        // 全文を差し替えた後は、直前の区切りだけを作り直せない。
-        if (chunk.rewrite?.applied != true) ExpandButton(chunk.open) { if (chunk.open) onCloseVariants() else onConvert() }
+        ExpandButton(chunk.open) { if (chunk.open) onCloseVariants() else onConvert() }
         MicButton(dictating, onToggleDictation, onVoiceCommand)
-    }
-}
-
-/** タップした文節の候補を、帯に収まらない分まで並べる。 */
-@Composable
-internal fun DictationPhrasePanel(options: List<String>, onChoose: (String) -> Unit, modifier: Modifier = Modifier) {
-    val colors = KeyVoiceColors
-    LazyColumn(modifier.background(colors.background).pointerInput(Unit) { detectTapGestures {} }.padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        // 先頭は今の表記。
-        items(options) { VariantRow(AnnotatedString(it), it == options.first()) { onChoose(it) } }
     }
 }
 
@@ -113,30 +85,30 @@ private fun StripButton(label: String, strong: Boolean = true, onClick: () -> Un
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun DictationVariantsPanel(
     chunk: DictationChunk,
     onChoose: (String) -> Unit,
-    onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    onChoosePhrase: (String) -> Unit = {},
 ) {
     val colors = KeyVoiceColors
     val variants = chunk.variants
     val guesses = chunk.guesses.orEmpty()
     Column(modifier.background(colors.background).pointerInput(Unit) { detectTapGestures {} }.padding(8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(when {
-                variants == null -> "変換候補を作成中…"
-                variants.isEmpty() && chunk.suspects.isEmpty() && chunk.guesses != null && guesses.isEmpty() -> "別の候補はありません"
-                else -> "タップで差し替え（確率の高い順）"
-            }, Modifier.weight(1f), color = colors.textSecondary, fontSize = 12.sp)
-            ToolbarAction(Icons.Rounded.Close, "変換候補を閉じる", onClick = onClose)
-        }
         // 読点を自動で入れたときは、入力した時点の文にも戻れるようにする。
         val options = (listOfNotNull(chunk.source.takeIf { it != chunk.raw }) + variants.orEmpty())
             .distinct().filter { it != chunk.raw }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            val words = chunk.phrase?.options.orEmpty()
+            if (words.isNotEmpty() || chunk.suspects.isNotEmpty()) item { SectionHeader("語") }
+            if (words.isNotEmpty()) item {
+                FlowRow(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    words.forEach { StripButton(it, strong = it == words.first()) { onChoosePhrase(it) } }
+                }
+            }
             // 気になる箇所は、そこだけを直せるようにする。
             items(chunk.suspects) { suspect ->
                 val before = chunk.text.substring(0, suspect.start).takeLast(8)
@@ -149,6 +121,15 @@ internal fun DictationVariantsPanel(
                     }
                     append(after)
                 }, false) { onChoose(chunk.text.replaceRange(suspect.start, suspect.end, suspect.replacement)) }
+            }
+            // 全文を差し替えた後は、直前の区切りだけを作り直せない。
+            if (chunk.rewrite?.applied == true) return@LazyColumn
+            item {
+                SectionHeader(when {
+                    variants == null -> "文ごと（候補を作成中…）"
+                    variants.isEmpty() && chunk.guesses != null && guesses.isEmpty() -> "文ごと（別の候補はありません）"
+                    else -> "文ごと（タップで差し替え・確率の高い順）"
+                })
             }
             // 差し替えた後は、スクロールしなくても原文へ戻せるよう先頭に置く。
             if (chunk.raw != chunk.text) item { OriginalRow(chunk, onChoose) }
@@ -193,6 +174,10 @@ internal fun DictationRewritePanel(
         }
     }
 }
+
+@Composable
+private fun SectionHeader(text: String) =
+    Text(text, Modifier.padding(start = 4.dp), color = KeyVoiceColors.textSecondary, fontSize = 12.sp)
 
 /** ここから下は、認識が崩れたとみて推測した文。意味が変わることがあるので、変換候補と分けて示す。 */
 @Composable

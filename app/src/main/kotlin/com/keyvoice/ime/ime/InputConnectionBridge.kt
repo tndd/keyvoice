@@ -68,8 +68,23 @@ internal class InputConnectionBridge(
 
     override fun matchesLast(text: String) = editor()?.let { history.matches(it, text) } == true
     override fun forgetLast() = history.forget()
+    /** 文節を示すためにカーソルを置いた位置。その通知はタップとして扱わない。 */
+    var parked: Int? = null
+        private set
+    /** 音声で入れた文に触れて、カーソルが末尾を離れている。自分で動かしたら下ろす。 */
+    var touched = false
+
     override fun returnCursor() {
+        touched = false
+        parked = null
         history.expected?.let { editor()?.setSelection(it, it) }
+    }
+
+    override fun parkCursor(back: Int) {
+        val at = history.expected?.minus(back) ?: return
+        touched = false
+        parked = at
+        editor()?.setSelection(at, at)
     }
 
     override fun recordDeletion(restore: () -> Unit) {

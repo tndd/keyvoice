@@ -133,6 +133,7 @@ class KeyVoiceImeService :
     private var dictationGeneration = 0
     /** 取り消した音声入力は、全文の整形案を作らない。 */
     private var dictationCancelled = false
+    private lateinit var bridge: InputConnectionBridge
     /** 話し終えて、残りの区切りを入力したら全文の整形案を作る。 */
     private var dictationEnded = false
 
@@ -233,7 +234,7 @@ class KeyVoiceImeService :
                 app.dictationSuspects(text, edits.context(text).before, KeyVoiceApp.OPTION_GAIN).map { it.first }
             },
         )
-        controller.editorBridge = InputConnectionBridge(
+        bridge = InputConnectionBridge(
             history = history,
             editor = { editor },
             editorInfo = { currentInputEditorInfo },
@@ -242,6 +243,7 @@ class KeyVoiceImeService :
             clearAnchor = { anchor = null },
             showMessage = ::toast,
         )
+        controller.editorBridge = bridge
 
         edits = CorrectionSession(controller, app.converter, serviceScope,
             app::reconvertSelectionWithLlm, app::editByVoice, app::persistWords, app::chooseCandidate)
@@ -473,14 +475,12 @@ class KeyVoiceImeService :
                             performHaptic()
                             controller.chooseDictationPhrase(it)
                         },
-                        onClosePhrase = controller::closeDictationPhrase,
                         onCloseDictationVariants = controller::closeDictationVariants,
                         onOpenRewrite = {
                             performHaptic()
                             controller.openRewrite()
                         },
                         onChooseRewrite = controller::chooseRewrite,
-                        onDismissDictation = controller::dismissDictationChunk,
                         onToggleDictation = {
                             performHaptic()
                             toggleDictation()
@@ -695,8 +695,16 @@ class KeyVoiceImeService :
         }
         // 音声で入れた文の中をタップした。本文は変えず、その文節の候補を出す。
         if (cursor != null && expected != null && !range && !controller.uiState.value.hasComposing) {
-            if (cursor == expected) controller.closeDictationPhrase()
-            else if (controller.onTapDictation(expected - cursor)) return
+            // 文節を示すために自分で置いた位置は、タップではない。
+            if (cursor == bridge.parked && controller.uiState.value.dictationChunk?.phrase != null) return
+            if (cursor == expected) {
+                // 自分で末尾へ戻した通知は、タップとして扱わない。
+                if (bridge.touched) controller.releaseDictationPhrase()
+                bridge.touched = false
+            } else if (controller.onTapDictation(expected - cursor)) {
+                bridge.touched = true
+                return
+            }
         }
         if (cursor != expected) {
             controller.invalidateRecent()
