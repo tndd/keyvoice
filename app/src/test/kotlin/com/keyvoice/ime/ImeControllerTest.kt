@@ -1185,6 +1185,57 @@ class ImeControllerTest {
         return controller to bridge
     }
 
+    @Test fun `tapping keeps the caret where it was touched`() = runTest {
+        val (c, _) = segmentSetup(this)
+        "かいしゃにいきました".forEach(c::onFlickChar)
+        testScheduler.advanceUntilIdle()
+        c.onSpace()
+        c.onTapComposing(1)
+        assertEquals(0..2, c.uiState.value.tapped)
+        assertEquals(1, c.composingRegion().second)
+        c.onSelectCandidate(c.uiState.value.candidates[1])
+        assertEquals(c.uiState.value.tapped!!.last + 1, c.composingRegion().second)
+    }
+
+    @Test fun `tapping dictated text replaces only that phrase even in an earlier chunk`() = runTest {
+        var returned = 0
+        val bridge = object : ImeEditorBridge {
+            val committed = StringBuilder()
+            override fun setComposingText(text: String) {}
+            override fun commitText(text: String) { committed.append(text) }
+            override fun deleteBackward() { committed.setLength(committed.length - 1) }
+            override fun sendEnterAction() {}
+            override fun getPrecedingContext(maxChars: Int) = committed.toString().takeLast(maxChars)
+            override fun returnCursor() { returned++ }
+        }
+        val c = ImeController(KanaKanjiConverter(TrieDictionary.loadBundled()), this)
+        c.editorBridge = bridge
+        c.startDictationSession()
+        c.onDictationText("会社に行きました。")
+        c.onDictationText("資料を見ました。")
+        val all = bridge.committed.toString()
+        assertTrue(!c.onTapDictation(all.length + 1))
+
+        assertTrue(c.onTapDictation(all.length - 1))
+        testScheduler.advanceUntilIdle()
+        val first = c.uiState.value.dictationChunk!!.phrase!!
+        assertEquals("会社に", first.options.first())
+        // 直している間は、音声の続きを文の途中に入れない。
+        assertTrue(c.uiState.value.dictationChunk!!.isPanelOpen)
+        c.chooseDictationPhrase(first.options[1])
+        assertEquals(first.options[1] + "行きました。資料を見ました。", bridge.committed.toString())
+        assertEquals("資料を見ました。", c.uiState.value.dictationChunk!!.text)
+        assertEquals(1, returned)
+
+        assertTrue(c.onTapDictation("見ました。".length))
+        testScheduler.advanceUntilIdle()
+        val last = c.uiState.value.dictationChunk!!.phrase!!
+        assertEquals("見ました", last.options.first())
+        c.chooseDictationPhrase(last.options[1])
+        assertTrue(bridge.committed.endsWith("資料を" + last.options[1] + "。"))
+        assertEquals("資料を" + last.options[1] + "。", c.uiState.value.dictationChunk!!.text)
+    }
+
     @Test fun `arrow keys move the phrase while converting and leave at the end`() = runTest {
         val (c, b) = segmentSetup(this)
         "かいしゃにいきました".forEach(c::onFlickChar)
@@ -1252,7 +1303,7 @@ class ImeControllerTest {
         c.onFlickChar('。')
         testScheduler.advanceUntilIdle()
         assertEquals(null, c.uiState.value.tapped)
-        assertEquals("かいしゃにいきました。", b.composing)
+        assertEquals("。かいしゃにいきました", b.composing)
     }
 
     @Test fun `a chosen phrase is learned on commit and forgotten on undo`() = runTest {

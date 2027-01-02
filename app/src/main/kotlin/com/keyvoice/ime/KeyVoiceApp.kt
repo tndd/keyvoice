@@ -45,9 +45,11 @@ import com.keyvoice.converter.SimilarWords
  */
 class KeyVoiceApp : Application() {
 
-    private companion object {
+    internal companion object {
         const val AUTO_COMMA_TIMEOUT_MS = 2000L
         const val SUSPECT_GAIN = 4f
+        /** 誤りとは言い切れないが、候補として見せる自然さの差。 */
+        const val OPTION_GAIN = -3f
         const val MAX_SUSPECT_TRIALS = 12
         const val MAX_SUSPECTS = 3
     }
@@ -210,7 +212,7 @@ class KeyVoiceApp : Application() {
             .filter { it.second > minGain }
             .sortedByDescending { it.second }
             .forEach { (change, gain) ->
-                val suspect = Suspect(change.range.first, change.range.last + 1, change.replacement)
+                val suspect = Suspect(change.range.first, change.range.last + 1, change.replacement, gain > SUSPECT_GAIN)
                 if (found.none { it.first.start < suspect.end && suspect.start < it.first.end }) found += suspect to gain
             }
         found.take(MAX_SUSPECTS).sortedBy { it.first.start }

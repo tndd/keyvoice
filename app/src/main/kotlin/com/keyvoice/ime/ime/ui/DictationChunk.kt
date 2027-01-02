@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -51,24 +52,36 @@ internal fun DictationChunkStrip(
     onToggleDictation: () -> Unit,
     onVoiceCommand: () -> Unit,
     onDismiss: () -> Unit,
+    onChoosePhrase: (String) -> Unit = {},
+    onClosePhrase: () -> Unit = {},
 ) {
     val colors = KeyVoiceColors
     Row(Modifier.fillMaxWidth().height(42.dp).background(colors.surfaceBar), verticalAlignment = Alignment.CenterVertically) {
+        val phrase = chunk.phrase
+        if (phrase != null) {
+            ToolbarAction(Icons.Rounded.Close, "文節の候補を閉じる", onClick = onClosePhrase)
+            LazyRow(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                items(phrase.options) { StripButton(it, strong = it == phrase.options.first()) { onChoosePhrase(it) } }
+            }
+            MicButton(dictating, onToggleDictation, onVoiceCommand)
+            return@Row
+        }
         ToolbarAction(Icons.Rounded.Close, "音声の区切りを閉じる", onClick = onDismiss)
         // 長い文は帯で読めないため、本文は出さず、直せる語と操作だけを並べる。
         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-            for (suspect in chunk.suspects) {
+            // 誤りらしい語を先に、あり得る別の表記をその後に並べる。
+            for (suspect in chunk.suspects.sortedByDescending { it.sure }) {
                 val word = chunk.text.substring(suspect.start, suspect.end)
-                StripButton("$word → ${suspect.replacement}") {
+                StripButton("$word → ${suspect.replacement}", strong = suspect.sure) {
                     onChoose(chunk.text.replaceRange(suspect.start, suspect.end, suspect.replacement))
                 }
             }
             // 全文を差し替えた後は、直前の区切りだけを作り直せない。
-            if (chunk.rewrite?.applied != true) StripButton("他の候補", onConvert)
+            if (chunk.rewrite?.applied != true) StripButton("他の候補", onClick = onConvert)
             chunk.rewrite?.let {
-                if (it.awaitingTap) StripButton("整形", onOpenRewrite)
+                if (it.awaitingTap) StripButton("整形", onClick = onOpenRewrite)
                 else if (it.text == null) Text("整形中…", Modifier.padding(horizontal = 6.dp), color = colors.textSecondary, fontSize = 12.sp)
-                else StripButton("整形案", onOpenRewrite)
+                else StripButton("整形案", onClick = onOpenRewrite)
             }
         }
         MicButton(dictating, onToggleDictation, onVoiceCommand)
@@ -76,11 +89,12 @@ internal fun DictationChunkStrip(
 }
 
 @Composable
-private fun StripButton(label: String, onClick: () -> Unit) {
+private fun StripButton(label: String, strong: Boolean = true, onClick: () -> Unit) {
     val colors = KeyVoiceColors
-    Box(Modifier.padding(horizontal = 3.dp).clip(RoundedCornerShape(14.dp)).background(colors.primaryContainer)
+    Box(Modifier.padding(horizontal = 3.dp).clip(RoundedCornerShape(14.dp)).background(if (strong) colors.primaryContainer else colors.actionKey)
         .clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 7.dp)) {
-        Text(label, color = colors.primaryAccent, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        Text(label, color = if (strong) colors.primaryAccent else colors.textPrimary, fontSize = 14.sp,
+            fontWeight = if (strong) FontWeight.Bold else FontWeight.Normal, maxLines = 1)
     }
 }
 
