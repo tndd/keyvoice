@@ -66,5 +66,8 @@ object LlamaNative {
     /** 字の抜けや取り違えを含むカタカナの [reading] から、本来の読みの候補を推定する。[flick] なら12キーの打ち間違いとみなす。形式は [nativeCompleteBeam] と同じ。 */
     external fun nativeRestoreReading(handle: Long, prefix: String, reading: String, beamWidth: Int, flick: Boolean): String
 
+    /** true の間、[handle] の計算を途中でやめさせる。別スレッドから呼べる。 */
+    external fun nativeSetAbort(handle: Long, abort: Boolean)
+
     external fun nativeFreeModel(handle: Long)
 }

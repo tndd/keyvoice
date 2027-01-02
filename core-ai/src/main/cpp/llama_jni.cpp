@@ -1,3 +1,4 @@
+#include <atomic>
 #include <jni.h>
 #include <android/log.h>
 #include <algorithm>
@@ -102,6 +103,8 @@ struct LlamaSession {
     const llama_vocab *vocab = nullptr;
     int n_ctx = 512;
     std::mutex mu;
+    // 次の入力が来て不要になった計算を、途中でやめるための印。
+    std::atomic<bool> abort{false};
     std::vector<llama_token> lastPrompt;
     std::vector<llama_token> prefixTokens;
     std::vector<uint8_t> prefixState;
@@ -1096,6 +1099,9 @@ Java_com_keyvoice_ai_llm_LlamaNative_nativeLoadModel(
         cparams.kv_unified = true;
     }
 
+    cparams.abort_callback = [](void *data) { return static_cast<LlamaSession *>(data)->abort.load(); };
+    cparams.abort_callback_data = session;
+
     session->ctx = llama_init_from_model(session->model, cparams);
     if (session->ctx == nullptr) {
         setLastError("Failed to create llama_context");
@@ -1230,6 +1236,11 @@ Java_com_keyvoice_ai_llm_LlamaNative_nativeRestoreReading(
             reinterpret_cast<LlamaSession *>(handle),
             jstringToStdString(env, jPrefix), jstringToStdString(env, jReading), beamWidth, flick == JNI_TRUE);
     return env->NewStringUTF(output.c_str());
+}
+
+JNIEXPORT void JNICALL
+Java_com_keyvoice_ai_llm_LlamaNative_nativeSetAbort(JNIEnv *, jobject, jlong handle, jboolean abort) {
+    if (handle != 0) reinterpret_cast<LlamaSession *>(handle)->abort.store(abort == JNI_TRUE);
 }
 
 JNIEXPORT void JNICALL
