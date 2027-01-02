@@ -11,6 +11,7 @@ import org.junit.Test
 /** 同梱の zenz で、読点の位置が違う候補の中身と所要時間を確かめる。結果は logcat の KVPROBE に出る。 */
 class PunctuationVariantsProbeTest {
     @Test fun suggestsNaturalCommaPositions() = runBlocking {
+        assumeModelEvaluation()
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as KeyVoiceApp
         assumeTrue(app.llmEngine.isZenzAvailable())
         app.speechVariants("試し", SpeechContext(), null)

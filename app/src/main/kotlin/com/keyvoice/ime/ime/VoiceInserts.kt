@@ -13,6 +13,8 @@ internal class VoiceInserts(
     private val scope: CoroutineScope,
     private val dictationVariants: suspend (String) -> List<String>,
     private val dictationSuspects: suspend (String) -> List<Suspect>,
+    /** 音声を別のモデルで聞き直して、文と食い違った箇所。時間がかかる。 */
+    private val heardDifferently: suspend (text: String, raw: String) -> List<Suspect>,
     private val settings: () -> com.keyvoice.ime.data.KeyVoiceSettings,
     private val rewriteDictation: suspend (String) -> String?,
     private val precedes: (String) -> Boolean,
@@ -115,17 +117,29 @@ internal class VoiceInserts(
 
     private fun findSuspects(text: String) {
         suspectJob?.cancel()
-        if (!settings().detectSuspects) return
+        val current = settings()
+        if (!current.detectSuspects && !current.secondHearing) return
+        val raw = _uiState.value.dictationChunk?.raw ?: return
         suspectJob = scope.launch {
-            val found = orNull { dictationSuspects(text) }.orEmpty()
-            var applied = false
-            updateChunk { chunk ->
-                applied = chunk.text == text && chunk.rewrite?.applied != true
-                if (!applied) chunk else chunk.copy(suspects = found, phrase = chunk.phrase?.let { withSuspects(it, found, text) })
-            }
-            // 自分で選んでいなければ、誤りらしい語のある文節へ移る。
-            if (applied && found.any { it.sure } && _uiState.value.dictationChunk?.phrase?.picked != true) selectDefault()
+            val found = if (current.detectSuspects) orNull { dictationSuspects(text) }.orEmpty() else emptyList()
+            showSuspects(text, found)
+            if (!current.secondHearing) return@launch
+            val heard = orNull { heardDifferently(text, raw) }.orEmpty()
+            if (heard.isEmpty()) return@launch
+            // 音声の裏付けがある聞き直しを優先する。
+            val rest = found.filter { a -> heard.none { it.start < a.end && a.start < it.end } }
+            showSuspects(text, (heard + rest).sortedBy { it.start })
         }
+    }
+
+    private fun showSuspects(text: String, found: List<Suspect>) {
+        var applied = false
+        updateChunk { chunk ->
+            applied = chunk.text == text && chunk.rewrite?.applied != true
+            if (!applied) chunk else chunk.copy(suspects = found, phrase = chunk.phrase?.let { withSuspects(it, found, text) })
+        }
+        // 自分で選んでいなければ、誤りらしい語のある文節へ移る。
+        if (applied && found.any { it.sure } && _uiState.value.dictationChunk?.phrase?.picked != true) selectDefault()
     }
 
     /** 一覧を開き、直前の区切りの全文候補を作る。 */

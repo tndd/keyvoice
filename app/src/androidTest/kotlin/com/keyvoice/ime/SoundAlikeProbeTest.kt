@@ -125,6 +125,7 @@ class SoundAlikeProbeTest {
     }
 
     @Test fun restoresSoundAlikeWords() = runBlocking {
+        assumeModelEvaluation()
         assumeTrue(app.llmEngine.isZenzAvailable())
         guesses.find("試しです", "")
         for ((label, cases) in listOf("調整用" to tuned, "確認用" to heldOut)) {

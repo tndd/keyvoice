@@ -274,8 +274,23 @@ class SherpaOnnxAsrEngine(
         }
     }
 
+    /** 最初の認識を待たせないよう、先に読み込む。 */
+    suspend fun prepare(model: ModelId) = withContext(Dispatchers.Default) {
+        mutex.withLock { load(RecognitionPlan(model)) }
+    }
+
+    /** 区切り済みの発話 [samples] を一括認識する。 */
+    suspend fun recognizeUtterance(model: ModelId, samples: FloatArray): String = withContext(Dispatchers.Default) {
+        require(model != ModelId.NEMOTRON)
+        mutex.withLock {
+            currentCoroutineContext().ensureActive()
+            load(RecognitionPlan(model))
+            if (model == ModelId.TINYASR) TinyAsr.recognize(samples) else decode(samples)
+        }
+    }
+
     /**
-     * 発話の区切りごとに一括認識して [onText] へ渡す。[audio] が閉じるまで続ける。
+     * 発話の区切りごとに一括認識して、文とその音声を [onText] へ渡す。[audio] が閉じるまで続ける。
      * 無音が [silenceLimitSeconds] 続いたら [onSilenceLimit] を一度呼ぶ。
      */
     suspend fun recognizeUtterances(
@@ -283,7 +298,7 @@ class SherpaOnnxAsrEngine(
         audio: ReceiveChannel<FloatArray>,
         silenceLimitSeconds: Int,
         onSilenceLimit: () -> Unit,
-        onText: suspend (String) -> Unit,
+        onText: suspend (String, FloatArray) -> Unit,
     ) = withContext(Dispatchers.Default) {
         require(model != ModelId.NEMOTRON)
         mutex.withLock {
@@ -310,7 +325,7 @@ class SherpaOnnxAsrEngine(
                         val samples = lead.extend(speech.start.toLong(), speech.samples)
                         val text = if (model == ModelId.TINYASR) TinyAsr.recognize(samples) else decode(samples)
                         currentCoroutineContext().ensureActive()
-                        if (text.any { it.isLetterOrDigit() }) onText(text)
+                        if (text.any { it.isLetterOrDigit() }) onText(text, samples)
                     }
                 }
                 for (chunk in audio) {

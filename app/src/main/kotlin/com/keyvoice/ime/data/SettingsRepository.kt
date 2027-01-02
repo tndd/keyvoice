@@ -54,11 +54,13 @@ class SettingsRepository(
         val HAPTIC_FEEDBACK = booleanPreferencesKey("haptic_feedback")
         val AUTO_REWRITE = booleanPreferencesKey("auto_rewrite")
         val DETECT_SUSPECTS = booleanPreferencesKey("detect_suspects")
+        val SECOND_HEARING = booleanPreferencesKey("second_hearing")
         val AUTO_COMMA = booleanPreferencesKey("auto_comma")
         val GUIDE_DELAY_MS = intPreferencesKey("guideDelayMs")
         val REPEAT_DELAY_MS = intPreferencesKey("repeatDelayMs")
         val CLIP_MINUTES = intPreferencesKey("clipMinutes")
         val USER_HISTORY = stringPreferencesKey("user_history_tsv")
+        val HIDDEN_WORDS = stringPreferencesKey("hidden_words_tsv")
     }
 
     val settingsFlow: Flow<KeyVoiceSettings> = store.data.combine(currentPanel) { prefs, screen -> readSettings(prefs, screen) }
@@ -116,6 +118,7 @@ class SettingsRepository(
             hapticFeedback = prefs[Keys.HAPTIC_FEEDBACK] ?: true,
             autoRewrite = prefs[Keys.AUTO_REWRITE] ?: false,
             detectSuspects = prefs[Keys.DETECT_SUSPECTS] ?: true,
+            secondHearing = prefs[Keys.SECOND_HEARING] ?: false,
             autoComma = prefs[Keys.AUTO_COMMA] ?: true,
         )
     }
@@ -165,6 +168,7 @@ class SettingsRepository(
             prefs[Keys.HAPTIC_FEEDBACK] = updated.hapticFeedback
             prefs[Keys.AUTO_REWRITE] = updated.autoRewrite
             prefs[Keys.DETECT_SUSPECTS] = updated.detectSuspects
+            prefs[Keys.SECOND_HEARING] = updated.secondHearing
             prefs[Keys.AUTO_COMMA] = updated.autoComma
         }
     }
@@ -181,6 +185,16 @@ class SettingsRepository(
                 null
             }
         }.toList()
+    }
+
+    /** 候補から消した語（読みと表記）。 */
+    suspend fun loadHiddenWords(): List<Pair<String, String>> =
+        store.data.first()[Keys.HIDDEN_WORDS].orEmpty().lineSequence().mapNotNull { line ->
+            line.split('\t').takeIf { it.size == 2 }?.let { it[0] to it[1] }
+        }.toList()
+
+    suspend fun saveHiddenWords(items: List<Pair<String, String>>) {
+        store.edit { it[Keys.HIDDEN_WORDS] = items.joinToString("\n") { (r, s) -> "$r\t$s" } }
     }
 
     suspend fun saveUserHistory(items: List<Triple<String, String, Int>>) {

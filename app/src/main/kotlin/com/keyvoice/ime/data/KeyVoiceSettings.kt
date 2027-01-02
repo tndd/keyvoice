@@ -106,6 +106,8 @@ data class KeyVoiceSettings(
     val autoComma: Boolean = true,
     val autoRewrite: Boolean = false,
     val detectSuspects: Boolean = true,
+    /** 音声の区切りを Parakeet でも聞き直す。メモリを約1GB使う。 */
+    val secondHearing: Boolean = false,
 ) {
     val keyboardHeightScale: Float
         get() = KeyboardHeightLevel.clampPercent(keyboardHeightPercent) / 100f

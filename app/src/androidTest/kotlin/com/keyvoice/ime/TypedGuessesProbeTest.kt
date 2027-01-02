@@ -266,6 +266,7 @@ class TypedGuessesProbeTest {
     )
 
     @Test fun fixesFlickTypos() = runBlocking {
+        assumeModelEvaluation()
         assumeTrue(app.llmEngine.isZenzAvailable())
         val guesses = SpeechGuesses(app.llmEngine, JapaneseReader()) { emptyList() }
         guesses.typed("ためしです", "")

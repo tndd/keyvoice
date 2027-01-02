@@ -261,4 +261,38 @@ class KanaKanjiConverterTest {
         assertEquals(base.take(4), merged.take(4))
         assertEquals("AI案", merged[4].text)
     }
+
+    private fun KanaKanjiConverter.texts(reading: String) = convert(ConversionRequest(reading = reading)).map { it.text }
+
+    @Test fun oneWrongChoiceDoesNotBuryTheRightWord() {
+        val local = KanaKanjiConverter(TrieDictionary.loadBundled())
+        assertEquals("誤変換", local.texts("ごへんかん").first())
+        repeat(3) { local.learnSelection("ごへんかん", "ご変換") }
+        assertEquals("ご変換", local.texts("ごへんかん").first())
+        assertTrue(local.texts("ごへんかんがおおい").indexOf("誤変換が多い") in 0..2)
+        // 正しい語を同じだけ選べば、元の順に戻る。
+        repeat(3) { local.learnSelection("ごへんかん", "誤変換") }
+        assertEquals("誤変換", local.texts("ごへんかん").first())
+        assertEquals("誤変換が多い", local.texts("ごへんかんがおおい").first())
+    }
+
+    @Test fun hiddenWordsDisappearUntilChosenAgain() {
+        val local = KanaKanjiConverter(TrieDictionary.loadBundled())
+        local.learnSelection("ごへんかん", "ご変換")
+        local.dictionary.hide("ごへんかん", "ご変換")
+        assertTrue("ご変換" !in local.texts("ごへんかん"))
+        assertEquals("誤変換が多い", local.texts("ごへんかんがおおい").first())
+        // 同梱の辞書の語も消え、文の中でも使わない。
+        local.dictionary.hide("きしゃ", "汽車")
+        assertTrue("汽車" !in local.texts("きしゃ"))
+        assertTrue(local.texts("きしゃにのる").none { "汽車" in it })
+        // 保存して読み直しても消えたまま。選び直すか戻せば、また出る。
+        val reloaded = KanaKanjiConverter(TrieDictionary.loadBundled())
+        reloaded.dictionary.importHidden(local.dictionary.exportHidden())
+        assertTrue("汽車" !in reloaded.texts("きしゃ"))
+        reloaded.learnSelection("きしゃ", "汽車")
+        assertEquals("汽車", reloaded.texts("きしゃ").first())
+        local.dictionary.unhide("きしゃ", "汽車")
+        assertTrue("汽車" in local.texts("きしゃ"))
+    }
 }

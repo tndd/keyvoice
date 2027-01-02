@@ -89,6 +89,30 @@ class TestPadProbeTest {
         key("生きました"); await("replace") { text() == "会社に生きました" }
     }
 
+    @Test fun heldCandidateIsDeleted() {
+        open()
+        key("か"); key("あ", -1); key("さ", -1)
+        await("candidates") { chips().size >= 3 }
+        val word = chips()[1]
+        fun hidden() = app.hiddenWords.value.filter { it.second == word }
+        try {
+            val r = Rect().also { checkNotNull(find { it.text?.toString() == word && !it.isEditable }).getBoundsInScreen(it) }
+            tapAt(r.exactCenterX(), r.exactCenterY(), hold = 800)
+            await("confirm") { shown("消す") }
+            shot("pad-delete.png")
+            check(text() == "かいし") { "長押しで選ばれた" }
+            key("やめる"); await("cancel") { word in chips() }
+            tapAt(r.exactCenterX(), r.exactCenterY(), hold = 800)
+            await("confirm again") { shown("消す") }
+            key("消す"); await("deleted") { chips().isNotEmpty() && word !in chips() }
+            check(text() == "かいし")
+            await("saved") { runBlocking { app.settingsRepository.loadHiddenWords() }.any { it.second == word } }
+        } finally {
+            hidden().forEach { app.restoreWord(it.first, it.second) }
+        }
+        check(hidden().isEmpty())
+    }
+
     /** files/speech.pcm の用意は KeyboardProbeTest.continuousDictation を参照。 */
     @Test fun tappedPhraseOfDictation() {
         org.junit.Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("dictation") == "true")

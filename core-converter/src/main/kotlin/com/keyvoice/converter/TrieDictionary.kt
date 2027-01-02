@@ -6,6 +6,7 @@ import java.io.InputStreamReader
 import java.nio.charset.StandardCharsets
 import java.util.PriorityQueue
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * 簡易品詞クラス（Viterbi の接続コスト計算に使用）。
@@ -70,10 +71,13 @@ class TrieDictionary {
     private val baseKanaIndex = HashMap<String, MutableSet<String>>(16384)
 
     private val added = mutableSetOf<Pair<String, String>>()
-    private val reverse = HashMap<String, MutableList<String>>()
+    private val reverse = ConcurrentHashMap<String, MutableList<String>>()
 
     /** ユーザー学習データ: (reading, surface) -> 学習回数。音声の候補作りなど別スレッドからも読む。 */
     private val userHistory = ConcurrentHashMap<Pair<String, String>, Int>()
+
+    /** 候補から消した語: (reading, surface)。同梱の辞書の語も、ここに入れて出さないようにする。 */
+    private val hidden: MutableSet<Pair<String, String>> = ConcurrentHashMap.newKeySet()
 
     var entryCount: Int = 0
         private set
@@ -95,7 +99,7 @@ class TrieDictionary {
             }
         } else {
             list.add(DictEntry(reading, surface, cost, pos))
-            reverse.getOrPut(surface) { mutableListOf() }.add(reading)
+            reverse.getOrPut(surface) { CopyOnWriteArrayList() }.add(reading)
             entryCount++
         }
         list.sortBy { it.cost }
@@ -216,6 +220,8 @@ class TrieDictionary {
     fun recordSelection(reading: String, surface: String) {
         if (reading.isEmpty() || surface.isEmpty()) return
         val key = reading to surface
+        // 消した語でも、自分で選び直すか登録したら、また使う。
+        hidden.remove(key)
         val count = (userHistory[key] ?: 0) + 1
         userHistory[key] = count
         if (exactMatch(reading).none { it.surface == surface }) {
@@ -227,6 +233,30 @@ class TrieDictionary {
     fun userBoost(reading: String, surface: String): Int {
         val count = userHistory[reading to surface] ?: return 0
         return minOf(2600, 1200 + count * 300)
+    }
+
+    /** 同梱の辞書になく、学習や登録で加えた語か。 */
+    fun isAdded(reading: String, surface: String) = (reading to surface) in added
+
+    val hasHidden: Boolean get() = hidden.isNotEmpty()
+
+    fun isHidden(reading: String, surface: String) = (reading to surface) in hidden
+
+    /** 学習を消し、今後の候補にも出さない。 */
+    @Synchronized
+    fun hide(reading: String, surface: String) {
+        forget(reading, surface)
+        hidden.add(reading to surface)
+    }
+
+    fun unhide(reading: String, surface: String) {
+        hidden.remove(reading to surface)
+    }
+
+    fun exportHidden(): List<Pair<String, String>> = hidden.toList()
+
+    fun importHidden(items: List<Pair<String, String>>) {
+        hidden.addAll(items)
     }
 
     fun readings(surface: String): List<String> = reverse[surface].orEmpty()

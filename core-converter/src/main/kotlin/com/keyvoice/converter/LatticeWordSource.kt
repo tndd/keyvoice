@@ -14,6 +14,8 @@ internal class LatticeWordSource(
         const val NEAR_KEY_PENALTY = 5000
         /** 学習した語など、Mozc にない語のコスト（学習の分を引く前）。 */
         const val ADDED_WORD_COST = 5000
+        /** 学習で加えた語を、同じ読みの辞書の語より後ろに置く分。学習1回分の優先より小さくする。 */
+        const val HOMOPHONE_MARGIN = 1000
         /** 位取りのある数（二千五）を1語とみなすコスト。 */
         const val NUMBER_COST = 3500
     }
@@ -22,12 +24,25 @@ internal class LatticeWordSource(
     fun addedWord(reading: String, surface: String): LatticeWord {
         val lattice = dictionary.lattice
         val known = dictionary.exactMatch(reading).firstOrNull { it.surface == surface }?.cost ?: ADDED_WORD_COST
-        val cost = if (lattice === LatticeDictionary.EMPTY) known else minOf(known, ADDED_WORD_COST)
+        if (lattice === LatticeDictionary.EMPTY) return LatticeWord(surface, lattice.nounLeftId, lattice.nounRightId, known)
+        val base = minOf(known, ADDED_WORD_COST)
+        // 一度の選び間違い（ご変換）が、文の中で同じ読みの正しい語（誤変換）を埋もれさせないようにする。
+        val homophone = if (dictionary.isAdded(reading, surface)) lattice.words(reading).minOfOrNull { it.cost } else null
+        val cost = if (homophone == null) base else maxOf(base, homophone + HOMOPHONE_MARGIN)
         return LatticeWord(surface, lattice.nounLeftId, lattice.nounRightId, cost)
     }
 
-    /** [start] から始まる語を、終了位置ごとに集める。 */
+    /** [start] から始まる語を、終了位置ごとに集める。候補から消した語は除く。 */
     fun wordsFrom(reading: String, start: Int, fuzzy: Boolean): Map<Int, List<LatticeWord>> {
+        val found = collect(reading, start, fuzzy)
+        if (!dictionary.hasHidden) return found
+        return found.mapValues { (end, words) ->
+            val part = reading.substring(start, end)
+            words.filterNot { dictionary.isHidden(part, it.surface) }
+        }.filterValues { it.isNotEmpty() }
+    }
+
+    private fun collect(reading: String, start: Int, fuzzy: Boolean): Map<Int, List<LatticeWord>> {
         val lattice = dictionary.lattice
         val n = reading.length
         val result = LinkedHashMap<Int, MutableList<LatticeWord>>()

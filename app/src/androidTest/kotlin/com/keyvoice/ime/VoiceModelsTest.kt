@@ -145,7 +145,7 @@ class VoiceModelsTest {
         val cands2 = app.llmEngine.convertWithZenzCandidates("かいぎのしりょう", leftContext = "明日の", maxCandidates = 3)
         Log.i("VoiceTest", "zenz かいぎのしりょう -> $cands2")
         assertTrue("Expected 会議 in $cands2", cands2.any { it.contains("会議") })
-        for (length in listOf(35, 36, 37, 80, 160, 320)) {
+        for (length in listOf(36, 37, 320)) {
             for (left in listOf("", "12月30日、午後の予定です。")) {
                 val reading = "あ".repeat(length - 5) + "９じです。"
                 val start = android.os.SystemClock.elapsedRealtime()

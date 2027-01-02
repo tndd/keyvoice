@@ -294,6 +294,53 @@ class ImeControllerTest {
     }
 
     @Test
+    fun secondHearingIsMergedIntoTheSuspects() = runTest {
+        val heard = mutableListOf<String>()
+        val controller = ImeController(
+            converter = KanaKanjiConverter(TrieDictionary.loadBundled()), scope = this,
+            dictationSuspects = { listOf(Suspect(0, 2, "公演"), Suspect(3, 5, "落胎", sure = false)) },
+            heardDifferently = { text, raw ->
+                heard += "$text/$raw"
+                kotlinx.coroutines.delay(2000)
+                listOf(Suspect(3, 5, "虐待"))
+            },
+        )
+        controller.editorBridge = DictationBridge()
+        controller.applySettings(KeyVoiceSettings(secondHearing = true))
+        fun suspects() = controller.uiState.value.dictationChunk?.suspects?.map { it.replacement }
+
+        controller.onDictationText("講演で落帯、", "講演で落帯")
+        testScheduler.advanceTimeBy(1000)
+        // 聞き直しを待たずに、文字だけで分かる分を出す。
+        assertEquals(listOf("公演", "落胎"), suspects())
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("講演で落帯、/講演で落帯"), heard)
+        assertEquals(listOf("公演", "虐待"), suspects())
+
+        // 次の区切りに移ったら、前の聞き直しは反映しない。
+        controller.onDictationText("一つ目", "一つ目")
+        testScheduler.advanceTimeBy(1000)
+        controller.onDictationText("二つ目", "二つ目")
+        testScheduler.advanceTimeBy(1500)
+        assertEquals(listOf("公演", "落胎"), suspects())
+        testScheduler.advanceUntilIdle()
+
+        // 誤変換の検出とは別に切り替えられる。
+        heard.clear()
+        controller.applySettings(KeyVoiceSettings())
+        controller.onDictationText("三つ目の文")
+        testScheduler.advanceUntilIdle()
+        assertEquals(emptyList<String>(), heard)
+        assertEquals(listOf("公演", "落胎"), suspects())
+        controller.applySettings(KeyVoiceSettings(detectSuspects = false, secondHearing = true))
+        controller.onDictationText("四つ目の文")
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("虐待"), suspects())
+        controller.dismissDictationChunk()
+        testScheduler.advanceUntilIdle()
+    }
+
+    @Test
     fun romajiCandidateFollowsDeletedKana() = runTest {
         val controller = ImeController(converter = KanaKanjiConverter(TrieDictionary.loadBundled()), scope = this)
         controller.editorBridge = FakeBridge()
@@ -1380,5 +1427,28 @@ class ImeControllerTest {
         val parts = phrases(JapaneseReader(), Segment("かいしゃにいきました", "会社に行きました"))
         assertEquals(listOf("会社に", "行きました"), parts.map { it.text })
         assertEquals(listOf("かいしゃに", "いきました"), parts.map { it.reading })
+    }
+
+    @Test fun `a held candidate is deleted from learning and the dictionary`() = runTest {
+        val converter = KanaKanjiConverter(TrieDictionary.loadBundled())
+        converter.learnSelection("ごへんかん", "ご変換")
+        var saved = 0
+        val c = ImeController(converter, this, onPersistHistory = { saved++ })
+        c.editorBridge = FakeBridge()
+        "ごへんかん".forEach(c::onFlickChar)
+        testScheduler.advanceUntilIdle()
+        val wrong = c.uiState.value.candidates.first()
+        assertEquals("ご変換", wrong.text)
+        c.deleteCandidate(wrong)
+        testScheduler.advanceUntilIdle()
+        assertEquals("誤変換", c.uiState.value.candidates.first().text)
+        assertTrue(c.uiState.value.candidates.none { it.text == "ご変換" })
+        assertTrue(converter.dictionary.exportUserHistory().isEmpty())
+        assertEquals(1, saved)
+        // かなの候補は消せない。
+        val kana = c.uiState.value.candidates.first { it.text == "ごへんかん" }
+        c.deleteCandidate(kana)
+        assertTrue(c.uiState.value.candidates.any { it.text == "ごへんかん" })
+        assertEquals("ごへんかん", c.uiState.value.composingKana)
     }
 }

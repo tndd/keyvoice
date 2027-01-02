@@ -83,6 +83,7 @@ class ImeController(
     dictationGuesses: suspend (String) -> List<String> = { emptyList() },
     learnGuess: (raw: String, chosen: String, undo: Boolean) -> Unit = { _, _, _ -> },
     dictationSuspects: suspend (String) -> List<Suspect> = { emptyList() },
+    heardDifferently: suspend (text: String, raw: String) -> List<Suspect> = { _, _ -> emptyList() },
     rewriteDictation: suspend (String) -> String? = { null },
     private val onPersistHistory: suspend () -> Unit = {},
     /** かな漢字変換を実行する場所。null なら打鍵の処理の中で変換し終える。 */
@@ -314,7 +315,7 @@ class ImeController(
     private var currentSettings: KeyVoiceSettings = KeyVoiceSettings()
     private var llmJob: Job? = null
     private var tapJob: Job? = null
-    private val voice = VoiceInserts(_uiState, scope, dictationVariants, dictationSuspects, { currentSettings },
+    private val voice = VoiceInserts(_uiState, scope, dictationVariants, dictationSuspects, heardDifferently, { currentSettings },
         rewriteDictation, ::precedes, ::replacePrecedingExact, { editorBridge?.notifyUser(it) },
         dictationGuesses, learnGuess, ::dictationPhrase, { editorBridge?.returnCursor() },
         { editorBridge?.parkCursor(it) }) { reading, text ->
@@ -560,6 +561,7 @@ class ImeController(
             return
         }
         val decoded = japaneseSwipeDecoder.decode(path, keyCenters, maxCandidates = 8)
+            .filterNot { converter.dictionary.isHidden(it.reading, it.text) }
         if (decoded.isEmpty()) return
 
         beforeDeletion = null
@@ -890,6 +892,45 @@ class ImeController(
         }
     }
 
+    /** 長押しした候補を、学習と辞書から消す。 */
+    fun deleteCandidate(candidate: Candidate) {
+        if (!candidate.isDeletable) return
+        dropConversion()
+        llmJob?.cancel()
+        val state = _uiState.value
+        // 打ち間違いの推測は、打った読みでだけ出さないようにする。正しい読みでは使う語のため。
+        val reading = if (candidate.source == CandidateSource.GUESS) state.lookupReading else candidate.reading
+        converter.dictionary.hide(reading, candidate.text)
+        scope.launch { onPersistHistory() }
+        editorBridge?.notifyUser("「${candidate.text}」を候補から消しました")
+        fun List<Candidate>.rest() = filterNot { it.text == candidate.text }
+        _uiState.update {
+            val phrase = it.dictationChunk?.phrase
+            it.copy(
+                selectionReconvert = it.selectionReconvert?.let { s -> s.copy(candidates = s.candidates.rest()) },
+                // 先頭は入力欄にある今の表記なので残す。
+                dictationChunk = if (phrase == null) it.dictationChunk else it.dictationChunk.copy(
+                    phrase = phrase.copy(options = phrase.options.take(1) + phrase.options.drop(1).filter { o -> o != candidate.text })),
+            )
+        }
+        when {
+            state.tapped != null ->
+                _uiState.update { it.copy(candidates = it.candidates.take(1) + it.candidates.drop(1).rest(), selectedCandidateIndex = 0) }
+            !state.hasComposing -> Unit
+            session.swipe -> {
+                val rest = state.candidates.rest()
+                val live = if (state.liveConvertedText == candidate.text) rest.firstOrNull()?.text.orEmpty() else state.liveConvertedText
+                _uiState.update {
+                    it.copy(candidates = rest, liveConvertedText = live,
+                        selectedCandidateIndex = rest.indexOfFirst { c -> c.text == live }.coerceAtLeast(0))
+                }
+                render(_uiState.value.displayComposing)
+            }
+            // 学習が消えると文全体の並びも変わるので、変換し直す。
+            else -> updateComposingAndConvert(state.composingKana, state.pendingRomaji, state.rawRomajiBuffer)
+        }
+    }
+
     fun onSelectCandidate(candidate: Candidate) {
         _uiState.value.tapped?.let { return chooseForTapped(it, candidate) }
         if (conversion != null) {
@@ -1185,6 +1226,7 @@ class ImeController(
             // 推測は重いので、打つ手が止まってから始める。
             delay(GUESS_PAUSE_MS)
             val guesses = runCatching { typedGuesses(reading, leftContext) }.getOrDefault(emptyList())
+                .filterNot { (_, text) -> converter.dictionary.isHidden(reading, text) }
             kotlin.coroutines.coroutineContext.ensureActive()
             _uiState.update { CandidateCoordinator.addGuesses(it, reading, guesses) }
         }
