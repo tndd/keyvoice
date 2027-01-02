@@ -68,7 +68,7 @@ class ToolbarEditorTest {
         // 続けて操作しても、直前の並びが元になる。
         drag(ToolbarItem.EMOJI, 0f, 90f)
         drag(ToolbarItem.REDO, 0f, 90f)
-        assertEquals(listOf(ToolbarItem.VOICE, ToolbarItem.MENU, ToolbarItem.REDO, ToolbarItem.CLIPBOARD, ToolbarItem.SETTINGS), items)
+        assertEquals(listOf(ToolbarItem.VOICE, ToolbarItem.MENU, ToolbarItem.CLIPBOARD, ToolbarItem.SETTINGS), items)
         shot("toolbar-editor-removed.png")
         compose.onNodeWithContentDescription(ToolbarItem.EMOJI.label).performClick()
         assertEquals(ToolbarItem.EMOJI, items.last())
