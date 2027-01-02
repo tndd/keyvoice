@@ -2,6 +2,7 @@ package com.keyvoice.ai.llm
 
 import com.keyvoice.ai.model.ModelId
 import com.keyvoice.ai.model.ModelManager
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.awaitCancellation
@@ -109,13 +110,15 @@ class LocalLlmEngine(
             val segments = SentenceCandidates.split(hiraganaReading).map { (reading, delimiter) ->
                 currentCoroutineContext().ensureActive()
                 val options = if (reading.isBlank()) emptyList() else parseBeamOutputs(
-                    LlamaNative.nativeCompleteBeam(
-                        handle = zenzHandle,
-                        prompt = buildZenzPrompt(reading, context),
-                        maxTokens = (reading.length * 3 + 12).coerceAtMost(192),
-                        stopSeq = "\n",
-                        beamWidth = BEAM_WIDTH,
-                    ),
+                    abortable {
+                        LlamaNative.nativeCompleteBeam(
+                            handle = zenzHandle,
+                            prompt = buildZenzPrompt(reading, context),
+                            maxTokens = (reading.length * 3 + 12).coerceAtMost(192),
+                            stopSeq = "\n",
+                            beamWidth = BEAM_WIDTH,
+                        )
+                    },
                 )
                 context += (options.firstOrNull()?.text ?: reading) + delimiter
                 // 変換できない区切りは読みをそのまま残し、本文が欠けないようにする。
@@ -193,10 +196,15 @@ class LocalLlmEngine(
     private suspend fun <T> abortable(block: () -> T): T = coroutineScope {
         val handle = zenzHandle
         LlamaNative.nativeSetAbort(handle, false)
+        // 正常に終わったときは印を立てない。残すと、次の計算が始めた途端に打ち切られる。
+        val finished = AtomicBoolean(false)
         val watcher = launch(Dispatchers.Unconfined) {
-            try { awaitCancellation() } finally { LlamaNative.nativeSetAbort(handle, true) }
+            try { awaitCancellation() } finally { if (!finished.get()) LlamaNative.nativeSetAbort(handle, true) }
         }
-        try { block() } finally { watcher.cancel() }
+        try { block() } finally {
+            finished.set(true)
+            watcher.cancel()
+        }
     }
 
     private fun ensureZenzLoadedLocked(): Boolean {
