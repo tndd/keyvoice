@@ -91,6 +91,7 @@ internal fun ActionKeyBox(
                 onLongPress = if (editing != null) editing::propose else hold,
                 onPress = { currentOnClick() },
             )
+            .snapTarget(shape)
             .clip(shape)
             .background(if (pressed) pressedBackground else background)
             .pointerInput(Unit) {
@@ -158,6 +159,7 @@ internal fun LongPressActionKeyBox(
     Box(
         modifier = modifier
             .keySemantics(onLongPress = { currentOnLongPress() }) { currentOnClick() }
+            .snapTarget(shape)
             .clip(shape)
             .background(if (pressed) pressedBackground else background)
             .pointerInput(Unit) {
@@ -202,7 +204,7 @@ internal fun RepeatableActionKeyBox(
     var pressed by remember { mutableStateOf(false) }
     var preview by remember { mutableStateOf("") }
     Box(
-        modifier.keySemantics { currentOnTrigger() }.clip(shape).background(if (pressed) pressedBackground else background)
+        modifier.keySemantics { currentOnTrigger() }.snapTarget(shape).clip(shape).background(if (pressed) pressedBackground else background)
             .pointerInput(Unit) {
                 val step = 16.dp.toPx()
                 awaitEachGesture {
@@ -268,6 +270,7 @@ internal fun CursorKeyBox(
     var center by remember { mutableStateOf(Offset.Zero) }
     Box(
         modifier.keySemantics { move(direction, false) }.onGloballyPositioned { center = Offset(it.size.width / 2f, it.size.height / 2f) }
+            .snapTarget()
             .clip(RoundedCornerShape(10.dp))
             .background(if (pressed) colors.actionKeyPressed else colors.actionKey)
             .pointerInput(direction, options.threshold, options.haptic, options.repeatDelayMs) {

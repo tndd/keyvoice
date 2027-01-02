@@ -1026,4 +1026,35 @@ class KeyboardProbeTest {
         play(alternate("q", "p", 70))
         expectTyped("英字", "qp".repeat(20))
     }
+
+    /** キーの隙間や丸い角に触れても、近いキーが入る（issue 100）。 */
+    @Test fun gapTaps() = probe {
+        val dp = app.resources.displayMetrics.density
+        fun at(x: Float, y: Float, index: Int, dx: Int = 0) =
+            Press(Rect(x.toInt(), y.toInt(), x.toInt(), y.toInt()), index * 150L, index * 150L + 60, dx = dx)
+        launch("")
+        val a = key("あ")
+        val ka = key("か")
+        play(listOf(
+            at(a.right + 2 * dp, a.exactCenterY(), 0),
+            at(ka.left - 2 * dp, ka.exactCenterY(), 1),
+            at(a.exactCenterX(), a.bottom + 2 * dp, 2),
+            at(a.left + 1f, a.top + 1f, 3),
+            // 隙間から払っても、フリックの向きは変わらない。
+            at(a.right + 2 * dp, a.exactCenterY(), 4, dx = -1),
+        ))
+        expectTyped("かなの隙間", "あかああい")
+        runBlocking { app.settingsRepository.update { it.copy(defaultLayout = KeyboardLayoutMode.QWERTY_EN) } }
+        launch("", ready = "q")
+        val q = key("q")
+        val w = key("w")
+        // 英字キーは読み上げの枠が見た目とずれるので、横は画面の左右の余白5dpと間隔4dpから隙間の中央を求める。
+        val between = (app.resources.displayMetrics.widthPixels - 6 * dp) / 10 + 3 * dp
+        play(listOf(
+            at(between - 1 * dp, q.exactCenterY(), 0),
+            at(between + 1 * dp, w.exactCenterY(), 1),
+            at(q.exactCenterX(), q.bottom + 2 * dp, 2),
+        ))
+        expectTyped("英字の隙間", "qwq")
+    }
 }

@@ -90,13 +90,13 @@ case "$mode" in
         run_instrument "com.keyvoice.ime.EditorIntegrationTest" false
         ;;
     gestures)
-        run_instrument "com.keyvoice.ime.KeyboardProbeTest#gestures,com.keyvoice.ime.KeyboardProbeTest#overlappingTaps" true -e probe true -e capture true
+        run_instrument "com.keyvoice.ime.KeyboardProbeTest#gestures,com.keyvoice.ime.KeyboardProbeTest#overlappingTaps,com.keyvoice.ime.KeyboardProbeTest#gapTaps" true -e probe true -e capture true
         ;;
     latency)
         run_instrument "com.keyvoice.ime.KeyboardProbeTest#latency,com.keyvoice.ime.KeyboardProbeTest#longInput" false -e probe true -e capture false
         ;;
     all)
         run_instrument "com.keyvoice.ime.EditorIntegrationTest" false
-        run_instrument "com.keyvoice.ime.KeyboardProbeTest#gestures,com.keyvoice.ime.KeyboardProbeTest#overlappingTaps" true -e probe true -e capture true
+        run_instrument "com.keyvoice.ime.KeyboardProbeTest#gestures,com.keyvoice.ime.KeyboardProbeTest#overlappingTaps,com.keyvoice.ime.KeyboardProbeTest#gapTaps" true -e probe true -e capture true
         ;;
 esac

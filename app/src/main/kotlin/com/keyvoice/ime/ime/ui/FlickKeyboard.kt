@@ -454,6 +454,7 @@ private fun FlickKeyButton(
                     )
                 }
             }
+            .snapTarget(shape)
             .clip(shape)
             .background(if (isPressed) colors.keyPressed else colors.keyBackground)
             .pointerInput(spec, thresholdPx, options.haptic) {

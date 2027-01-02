@@ -350,6 +350,7 @@ class KeyVoiceImeService :
 
         refreshCapabilitiesAndScreen()
 
+        val keyAreas = com.keyvoice.ime.ime.ui.KeyAreas()
         val keyboard = ComposeView(this).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnLifecycleDestroyed(this@KeyVoiceImeService))
             setContent {
@@ -363,6 +364,7 @@ class KeyVoiceImeService :
                 )
                 androidx.compose.runtime.CompositionLocalProvider(
                     com.keyvoice.ime.ime.ui.LocalGestures provides options,
+                    com.keyvoice.ime.ime.ui.LocalKeyAreas provides keyAreas,
                     com.keyvoice.ime.ime.ui.LocalDictationLevels provides dictation.levels,
                 ) {
                     KeyVoiceImeRoot(
@@ -577,7 +579,7 @@ class KeyVoiceImeService :
                 }
             }
         }
-        return com.keyvoice.ime.ime.ui.SingleTouchLayout(this).apply { addView(keyboard) }
+        return com.keyvoice.ime.ime.ui.SingleTouchLayout(this, keyAreas).apply { addView(keyboard) }
     }
 
     private val panelBack = com.keyvoice.ime.ime.ui.PanelBack()
