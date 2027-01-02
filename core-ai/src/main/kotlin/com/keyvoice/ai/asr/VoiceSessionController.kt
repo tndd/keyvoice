@@ -204,10 +204,9 @@ class VoiceSessionController(
             count += samples.size
             val rms = sqrt(samples.sumOf { (it * it).toDouble() } / samples.size)
             val amplitude = (rms * 5).toFloat().coerceAtMost(1f)
-            // 約1秒分の実測値。-54〜-9 dBFS を表示域に広げ、小声の変化も残す。
+            // 約1秒分の実測値。
             if (levels.size == 32) levels.removeFirst()
-            levels.addLast(((20 * kotlin.math.log10(rms.coerceAtLeast(1e-6)) + 54) / 45)
-                .toFloat().coerceIn(0f, 1f))
+            levels.addLast(displayLevel(samples))
             _state.update { old ->
                 if (signal.get() || signal !== stop) old else VoiceSessionState.Listening(
                     (old as? VoiceSessionState.Listening)?.partialText.orEmpty(), amplitude, amplitude > 0.12f, count / 16000, levels.toList(),

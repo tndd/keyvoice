@@ -62,3 +62,9 @@ internal suspend fun readMicrophone(
         }
     }
 }
+
+/** 波形に出す音量（0〜1）。-54〜-9 dBFS を表示域に広げ、小声の変化も残す。 */
+internal fun displayLevel(samples: FloatArray): Float {
+    val rms = kotlin.math.sqrt(samples.sumOf { (it * it).toDouble() } / samples.size)
+    return ((20 * kotlin.math.log10(rms.coerceAtLeast(1e-6)) + 54) / 45).toFloat().coerceIn(0f, 1f)
+}

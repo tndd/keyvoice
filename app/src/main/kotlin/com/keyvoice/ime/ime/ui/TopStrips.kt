@@ -68,12 +68,13 @@ internal fun ToolbarAction(
             .combinedClickable(enabled = enabled, role = Role.Button, onClick = onClick, onLongClick = onLongClick),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, label, Modifier.size(22.dp),
-            tint = when {
-                highlighted -> colors.background
-                enabled -> colors.textPrimary
-                else -> colors.hintText.copy(alpha = 0.55f)
-            })
+        // 強調するのは連続音声入力中だけ。アイコンの代わりに声の波を出す。
+        if (highlighted) {
+            DictationWave(label, colors.background)
+        } else {
+            Icon(icon, label, Modifier.size(22.dp),
+                tint = if (enabled) colors.textPrimary else colors.hintText.copy(alpha = 0.55f))
+        }
         if (active) {
             Box(Modifier.align(Alignment.TopEnd).padding(top = 7.dp, end = 8.dp)
                 .size(6.dp).background(colors.primaryAccent, RoundedCornerShape(50)))

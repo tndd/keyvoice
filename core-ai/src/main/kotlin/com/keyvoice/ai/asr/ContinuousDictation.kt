@@ -17,6 +17,9 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -34,6 +37,10 @@ class ContinuousDictation(
     private var recording: AtomicBoolean? = null
     val isActive get() = recording?.get() == false
 
+    private val _levels = MutableStateFlow(emptyList<Float>())
+    /** 直近の音量（古い順）。録音していない間は空。 */
+    val levels = _levels.asStateFlow()
+
     fun start(selectModel: suspend () -> ModelId?) {
         if (isActive) return
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -47,6 +54,10 @@ class ContinuousDictation(
             try {
                 captureDictation(stop, onStarted = {
                     scope.launch { if (recording === stop && !stop.get()) onActive(true) }
+                }, onSamples = { samples ->
+                    if (recording === stop && !stop.get()) {
+                        _levels.update { (it + displayLevel(samples)).takeLast(LEVEL_COUNT) }
+                    }
                 }) { chunks ->
                     // 録音を続けながら直前の認識を待ち、入力順を保つ。
                     previous?.join()
@@ -62,6 +73,7 @@ class ContinuousDictation(
             } finally {
                 stop.set(true)
                 if (recording === stop) {
+                    _levels.value = emptyList()
                     onActive(false)
                     onFinished()
                 }
@@ -88,6 +100,7 @@ class ContinuousDictation(
     fun stop() {
         if (!isActive) return
         recording?.set(true)
+        _levels.value = emptyList()
         onActive(false)
     }
 
@@ -97,6 +110,7 @@ class ContinuousDictation(
         recording?.set(true)
         // 再開直後は前の認識がまだ走っている。入力欄を離れる際は両方とも破棄する。
         scope.coroutineContext.cancelChildren()
+        _levels.value = emptyList()
         if (wasActive) onActive(false)
     }
 
@@ -107,6 +121,7 @@ class ContinuousDictation(
 
     private companion object {
         const val SILENCE_LIMIT_SECONDS = 60
+        const val LEVEL_COUNT = 14
     }
 }
 
@@ -114,6 +129,7 @@ class ContinuousDictation(
 internal suspend fun captureDictation(
     stop: AtomicBoolean,
     onStarted: () -> Unit,
+    onSamples: (FloatArray) -> Unit = {},
     recognize: suspend (ReceiveChannel<FloatArray>) -> Unit,
 ) = coroutineScope {
     val chunks = Channel<FloatArray>(16000 * 60 / 512)
@@ -121,6 +137,7 @@ internal suspend fun captureDictation(
         try {
             readMicrophone(stop, Long.MAX_VALUE, onStarted) {
                 ensureActive()
+                onSamples(it)
                 check(chunks.trySend(it).isSuccess) { "音声認識が追いつかないため録音を停止しました" }
             }
         } finally {
