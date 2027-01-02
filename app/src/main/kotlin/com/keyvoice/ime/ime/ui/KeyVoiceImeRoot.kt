@@ -152,12 +152,16 @@ fun KeyVoiceImeRoot(
             mutableStateOf(expandable && listing)
         }
         val chunkPanelOpen = state.dictationChunk?.isPanelOpen == true
+        // 文節が変わったら閉じた状態に戻す。
+        var phraseExpanded by remember(state.dictationChunk?.phrase) { mutableStateOf(false) }
         val closePanel: (() -> Unit)? = when {
             showQuickMenu -> ({ showQuickMenu = false })
             showClips -> ({ showClips = false })
             showEmoji -> ({ showEmoji = false })
             showMenu -> ({ showMenu = false })
             showHeightAdjustBar -> ({ showHeightAdjustBar = false })
+            phraseExpanded -> ({ phraseExpanded = false })
+            state.dictationChunk?.phrase != null -> onClosePhrase
             chunkPanelOpen -> onCloseDictationVariants
             expanded -> ({ expanded = false })
             else -> null
@@ -270,6 +274,9 @@ fun KeyVoiceImeRoot(
                                 onChoose = onChooseDictation,
                                 onChoosePhrase = onChoosePhrase,
                                 onClosePhrase = onClosePhrase,
+                                onCloseVariants = onCloseDictationVariants,
+                                phraseExpanded = phraseExpanded,
+                                onTogglePhrase = { phraseExpanded = !phraseExpanded },
                                 onOpenRewrite = onOpenRewrite,
                                 onToggleDictation = onToggleDictation,
                                 onVoiceCommand = onVoiceCommand,
@@ -426,6 +433,9 @@ fun KeyVoiceImeRoot(
                             onClose = onCloseDictationVariants,
                             modifier = Modifier.matchParentSize().zIndex(1f),
                         )
+                    }
+                    state.dictationChunk?.phrase?.takeIf { phraseExpanded }?.let { phrase ->
+                        DictationPhrasePanel(phrase.options, onChoosePhrase, Modifier.matchParentSize().zIndex(1f))
                     }
                     if (showClips) {
                         ClipboardPanel(

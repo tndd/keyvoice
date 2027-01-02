@@ -117,15 +117,21 @@ internal fun OnDemandCandidateStrip(
             }
         }
         if (state.candidates.isNotEmpty()) {
-            Box(Modifier.size(42.dp).clickable(onClick = onToggle), contentAlignment = Alignment.Center) {
-                Icon(
-                    if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                    contentDescription = if (expanded) "候補を閉じる" else "候補を展開",
-                    tint = colors.textPrimary,
-                )
-            }
+            ExpandButton(expanded, onToggle)
         }
         mic()
+    }
+}
+
+/** 帯に収まらない候補を一覧に広げるボタン。マイクの左に置く。 */
+@Composable
+internal fun ExpandButton(expanded: Boolean, onToggle: () -> Unit) {
+    Box(Modifier.size(42.dp).clickable(onClick = onToggle), contentAlignment = Alignment.Center) {
+        Icon(
+            if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+            contentDescription = if (expanded) "候補を閉じる" else "候補を展開",
+            tint = KeyVoiceColors.textPrimary,
+        )
     }
 }
 

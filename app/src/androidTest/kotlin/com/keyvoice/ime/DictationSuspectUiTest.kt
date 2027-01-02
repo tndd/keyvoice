@@ -4,17 +4,22 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import com.keyvoice.ime.ime.DictationChunk
+import com.keyvoice.ime.ime.DictationPhrase
 import com.keyvoice.ime.ime.DictationRewrite
 import com.keyvoice.ime.ime.Suspect
 import com.keyvoice.ime.ime.ui.DictationChunkStrip
@@ -44,6 +49,26 @@ class DictationSuspectUiTest {
         compose.onNodeWithText("もしかして", substring = true).assertExists()
         compose.onNodeWithText("キーボードの設定").performClick()
         assertEquals("キーボードの設定", chosen)
+    }
+
+    @Test fun expandButtonTogglesVariantsAndPhrase() {
+        var chunk by mutableStateOf(DictationChunk("資料を見ます", suspects = listOf(Suspect(0, 2, "飼料"))))
+        var phraseExpanded by mutableStateOf(false)
+        compose.setContent {
+            MaterialTheme {
+                Column(Modifier.width(344.dp)) {
+                    DictationChunkStrip(chunk, false, { chunk = chunk.copy(open = true) }, {}, {}, {}, {}, {},
+                        onCloseVariants = { chunk = chunk.copy(open = false) },
+                        phraseExpanded = phraseExpanded, onTogglePhrase = { phraseExpanded = !phraseExpanded })
+                }
+            }
+        }
+        compose.onNodeWithContentDescription("候補を展開").performClick()
+        compose.onNodeWithContentDescription("候補を閉じる").performClick()
+        assertEquals(false, chunk.open)
+        chunk = chunk.copy(phrase = DictationPhrase(0, 3, "しりょうを", listOf("資料を", "飼料を")))
+        compose.onNodeWithContentDescription("候補を展開").performClick()
+        assertEquals(true, phraseExpanded)
     }
 
     @Test fun marksWordAndReplacesOnlyIt() {

@@ -54,6 +54,9 @@ internal fun DictationChunkStrip(
     onDismiss: () -> Unit,
     onChoosePhrase: (String) -> Unit = {},
     onClosePhrase: () -> Unit = {},
+    onCloseVariants: () -> Unit = {},
+    phraseExpanded: Boolean = false,
+    onTogglePhrase: () -> Unit = {},
 ) {
     val colors = KeyVoiceColors
     Row(Modifier.fillMaxWidth().height(42.dp).background(colors.surfaceBar), verticalAlignment = Alignment.CenterVertically) {
@@ -63,6 +66,7 @@ internal fun DictationChunkStrip(
             LazyRow(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                 items(phrase.options) { StripButton(it, strong = it == phrase.options.first()) { onChoosePhrase(it) } }
             }
+            ExpandButton(phraseExpanded, onTogglePhrase)
             MicButton(dictating, onToggleDictation, onVoiceCommand)
             return@Row
         }
@@ -84,7 +88,19 @@ internal fun DictationChunkStrip(
                 else StripButton("整形案", onClick = onOpenRewrite)
             }
         }
+        if (chunk.rewrite?.applied != true) ExpandButton(chunk.open) { if (chunk.open) onCloseVariants() else onConvert() }
         MicButton(dictating, onToggleDictation, onVoiceCommand)
+    }
+}
+
+/** タップした文節の候補を、帯に収まらない分まで並べる。 */
+@Composable
+internal fun DictationPhrasePanel(options: List<String>, onChoose: (String) -> Unit, modifier: Modifier = Modifier) {
+    val colors = KeyVoiceColors
+    LazyColumn(modifier.background(colors.background).pointerInput(Unit) { detectTapGestures {} }.padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        // 先頭は今の表記。
+        items(options) { VariantRow(AnnotatedString(it), it == options.first()) { onChoose(it) } }
     }
 }
 
