@@ -163,7 +163,7 @@ class KeyboardProbeTest {
         try {
             runBlocking {
                 repo.update { it.copy(defaultLayout = KeyboardLayoutMode.FLICK_12KEY,
-                    startInVoiceMode = false, enableJapaneseSwipe = true, flickDistanceDp = 20, enableZenzLlm = false,
+                    enableJapaneseSwipe = true, flickDistanceDp = 20, enableZenzLlm = false,
                     guideDelayMs = 500, repeatDelayMs = 800, enableLiveConversion = false) }
             }
             run()
@@ -222,6 +222,65 @@ class KeyboardProbeTest {
         tap("元に戻す"); expectText("あか")
         tap("やり直す"); expectText("あかか")
         expect(3, true)
+    }
+
+    /** 変換中の文節を、左右のキーと入力欄へのタップの両方で選んで直せる。 */
+    @Test fun phraseSelectionByKeysAndTouch() = probe {
+        fun text(): String { var value = ""; main { value = field.text.toString() }; return value }
+        /** 色の付いた文節の範囲。 */
+        fun marked(): IntRange? {
+            var range: IntRange? = null
+            main {
+                val body = field.text
+                range = body.getSpans(0, body.length, android.text.style.BackgroundColorSpan::class.java).firstOrNull()
+                    ?.let { body.getSpanStart(it) until body.getSpanEnd(it) }
+            }
+            return range
+        }
+        fun press(name: String, dx: Int = 0) { touch(key(name), dx = dx); Thread.sleep(150) }
+        launch("")
+        Thread.sleep(700)
+        // 文字がステータスバーに重なると触れられない。
+        main { field.setPadding(0, 300, 0, 0) }
+        press("か"); press("あ", -1); press("さ", -1); press("や"); press("゛゜"); press("な", -1)
+        press("あ", -1); press("か", -1); press("ま"); press("さ", -1); press("た")
+        press("変換")
+        Thread.sleep(500)
+        val before = text()
+        check(before.endsWith("ました")) { before }
+
+        press("カーソル左")
+        waitFor("last phrase") { marked()?.last == before.length - 1 }
+        val last = checkNotNull(marked())
+        check(last.first > 0) { "文節に分かれていない: $before" }
+        press("カーソル左")
+        waitFor("previous phrase") { marked()?.last == last.first - 1 }
+        Thread.sleep(300)
+        press("変換")
+        waitFor("replace") { text() != before && text().endsWith(before.substring(last.first)) }
+        val changed = text()
+
+        // 文節の2文字目の手前に触れる。
+        val tail = changed.length - (before.length - last.first)
+        var spot = Rect()
+        main {
+            val at = IntArray(2).also(field::getLocationOnScreen)
+            val x = at[0] + field.totalPaddingLeft + field.layout.getPrimaryHorizontal(tail + 1).toInt()
+            val y = at[1] + field.totalPaddingTop + (field.layout.getLineTop(0) + field.layout.getLineBottom(0)) / 2
+            spot = Rect(x - 1, y - 1, x + 1, y + 1)
+        }
+        touch(spot)
+        waitFor("touched phrase") { marked() == tail until changed.length }
+
+        // 戻してから候補を選んでも、文節が重複しない。
+        press("元に戻す"); waitFor("undo") { text().isEmpty() }
+        press("やり直す"); waitFor("redo") { text() == changed }
+        waitFor("restored phrase") { marked() == tail until changed.length }
+        Thread.sleep(300)
+        press("変換")
+        waitFor("no duplicate") { text().startsWith(changed.take(tail)) && text().length < changed.length + 4 && text() != changed }
+        press("カーソル右")
+        waitFor("leave") { marked() == null }
     }
 
     @Test fun clipboardShortcutAndPanel() = probe {
@@ -450,11 +509,11 @@ class KeyboardProbeTest {
         shot("menu.png")
         tap("メニューを閉じる")
         runBlocking {
-            app.settingsRepository.update { it.copy(toolbar = listOf(ToolbarItem.VOICE, ToolbarItem.UNDO, ToolbarItem.MENU)) }
+            app.settingsRepository.update { it.copy(toolbar = listOf(ToolbarItem.VOICE, ToolbarItem.REDO, ToolbarItem.MENU)) }
         }
         Thread.sleep(1500)
         if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
-        check(key("音声入力").left < key("元に戻す").left)
+        check(key("音声入力").left < key("やり直す").left)
         check(key("元に戻す").left < key("メニュー").left)
         check(find("絵文字") == null)
         // 外した機能はメニューから使える。
@@ -552,7 +611,7 @@ class KeyboardProbeTest {
             tap("音声入力を終了")
             Thread.sleep(1500)
             val dictated = text()
-            tap("変換")
+            tap("他の候補")
             awaitVariants()
             touch(firstVariant())
             waitFor("variant applied") { text() != dictated }
@@ -636,17 +695,17 @@ class KeyboardProbeTest {
             android.util.Log.i("VoiceTest", "連続入力 $dictated")
             check(dictated.startsWith("か") && "会議" in dictated && "天気" in dictated) { dictated }
             // 直前の区切りを「変換」で作り直せる。一覧を閉じても本文は変わらない。
-            tap("変換")
+            tap("他の候補")
             awaitVariants()
             shot("variants.png")
             tap("変換候補を閉じる")
             check(text() == dictated) { "候補を閉じたら本文が変わった: ${text()}" }
             // 候補を選ぶと本文が変わる。開き直して入力した文を選ぶと戻る。
-            tap("変換")
+            tap("他の候補")
             touch(firstVariant())
             waitFor("variant applied") { text() != dictated }
             android.util.Log.i("VoiceTest", "差し替え ${text()}")
-            tap("変換")
+            tap("他の候補")
             touch(panelRow("タップで差し替え（確率の高い順）") { dictated.endsWith(it.removePrefix("原文　")) })
             waitFor("original restored") { text() == dictated }
             tap("音声入力を終了")
@@ -681,24 +740,6 @@ class KeyboardProbeTest {
             // 差し替えと原文への復帰も1回ずつ戻る。
             repeat(changes + 1) { tap("元に戻す") }
             waitFor("undo") { text().length < dictated.length && "資料" !in text() && "会議" in text() }
-            // 長押しで開く従来の音声パネルも、同じ録音処理で送信まで通す。
-            launch("")
-            Thread.sleep(1000)
-            if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
-            played.set(false)
-            touch(key("音声入力"), holdMs = 800)
-            awaitPlayback()
-            shot("panel.png")
-            tap("決定")
-            val recognized = SystemClock.uptimeMillis() + 60_000
-            while (find("認識結果") == null) {
-                check(SystemClock.uptimeMillis() < recognized) { "認識結果が出ない" }
-                Thread.sleep(200)
-                if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
-            }
-            tap("送信")
-            waitFor("panel send") { "資料" in text() && "天気" in text() }
-            android.util.Log.i("VoiceTest", "音声パネル " + text())
         } finally {
             com.keyvoice.ai.asr.MicrophoneTestSource.source = null
             runBlocking { app.settingsRepository.update { it.copy(clipMinutes = 60, enableZenzLlm = true) } }

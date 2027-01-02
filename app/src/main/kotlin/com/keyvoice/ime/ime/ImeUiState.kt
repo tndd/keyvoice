@@ -5,19 +5,6 @@ import com.keyvoice.converter.Candidate
 import com.keyvoice.ime.data.KeyboardLayoutMode
 import com.keyvoice.ime.data.WideLayoutMode
 
-enum class InputMode {
-    KEYBOARD,
-    VOICE,
-}
-
-data class LastVoiceInsert(
-    val rawText: String,
-    val polishedText: String? = null,
-    val isPolishedApplied: Boolean = false,
-    val isPolishing: Boolean = false,
-    val statusMessage: String = "",
-)
-
 data class SelectionReconvertState(
     val selectedText: String = "",
     val leftContext: String = "",
@@ -47,9 +34,8 @@ data class ImeUiState(
     val enterKey: EnterKey = EnterKey.NEWLINE,
     /** 英字や数字から戻る先の、かなを打つ配列。 */
     val kanaLayout: KeyboardLayoutMode = KeyboardLayoutMode.FLICK_12KEY,
-    val inputMode: InputMode = InputMode.KEYBOARD,
     val layoutMode: KeyboardLayoutMode = KeyboardLayoutMode.FLICK_12KEY,
-    val wideLayoutMode: WideLayoutMode = WideLayoutMode.FLICK_WITH_VOICE_DOCK,
+    val wideLayoutMode: WideLayoutMode = WideLayoutMode.FULL_QWERTY,
     val flickDistanceDp: Int = 20,
     val dialDiameter: Int = 114,
     val dialOpacity: Int = 100,
@@ -69,6 +55,8 @@ data class ImeUiState(
     val isEnglishSwipeEnabled: Boolean = true,
     val isJapaneseSwipeEnabled: Boolean = true,
     val hasSegments: Boolean = false,
+    /** タップして直している文節の、未確定文の中の範囲。 */
+    val tapped: IntRange? = null,
     val composingKana: String = "",
     val liveConvertedText: String = "",
     val selectedCandidateIndex: Int = 0,
@@ -82,11 +70,8 @@ data class ImeUiState(
     val isPasswordField: Boolean = false,
     val shiftActive: Boolean = false,
     val voiceState: VoiceSessionState = VoiceSessionState.Idle,
-    val lastVoiceInsert: LastVoiceInsert? = null,
     val selectionReconvert: SelectionReconvertState? = null,
-    val activeAsrModelName: String = "",
     val zenzReady: Boolean = false,
-    val asrReady: Boolean = false,
 ) {
     val trailing: String get() = pendingRomaji.takeUnless { it == "n" }.orEmpty()
     val lookupReading: String get() = composingKana + if (pendingRomaji == "n") "ん" else ""

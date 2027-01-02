@@ -95,23 +95,6 @@ internal class CorrectionText(private val dict: TrieDictionary) {
     }
 
     companion object {
-        fun alternative(before: String, after: String, alternate: String): String? {
-            if (alternate.isBlank()) return null
-            // 別の箇所にも差分がある場合は、隣接する一意の文字列を手掛かりにする。
-            fun anchor(text: String, left: Boolean): Int? {
-                if (text.isEmpty()) return if (left) 0 else alternate.length
-                for (n in minOf(12, text.length) downTo 1) {
-                    val key = if (left) text.takeLast(n) else text.take(n)
-                    val pos = alternate.indexOf(key)
-                    if (pos >= 0 && pos == alternate.lastIndexOf(key)) return pos + if (left) n else 0
-                }
-                return null
-            }
-            val start = anchor(before, true) ?: return null
-            val end = anchor(after, false) ?: return null
-            return if (end - start in 1..48) alternate.substring(start, end).trim() else null
-        }
-
         fun replaceByCommand(source: String, command: String): String? {
             val value = command.trim().trimEnd('。', '！')
             val match = Regex("""^(.+?)(?:じゃなくて|ではなくて?)[、, ]*(.+)$""").matchEntire(value)

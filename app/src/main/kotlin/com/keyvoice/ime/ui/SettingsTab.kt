@@ -142,17 +142,10 @@ fun SettingsTab(
             SectionHeader(
                 icon = KeyVoiceIcons.VoiceWave,
                 title = "音声入力",
-                subtitle = "起動動作とリアルタイム句点ルールを設定",
+                subtitle = "リアルタイム句点ルールを設定",
                 accentColor = MaterialTheme.colorScheme.primary,
             )
             BrandCard {
-                SwitchRow(
-                    title = "音声入力モードを優先起動",
-                    subtitle = "キーボードを開いたときに最初からローカル音声パネルを表示",
-                    checked = settings.startInVoiceMode,
-                    onCheckedChange = { v -> onUpdate { it.copy(startInVoiceMode = v) } },
-                )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 SubsectionLabel("間（ポーズ）を自動で「。」に変換")
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -174,7 +167,7 @@ fun SettingsTab(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 SwitchRow(
                     title = "読点「、」を自動で入れる",
-                    subtitle = "自信がある位置にだけ足して入力します。「変換」の原文から、足す前の文に戻せます",
+                    subtitle = "自信がある位置にだけ足して入力します。「他の候補」の原文から、足す前の文に戻せます",
                     checked = settings.autoComma,
                     onCheckedChange = { v -> onUpdate { it.copy(autoComma = v) } },
                 )

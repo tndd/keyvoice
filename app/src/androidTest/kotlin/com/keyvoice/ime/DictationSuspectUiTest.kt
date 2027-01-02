@@ -65,7 +65,7 @@ class DictationSuspectUiTest {
             compose.onNodeWithTag("dictation").captureToImage().asAndroidBitmap()
                 .compress(android.graphics.Bitmap.CompressFormat.PNG, 90, it)
         }
-        compose.onNodeWithText("意外 → 以外", substring = true).performClick()
+        compose.onNodeWithText("この語だけ直す", substring = true).performClick()
         assertEquals("今回の件については、それ以外の方法も検討したいと思います。", chosen)
     }
 }

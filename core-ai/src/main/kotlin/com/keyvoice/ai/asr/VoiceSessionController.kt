@@ -14,10 +14,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlin.math.sqrt
 import com.keyvoice.ai.llm.PolishResult
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
@@ -28,33 +26,14 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 data class VoiceConfiguration(
     val plan: RecognitionPlan,
-    val variants: (suspend (String, String) -> List<String>)? = null,
-    /** 認識が崩れたとみて推測した文。[variants] の後から足す。 */
-    val guesses: (suspend (String, String) -> List<String>)? = null,
-    val onGuessChosen: (raw: String, chosen: String) -> Unit = { _, _ -> },
     val autoPolish: Boolean = false,
     val polish: suspend (String, String) -> PolishResult,
 )
 
-internal enum class VoiceFinish { SEND, REVIEW, CONVERT, CONFIGURED }
-
 sealed interface VoiceSessionState {
-    data class Review(
-        val raw: String,
-        val variants: List<String>?,
-        val guesses: List<String> = emptyList(),
-        val choose: (String?) -> Unit,
-    ) : VoiceSessionState
-
     data object Idle : VoiceSessionState
     data object LoadingModel : VoiceSessionState
-    data class Listening(
-        val partialText: String,
-        val amplitude: Float,
-        val isSpeechDetected: Boolean,
-        val elapsedSeconds: Int,
-        val levels: List<Float> = emptyList(),
-    ) : VoiceSessionState
+    data class Listening(val partialText: String, val elapsedSeconds: Int) : VoiceSessionState
 
     data class Processing(val rawText: String) : VoiceSessionState
     data class Ready(
@@ -63,7 +42,6 @@ sealed interface VoiceSessionState {
         val status: String = "認識完了",
         val alternative: String = "",
         val processingMillis: Long = 0,
-        val wasPolished: Boolean = false,
     ) : VoiceSessionState
     data class Error(val message: String) : VoiceSessionState
 }
@@ -77,7 +55,6 @@ class VoiceSessionController(
     private val asrEngine: SherpaOnnxAsrEngine,
     private val configuration: suspend () -> VoiceConfiguration,
     private val allowReplay: Boolean = false,
-    private val autoPolishByDefault: Boolean = true,
     private val unloadPolish: suspend () -> Unit,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -87,7 +64,6 @@ class VoiceSessionController(
     private var idleUnloadJob: Job? = null
     private var memoryPolicy = MemoryPolicy.KEEP_WARM_FOLD
     @Volatile private var stop = AtomicBoolean(false)
-    private var finish = VoiceFinish.SEND
 
     fun setMemoryPolicy(policy: MemoryPolicy) { memoryPolicy = policy }
 
@@ -108,7 +84,6 @@ class VoiceSessionController(
         idleUnloadJob?.cancel()
         val signal = AtomicBoolean(false)
         stop = signal
-        finish = if (allowReplay) VoiceFinish.CONFIGURED else VoiceFinish.REVIEW
         recordJob = scope.launch {
             var alternative = ""
             var started = System.nanoTime()
@@ -132,23 +107,16 @@ class VoiceSessionController(
                 }
                 ensureActive()
                 check(raw.any { it.isLetterOrDigit() }) { "音声を聞き取れませんでした。もう一度お試しください。" }
-                val result = when (finish) {
-                    VoiceFinish.CONFIGURED -> {
-                        if (replay != null || autoPolishByDefault || config.autoPolish) {
-                            _state.value = VoiceSessionState.Processing(raw)
-                            try {
-                                config.polish(raw, alternative)
-                            } catch (e: Exception) {
-                                ensureActive()
-                                PolishResult(raw, "整形失敗・原文")
-                            }
-                        } else PolishResult(raw, "そのまま入力")
+                // 整形するのは比較画面だけ。キーボードには認識した文をそのまま返す。
+                val result = if (allowReplay && (replay != null || config.autoPolish)) {
+                    _state.value = VoiceSessionState.Processing(raw)
+                    try {
+                        config.polish(raw, alternative)
+                    } catch (e: Exception) {
+                        ensureActive()
+                        PolishResult(raw, "整形失敗・原文")
                     }
-                    else -> resolveSpeech(raw, finish, { config.variants?.invoke(raw, alternative).orEmpty() },
-                        { config.guesses?.invoke(raw, alternative).orEmpty() }, { config.onGuessChosen(raw, it) }) {
-                        _state.value = it
-                    }
-                }
+                } else PolishResult(raw, "そのまま入力")
                 ensureActive()
                 val label = buildString {
                     append(config.plan.model.displayName)
@@ -163,7 +131,6 @@ class VoiceSessionController(
                     status = label,
                     alternative = alternative.takeUnless { it == raw }.orEmpty(),
                     processingMillis = (System.nanoTime() - started) / 1_000_000,
-                    wasPolished = result.text != raw,
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -199,17 +166,11 @@ class VoiceSessionController(
 
     private suspend fun record(signal: AtomicBoolean, chunks: Channel<FloatArray>, saved: MutableList<FloatArray>?) {
         var count = 0
-        val levels = ArrayDeque<Float>(32)
         readMicrophone(signal, maxSamples = 16000L * 60) { samples ->
             count += samples.size
-            val rms = sqrt(samples.sumOf { (it * it).toDouble() } / samples.size)
-            val amplitude = (rms * 5).toFloat().coerceAtMost(1f)
-            // 約1秒分の実測値。
-            if (levels.size == 32) levels.removeFirst()
-            levels.addLast(displayLevel(samples))
             _state.update { old ->
                 if (signal.get() || signal !== stop) old else VoiceSessionState.Listening(
-                    (old as? VoiceSessionState.Listening)?.partialText.orEmpty(), amplitude, amplitude > 0.12f, count / 16000, levels.toList(),
+                    (old as? VoiceSessionState.Listening)?.partialText.orEmpty(), count / 16000,
                 )
             }
             saved?.add(samples)
@@ -217,18 +178,8 @@ class VoiceSessionController(
         }
     }
 
-    fun stopListening(withPolish: Boolean? = null) = finishRecording(when (withPolish) {
-        false -> VoiceFinish.SEND
-        true -> VoiceFinish.CONVERT
-        null -> VoiceFinish.CONFIGURED
-    })
-
-    fun reviewRecording() = finishRecording(VoiceFinish.REVIEW)
-
-    private fun finishRecording(choice: VoiceFinish) {
-        if (stop.get() || _state.value !is VoiceSessionState.Listening) return
-        finish = choice
-        stop.set(true)
+    fun stopListening() {
+        if (_state.value is VoiceSessionState.Listening) stop.set(true)
     }
 
     fun cancelSession() {
@@ -263,46 +214,4 @@ class VoiceSessionController(
             unloadPolish()
         }
     }
-}
-
-/** 確定前の選択は録音ジョブと同じ寿命にし、入力先変更後に結果を持ち越さない。 */
-internal suspend fun resolveSpeech(
-    raw: String,
-    finish: VoiceFinish,
-    generate: suspend () -> List<String>,
-    guess: suspend () -> List<String> = { emptyList() },
-    onGuessChosen: (String) -> Unit = {},
-    publish: (VoiceSessionState) -> Unit,
-): PolishResult {
-    var guesses = emptyList<String>()
-    suspend fun attempt(block: suspend () -> List<String>): List<String> = try {
-        block()
-    } catch (e: Exception) {
-        currentCoroutineContext().ensureActive()
-        emptyList()
-    }
-    suspend fun choose(variants: List<String>?): String? {
-        val answer = CompletableDeferred<String?>()
-        publish(VoiceSessionState.Review(raw, variants) { answer.complete(it) })
-        if (variants == null) return answer.await()
-        return coroutineScope {
-            // 推測を待つ間も、変換候補から選べるようにする。
-            val guessing = launch {
-                guesses = attempt(guess) - variants.toSet()
-                if (guesses.isNotEmpty() && !answer.isCompleted) {
-                    publish(VoiceSessionState.Review(raw, variants, guesses) { answer.complete(it) })
-                }
-            }
-            answer.await().also { guessing.cancel() }
-        }
-    }
-    val original = PolishResult(raw, "そのまま入力")
-    if (finish == VoiceFinish.SEND || finish == VoiceFinish.REVIEW && choose(null) != null) return original
-    publish(VoiceSessionState.Processing(raw))
-    val variants = attempt(generate)
-    currentCoroutineContext().ensureActive()
-    val selection = choose(variants)
-    if (selection in guesses) onGuessChosen(selection!!)
-    return if (selection == null || selection !in variants && selection !in guesses) original
-    else PolishResult(selection, "AI変換")
 }

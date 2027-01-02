@@ -186,7 +186,7 @@ fun ModelsTab(
                 // 3. 認識後のテキスト整形
                 SubsectionLabel("比較画面と入力後の整形")
                 Text(
-                    "録音中の「決定」で原文を確認し、「送信」か「変換」を選びます。文全体の変換候補には「かな漢字文脈変換」の zenz が必要です。ない場合は辞書の同音語を示します。",
+                    "音声入力の後に「他の候補」を押すと、文全体の候補から選び直せます。候補には「かな漢字文脈変換」の zenz が必要です。ない場合は辞書の同音語を示します。",
                     fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 val availablePolish = PolishMode.entries.filter { it.model == null || installed(it.model) }

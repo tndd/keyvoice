@@ -56,7 +56,7 @@ fun NumpadKeyboard(
     onEnter: () -> Unit,
     onBackToKana: () -> Unit,
     onOpenQuickMenu: () -> Unit,
-    onToggleVoice: () -> Unit,
+    onUndo: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = KeyVoiceColors
@@ -81,12 +81,12 @@ fun NumpadKeyboard(
                 when (rowIdx) {
                     0 -> ActionKeyBox(
                         modifier = Modifier.weight(0.92f).fillMaxHeight(),
-                        onClick = onToggleVoice,
+                        onClick = onUndo,
                     ) {
                         Icon(
-                            imageVector = KeyVoiceIcons.VoiceWave,
-                            contentDescription = "音声入力",
-                            tint = colors.secondaryAccent,
+                            imageVector = KeyVoiceIcons.Undo,
+                            contentDescription = "元に戻す",
+                            tint = colors.textPrimary,
                             modifier = Modifier.size(22.dp),
                         )
                     }

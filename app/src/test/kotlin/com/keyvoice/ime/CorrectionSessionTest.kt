@@ -54,17 +54,47 @@ class CorrectionSessionTest {
         assertNull(CorrectionText.replaceByCommand("AとA", "AをBに変更"))
     }
 
-    @Test fun learnedSurfaceAndIndependentDifferences() {
+    @Test fun learnedSurface() {
         dict.recordSelection("きーぼいす", "KeyVoice")
         val words = CorrectionText(dict)
         assertEquals("KeyVoiceです", words.learned("キーボイスです"))
-        assertEquals("機会", CorrectionText.alternative("テスト分ですこの", "が日本語を聞き取る", "テスト文です。この機会が日本語を聞き取った"))
         dict.forget("きーぼいす", "KeyVoice")
         assertEquals("キーボイスです", words.learned("キーボイスです"))
         assertTrue(dict.exactMatch("きーぼいす").isEmpty())
         dict.recordSelection("しりょう", "資料")
         dict.forget("しりょう", "資料")
         assertTrue(dict.exactMatch("しりょう").any { it.surface == "資料" })
+    }
+
+    /** 未確定文を持つ入力欄。 */
+    private class ComposingEditor : ImeEditorBridge {
+        var composing = ""
+        val committed = StringBuilder()
+        var message = ""
+        override fun setComposingText(text: String) { composing = text }
+        override fun commitText(text: String) { committed.append(text); composing = "" }
+        override fun deleteBackward() = Unit
+        override fun sendEnterAction() = Unit
+        override fun getPrecedingContext(maxChars: Int) = (committed.toString() + composing).takeLast(maxChars)
+        override fun notifyUser(message: String) { this.message = message }
+    }
+
+    @Test fun voiceCommandTargetsTheWholeCompositionWhileAPhraseIsSelected() = runTest {
+        val editor = ComposingEditor()
+        val converter = KanaKanjiConverter(TrieDictionary.loadBundled())
+        val ime = ImeController(converter, this).apply { editorBridge = editor }
+        val edits = CorrectionSession(ime, converter, this, { _, _, _ -> emptyList() }, { _, _ -> null }, {})
+        var recorded = 0
+        edits.record = { recorded++ }
+        edits.start(VoiceAction.COMMAND)
+        assertEquals(0, recorded)
+        assertEquals("編集する文がありません", editor.message)
+
+        "かいしゃにいきました".forEach(ime::onFlickChar)
+        ime.onTapComposing(0)
+        edits.start(VoiceAction.COMMAND)
+        assertEquals(1, recorded)
+        assertEquals("かいしゃにいきました", edits.state?.text)
     }
 
     @Test fun voiceEditPreviewUndoAndStaleTarget() = runTest {
@@ -93,15 +123,12 @@ class CorrectionSessionTest {
             onStartInput(false, false, allowLearning = false)
         }
         val edits = CorrectionSession(ime, converter, this, { _, _, _ -> emptyList() }, { _, _ -> null }, { fail() })
-        edits.openVoice(editor.text, "会議の試料")
-        edits.move(0, 1)
+        edits.move(0, 0)
         assertEquals("資料", edits.state!!.target)
-        edits.release()
-        assertEquals("会議の試料", editor.text)
         edits.focus(edits.state!!.parts.lastIndex, "")
         assertTrue(edits.filterInput('し'))
         assertTrue(edits.state!!.options.contains("資料"))
-        assertEquals("会議の試料", editor.text)
+        assertEquals("会議の資料", editor.text)
         assertTrue(dict.exportUserHistory().isEmpty())
     }
 
@@ -111,7 +138,7 @@ class CorrectionSessionTest {
         val edits = CorrectionSession(ime, converter, this, { _, _, _ -> emptyList() }, { _, _ -> null }, {})
         dict.recordSelection("しりょう", "試料")
         val original = dict.exportUserHistory()
-        edits.openVoice("資料", "試料")
+        edits.move(0, 0)
         edits.focus(0)
         edits.apply("試料")
         assertNotEquals(original, dict.exportUserHistory())

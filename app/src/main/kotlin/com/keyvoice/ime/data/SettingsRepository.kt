@@ -51,7 +51,6 @@ class SettingsRepository(
         val KEYBOARD_HEIGHT = stringPreferencesKey("keyboard_height")
         val FLICK_DISTANCE = intPreferencesKey("flick_distance_dp")
         val KEYBOARD_HEIGHT_PERCENT = intPreferencesKey("keyboard_height_percent")
-        val START_IN_VOICE_MODE = booleanPreferencesKey("start_in_voice_mode")
         val HAPTIC_FEEDBACK = booleanPreferencesKey("haptic_feedback")
         val AUTO_REWRITE = booleanPreferencesKey("auto_rewrite")
         val DETECT_SUSPECTS = booleanPreferencesKey("detect_suspects")
@@ -102,7 +101,7 @@ class SettingsRepository(
                 ?: ToolbarItem.parseLegacy(prefs[Keys.TOOLBAR], prefs[Keys.SHOW_MENU_BUTTON] ?: true),
             wideLayout = prefs[Keys.WIDE_LAYOUT]
                 ?.let { runCatching { WideLayoutMode.valueOf(it) }.getOrNull() }
-                ?: WideLayoutMode.FLICK_WITH_VOICE_DOCK,
+                ?: WideLayoutMode.FULL_QWERTY,
             keyboardHeight = legacyHeight,
             flickDistanceDp = if (!migrated && distance == 26) 20 else distance.coerceIn(10, 42),
             dialDiameter = number("diameter", 114).coerceIn(90, 156),
@@ -114,7 +113,6 @@ class SettingsRepository(
             screen = screen,
             separateScreens = separate,
             keyboardHeightPercent = heightPercent,
-            startInVoiceMode = prefs[Keys.START_IN_VOICE_MODE] ?: false,
             hapticFeedback = prefs[Keys.HAPTIC_FEEDBACK] ?: true,
             autoRewrite = prefs[Keys.AUTO_REWRITE] ?: false,
             detectSuspects = prefs[Keys.DETECT_SUSPECTS] ?: true,
@@ -164,7 +162,6 @@ class SettingsRepository(
             prefs[Keys.LANDSCAPE_KEYS_LEFT] = updated.landscapeKeysLeft
             prefs[Keys.TOOLBAR_ORDER] = updated.toolbar.joinToString(",") { it.name }
             prefs[Keys.KEYBOARD_HEIGHT] = updated.keyboardHeight.name
-            prefs[Keys.START_IN_VOICE_MODE] = updated.startInVoiceMode
             prefs[Keys.HAPTIC_FEEDBACK] = updated.hapticFeedback
             prefs[Keys.AUTO_REWRITE] = updated.autoRewrite
             prefs[Keys.DETECT_SUSPECTS] = updated.detectSuspects

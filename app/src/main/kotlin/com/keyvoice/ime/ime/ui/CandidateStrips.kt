@@ -41,7 +41,7 @@ import com.keyvoice.ime.ime.SelectionReconvertState
 
 @Composable
 internal fun OnDemandCandidateStrip(
-    undo: () -> Unit,
+    mic: @Composable () -> Unit,
     expanded: Boolean,
     onToggle: () -> Unit,
     state: ImeUiState,
@@ -57,7 +57,7 @@ internal fun OnDemandCandidateStrip(
 
     // 読み変化時や Space サイクル時に、先頭・選択中候補が画面外へ見切れないよう自動追従
     LaunchedEffect(state.composingKana, state.selectedCandidateIndex, state.isCandidateCycling, state.candidates.firstOrNull()?.text) {
-        val targetIdx = if (state.isCandidateCycling || state.isLiveConversionEnabled) {
+        val targetIdx = if (state.isCandidateCycling || state.isLiveConversionEnabled || state.tapped != null) {
             state.selectedCandidateIndex + (if (hasRevertPill) 1 else 0)
         } else {
             0
@@ -111,17 +111,12 @@ internal fun OnDemandCandidateStrip(
                 CandidateChip(
                     candidate = candidate,
                     selected = index == state.selectedCandidateIndex &&
-                        (state.isCandidateCycling || state.isLiveConversionEnabled || !state.hasComposing),
+                        (state.isCandidateCycling || state.isLiveConversionEnabled || state.tapped != null || !state.hasComposing),
                     onClick = { onSelectCandidate(candidate) },
                 )
             }
         }
         if (state.candidates.isNotEmpty()) {
-            if (state.hasComposing) {
-                Box(Modifier.size(42.dp).clickable(onClick = undo), contentAlignment = Alignment.Center) {
-                    Icon(KeyVoiceIcons.Undo, "元に戻す", Modifier.size(22.dp), tint = KeyVoiceColors.textPrimary)
-                }
-            }
             Box(Modifier.size(42.dp).clickable(onClick = onToggle), contentAlignment = Alignment.Center) {
                 Icon(
                     if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
@@ -130,6 +125,7 @@ internal fun OnDemandCandidateStrip(
                 )
             }
         }
+        mic()
     }
 }
 
@@ -140,6 +136,7 @@ internal fun SelectionReconvertStrip(
     onTriggerLlm: () -> Unit,
     onUndo: () -> Unit,
     onDismiss: () -> Unit,
+    mic: @Composable () -> Unit,
 ) {
     val colors = KeyVoiceColors
     Row(
@@ -184,6 +181,7 @@ internal fun SelectionReconvertStrip(
                     modifier = Modifier.size(14.dp),
                 )
             }
+            mic()
             return
         }
 
@@ -228,6 +226,7 @@ internal fun SelectionReconvertStrip(
                 )
             }
         }
+        mic()
     }
 }
 

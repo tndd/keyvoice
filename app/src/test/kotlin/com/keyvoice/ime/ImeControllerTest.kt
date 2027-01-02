@@ -1,15 +1,17 @@
 package com.keyvoice.ime
 
-import com.keyvoice.ai.llm.PolishResult
 import com.keyvoice.converter.CandidateSource
 import com.keyvoice.converter.EnglishSwipeDecoder
 import com.keyvoice.converter.Japanese12KeySwipeDecoder
+import com.keyvoice.converter.JapaneseReader
 import com.keyvoice.converter.KanaKanjiConverter
 import com.keyvoice.converter.SwipePoint
 import com.keyvoice.converter.TrieDictionary
 import com.keyvoice.ime.data.KeyVoiceSettings
 import com.keyvoice.ime.data.KeyboardLayoutMode
 import com.keyvoice.ime.ime.ImeController
+import com.keyvoice.ime.ime.Segment
+import com.keyvoice.ime.ime.phrases
 import com.keyvoice.ime.ime.Suspect
 import com.keyvoice.ime.ime.ImeEditorBridge
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -416,7 +418,7 @@ class ImeControllerTest {
         )
         controller.editorBridge = bridge
         controller.applySettings(KeyVoiceSettings(enableLiveConversion = true))
-        controller.updateCapabilities(asrReady = true, zenzReady = true)
+        controller.updateCapabilities(zenzReady = true)
         controller.setLayoutMode(KeyboardLayoutMode.QWERTY_JP)
 
         "nihongo".forEach { controller.onQwertyChar(it) }
@@ -439,7 +441,7 @@ class ImeControllerTest {
         ).also {
             it.editorBridge = FakeBridge()
             it.applySettings(KeyVoiceSettings())
-            it.updateCapabilities(asrReady = true, zenzReady = true)
+            it.updateCapabilities(zenzReady = true)
             "いえにはやくかえる".forEach(it::onFlickChar)
         }
         val waiting = controller()
@@ -547,7 +549,7 @@ class ImeControllerTest {
         )
         controller.editorBridge = bridge
         controller.applySettings(KeyVoiceSettings(enableLiveConversion = true))
-        controller.updateCapabilities(asrReady = true, zenzReady = true)
+        controller.updateCapabilities(zenzReady = true)
         controller.onStartInput(isPassword = true, isNumericOrAscii = false)
 
         "abc".forEach { controller.onQwertyChar(it) }
@@ -630,7 +632,7 @@ class ImeControllerTest {
         )
         controller.editorBridge = bridge
         controller.applySettings(KeyVoiceSettings(enableLiveConversion = true))
-        controller.updateCapabilities(asrReady = true, zenzReady = true)
+        controller.updateCapabilities(zenzReady = true)
 
         "かいぎ".forEach { controller.onFlickChar(it) }
         advanceTimeBy(120)
@@ -658,7 +660,7 @@ class ImeControllerTest {
         val bridge = FakeBridge()
         controller.editorBridge = bridge
         controller.applySettings(KeyVoiceSettings())
-        controller.updateCapabilities(asrReady = true, zenzReady = true)
+        controller.updateCapabilities(zenzReady = true)
 
         "おぬせいへんかぬ".forEach { controller.onFlickChar(it); advanceTimeBy(300) }
         assertTrue("打っている間は推測しない: $asked", asked.isEmpty())
@@ -689,44 +691,12 @@ class ImeControllerTest {
             )
             controller.editorBridge = FakeBridge()
             controller.applySettings(KeyVoiceSettings(enableFuzzyTyping = fuzzy))
-            controller.updateCapabilities(asrReady = true, zenzReady = true)
+            controller.updateCapabilities(zenzReady = true)
             controller.setLayoutMode(layout)
             "おぬせいへんかぬ".forEach { controller.onFlickChar(it) }
             advanceTimeBy(2000)
             assertTrue("$layout $fuzzy", !asked)
         }
-    }
-
-    @Test
-    fun instantVoiceCommitSupportsOptionalPolishAndRevert() = runTest {
-        val converter = KanaKanjiConverter(TrieDictionary.loadBundled())
-        val bridge = FakeBridge()
-        val controller = ImeController(
-            converter = converter,
-            scope = this,
-            polishVoice = { raw ->
-                if (raw == "えーと明日の会議です") PolishResult("明日の会議です。", "LFM 2.5 JP AI校正済み")
-                else PolishResult(raw, "変更なし")
-            },
-        )
-        controller.editorBridge = bridge
-
-        // 1. 録音停止で生テキストを即入力
-        controller.onVoiceInstantCommitted(rawText = "えーと明日の会議です")
-        assertEquals("えーと明日の会議です", bridge.committed.toString())
-        assertEquals(false, controller.uiState.value.lastVoiceInsert?.isPolishedApplied)
-
-        // 2. 任意で「整形」をタップ -> 整形済みへ差し替え＆ステータス反映
-        controller.togglePolishLastVoiceInsert()
-        advanceTimeBy(50)
-        assertEquals("明日の会議です。", bridge.committed.toString())
-        assertEquals(true, controller.uiState.value.lastVoiceInsert?.isPolishedApplied)
-        assertEquals("LFM 2.5 JP AI校正済み", controller.uiState.value.lastVoiceInsert?.statusMessage)
-
-        // 3. もう一度タップ（「戻す」）-> 原文へ復元
-        controller.togglePolishLastVoiceInsert()
-        assertEquals("えーと明日の会議です", bridge.committed.toString())
-        assertEquals(false, controller.uiState.value.lastVoiceInsert?.isPolishedApplied)
     }
 
     @Test
@@ -818,7 +788,7 @@ class ImeControllerTest {
         )
         controller.editorBridge = bridge
         controller.applySettings(KeyVoiceSettings(enableLiveConversion = live))
-        controller.updateCapabilities(asrReady = true, zenzReady = true)
+        controller.updateCapabilities(zenzReady = true)
         controller.setLayoutMode(KeyboardLayoutMode.QWERTY_JP)
         return controller to bridge
     }
@@ -1146,12 +1116,170 @@ class ImeControllerTest {
             zenzConvertCandidates = { _, _ -> calls++; emptyList() })
         controller.editorBridge = FakeBridge()
         controller.applySettings(KeyVoiceSettings(enableZenzLlm = true))
-        controller.updateCapabilities(asrReady = false, zenzReady = true)
+        controller.updateCapabilities(zenzReady = true)
         repeat(80) { controller.onFlickChar('あ') }
         testScheduler.advanceUntilIdle()
         assertEquals(1, calls)
         controller.onFlickChar('あ')
         testScheduler.advanceUntilIdle()
         assertEquals(1, calls)
+    }
+
+    @Test fun `tapping inside composing text offers candidates for that segment only`() = runTest {
+        var shown = ""
+        val bridge = object : ImeEditorBridge {
+            override fun setComposingText(text: String) { shown = text }
+            override fun compose(text: String, cursor: Int, marked: IntRange) { shown = text }
+            override fun commitText(text: String) {}
+            override fun deleteBackward() {}
+            override fun sendEnterAction() {}
+            override fun getPrecedingContext(maxChars: Int) = ""
+        }
+        val controller = ImeController(KanaKanjiConverter(TrieDictionary.loadBundled()), this)
+        controller.editorBridge = bridge
+        controller.applySettings(KeyVoiceSettings())
+        "かいしゃにいきました".forEach(controller::onFlickChar)
+        testScheduler.advanceUntilIdle()
+        val before = shown
+
+        controller.onTapComposing(0)
+        val range = controller.uiState.value.tapped!!
+        assertEquals(before, shown)
+        assertTrue(range.last + 1 < before.length)
+        val other = controller.uiState.value.candidates[1]
+        controller.onSelectCandidate(other)
+
+        assertEquals(other.text + before.substring(range.last + 1), shown)
+        assertEquals(other.text.length, controller.uiState.value.tapped!!.last + 1)
+    }
+
+    @Test fun `tapping unconverted kana splits at the words of the best conversion`() = runTest {
+        val controller = ImeController(KanaKanjiConverter(TrieDictionary.loadBundled()), this)
+        controller.editorBridge = object : ImeEditorBridge {
+            override fun setComposingText(text: String) {}
+            override fun commitText(text: String) {}
+            override fun deleteBackward() {}
+            override fun sendEnterAction() {}
+            override fun getPrecedingContext(maxChars: Int) = ""
+        }
+        controller.applySettings(KeyVoiceSettings())
+        "いしゃにいきました".forEach(controller::onFlickChar)
+        testScheduler.advanceUntilIdle()
+
+        controller.onTapComposing(1)
+
+        assertEquals(0..3, controller.uiState.value.tapped)
+        controller.onTapComposing(6)
+        assertEquals(4..8, controller.uiState.value.tapped)
+    }
+
+    private fun segmentSetup(scope: kotlinx.coroutines.CoroutineScope, context: kotlin.coroutines.CoroutineContext? = null): Pair<ImeController, FakeBridge> {
+        val bridge = FakeBridge()
+        val controller = ImeController(KanaKanjiConverter(TrieDictionary.loadBundled()), scope, convertContext = context)
+        controller.editorBridge = object : ImeEditorBridge by bridge {
+            override fun compose(text: String, cursor: Int) = bridge.setComposingText(text)
+            override fun compose(text: String, cursor: Int, marked: IntRange) = bridge.setComposingText(text)
+            override fun matchesLast(text: String) = bridge.committed.endsWith(text)
+        }
+        controller.applySettings(KeyVoiceSettings())
+        return controller to bridge
+    }
+
+    @Test fun `arrow keys move the phrase while converting and leave at the end`() = runTest {
+        val (c, b) = segmentSetup(this)
+        "かいしゃにいきました".forEach(c::onFlickChar)
+        testScheduler.advanceUntilIdle()
+        c.onSpace()
+        assertEquals("会社に行きました", b.composing)
+
+        c.onMoveCursor(-1)
+        assertEquals(3..7, c.uiState.value.tapped)
+        c.onMoveCursor(-1)
+        assertEquals(0..2, c.uiState.value.tapped)
+        c.onMoveCursor(-1)
+        assertEquals(0..2, c.uiState.value.tapped)
+        c.onSpace()
+        val changed = c.uiState.value.candidates[1].text
+        assertEquals(changed + "行きました", b.composing)
+        c.onMoveCursor(1)
+        c.onMoveCursor(1)
+        assertEquals(null, c.uiState.value.tapped)
+        c.onFlickChar('。')
+        assertEquals(changed + "行きました。", b.composing)
+    }
+
+    @Test fun `arrow keys still move by character before converting`() = runTest {
+        val (c, _) = segmentSetup(this)
+        "かいしゃに".forEach(c::onFlickChar)
+        c.onMoveCursor(-1)
+        assertEquals(null, c.uiState.value.tapped)
+        assertEquals("かいしゃに" to 4, c.composingRegion())
+    }
+
+    @Test fun `restoring a selected phrase does not duplicate it`() = runTest {
+        for (commit in listOf(true, false)) {
+            val (c, b) = segmentSetup(this)
+            "かいしゃにいきました".forEach(c::onFlickChar)
+            testScheduler.advanceUntilIdle()
+            c.onSpace()
+            val before = b.composing
+            c.onTapComposing(before.length)
+            assertEquals(3..7, c.uiState.value.tapped)
+            if (commit) { c.onEnter(); c.undo() } else { c.undo(); c.redo() }
+            assertEquals(before, b.composing)
+            assertEquals(3..7, c.uiState.value.tapped)
+            c.onSelectCandidate(c.uiState.value.candidates.first())
+            assertEquals(before, b.composing)
+            assertEquals("", b.committed.toString())
+            c.discardComposition()
+        }
+    }
+
+    @Test fun `phrase candidates computed in the background are dropped by typing`() = runTest {
+        val (c, b) = segmentSetup(this, StandardTestDispatcher(testScheduler))
+        "かいしゃにいきました".forEach(c::onFlickChar)
+        testScheduler.advanceUntilIdle()
+        c.onTapComposing(0)
+        c.onMoveCursor(-1)
+        testScheduler.advanceUntilIdle()
+        assertEquals(0..4, c.uiState.value.tapped)
+        assertTrue(c.uiState.value.candidates.size > 1)
+
+        c.discardComposition()
+        "かいしゃにいきました".forEach(c::onFlickChar)
+        testScheduler.advanceUntilIdle()
+        c.onTapComposing(0)
+        c.onFlickChar('。')
+        testScheduler.advanceUntilIdle()
+        assertEquals(null, c.uiState.value.tapped)
+        assertEquals("かいしゃにいきました。", b.composing)
+    }
+
+    @Test fun `a chosen phrase is learned on commit and forgotten on undo`() = runTest {
+        val bridge = FakeBridge()
+        val converter = KanaKanjiConverter(TrieDictionary.loadBundled())
+        var saved = 0
+        val c = ImeController(converter, this, onPersistHistory = { saved++ })
+        c.editorBridge = object : ImeEditorBridge by bridge {
+            override fun matchesLast(text: String) = bridge.committed.endsWith(text)
+        }
+        "かいしゃにいきました".forEach(c::onFlickChar)
+        c.onSpace()
+        c.onMoveCursor(-1)
+        val picked = c.uiState.value.candidates.first { it.text != it.reading }
+        c.onSelectCandidate(picked)
+        c.onEnter()
+        testScheduler.advanceUntilIdle()
+        fun learned() = converter.dictionary.exportUserHistory().any { it.first == picked.reading && it.second == picked.text }
+        assertTrue(learned())
+        assertEquals(1, saved)
+        c.undo()
+        assertTrue(!learned())
+    }
+
+    @Test fun `a converted sentence without segments is divided into phrases`() {
+        val parts = phrases(JapaneseReader(), Segment("かいしゃにいきました", "会社に行きました"))
+        assertEquals(listOf("会社に", "行きました"), parts.map { it.text })
+        assertEquals(listOf("かいしゃに", "いきました"), parts.map { it.reading })
     }
 }

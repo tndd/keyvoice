@@ -1,5 +1,6 @@
 package com.keyvoice.ime.ime
 
+import com.keyvoice.converter.JapaneseReader
 import java.text.BreakIterator
 
 internal fun String.step(offset: Int, direction: Int): Int {
@@ -8,7 +9,11 @@ internal fun String.step(offset: Int, direction: Int): Int {
     return if (next == BreakIterator.DONE) offset else next
 }
 
-internal data class Segment(val reading: String, val text: String, val swipe: Boolean = false)
+/** [divided] は文節に分け終えた塊で、分け直さない。[chosen] は文節の候補から選んだ表記で、確定時に覚える。 */
+internal data class Segment(
+    val reading: String, val text: String, val swipe: Boolean = false,
+    val divided: Boolean = false, val chosen: Boolean = false,
+)
 
 /** カーソルの直前の編集中の文節だけを変換器に渡す。左右の確定前の文節は再変換しない。 */
 internal class CompositionSession {
@@ -21,13 +26,14 @@ internal class CompositionSession {
     val suffix get() = surface.drop(cursor)
     val previous get() = parts.lastOrNull()?.takeIf { cursor == surface.length }
     val hasContext get() = parts.isNotEmpty()
+    val chosen get() = parts.filter { it.chosen }
     fun text(active: String) = prefix + active + suffix
     fun region(active: String) = text(active) to (cursor + active.length)
 
     fun freeze(reading: String, text: String, segments: List<Pair<String, String>>) {
         if (text.isNotEmpty()) {
             val added = if (!swipe && segments.size > 1 && segments.joinToString("") { it.second } == text) {
-                segments.map { (kana, value) -> Segment(kana, value) }
+                segments.map { (kana, value) -> Segment(kana, value, divided = true) }
             } else listOf(Segment(reading, text, swipe))
             replace(cursor, cursor, added)
         }
@@ -49,6 +55,38 @@ internal class CompositionSession {
         }
         return null
     }
+
+    /** [offset] の文字を含む、まとめる前の塊。 */
+    fun partAt(offset: Int): Segment? = find(parts, offset)?.second
+
+    /** [offset] の文字を含む塊を [smaller] に分け直し、その文字を含む文節を返す。助詞は前の語にまとめる。 */
+    fun segmentAt(offset: Int, smaller: List<Segment>): Pair<IntRange, Segment>? {
+        val (range, _) = find(parts, offset) ?: return null
+        val cursor = cursor
+        if (smaller.size > 1) replace(range.first, range.last + 1, smaller)
+        this.cursor = cursor
+        val groups = mutableListOf<Segment>()
+        for (part in parts) {
+            val last = groups.lastOrNull()
+            if (last != null && part.text in PARTICLES) {
+                groups[groups.lastIndex] = Segment(last.reading + part.reading, last.text + part.text, divided = true)
+            } else groups.add(part)
+        }
+        return find(groups, offset)
+    }
+
+    private fun find(segments: List<Segment>, offset: Int): Pair<IntRange, Segment>? {
+        var start = 0
+        for (segment in segments) {
+            val end = start + segment.text.length
+            if (offset in start until end) return (start until end) to segment
+            start = end
+        }
+        return null
+    }
+
+    /** [range] の文節を差し替え、カーソルをその直後に置く。 */
+    fun substitute(range: IntRange, segment: Segment) = replace(range.first, range.last + 1, listOf(segment))
 
     fun snapshot(): CompositionSession = CompositionSession().also {
         it.parts = parts
@@ -107,6 +145,26 @@ internal class CompositionSession {
         surface = parts.joinToString("") { it.text }
         cursor = start + added.sumOf { it.text.length }
     }
+}
+
+private val PARTICLES = setOf(
+    "は", "が", "を", "に", "で", "と", "も", "の", "へ", "や", "か", "ね", "よ",
+    "から", "まで", "より", "には", "では", "とは", "にも", "でも", "へは", "ので", "のに",
+)
+
+private val DEPENDENT_WORDS = setOf("助詞", "助動詞", "記号")
+
+/** 区切りの分からない変換結果（AIの文など）を、形態素解析で文節に分け直す。分けられなければ空。 */
+internal fun phrases(reader: JapaneseReader, segment: Segment): List<Segment> {
+    val parts = mutableListOf<Segment>()
+    for (token in reader.tokens(segment.text)) {
+        val last = parts.lastOrNull()
+        val attached = token.partOfSpeech in DEPENDENT_WORDS || token.detail == "非自立" || token.detail == "接尾"
+        if (last != null && attached) {
+            parts[parts.lastIndex] = last.copy(reading = last.reading + token.reading, text = last.text + token.surface)
+        } else parts.add(Segment(token.reading, token.surface, divided = true))
+    }
+    return parts.takeIf { it.size > 1 && it.joinToString("") { part -> part.text } == segment.text }.orEmpty()
 }
 
 internal fun lineTarget(text: String, offset: Int, direction: Int): Int {

@@ -40,7 +40,6 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
-import com.keyvoice.ai.asr.VoiceSessionState
 import com.keyvoice.converter.Candidate
 import com.keyvoice.converter.EmojiCatalog
 import com.keyvoice.converter.SwipePoint
@@ -49,7 +48,6 @@ import com.keyvoice.ime.data.KeyboardHeightLevel
 import com.keyvoice.ime.data.KeyboardLayoutMode
 import com.keyvoice.ime.data.WideLayoutMode
 import com.keyvoice.ime.ime.ImeUiState
-import com.keyvoice.ime.ime.InputMode
 import kotlin.math.roundToInt
 
 private const val COMPACT_HEIGHT_DP = 480
@@ -102,7 +100,7 @@ fun KeyVoiceImeRoot(
     onRevertLiveToHiragana: () -> Unit,
     onSwitchLayout: (KeyboardLayoutMode) -> Unit,
     onCycleLayout: () -> Unit,
-    onToggleVoiceMode: () -> Unit,
+    onVoiceCommand: () -> Unit = {},
     onToggleDictation: () -> Unit,
     onConvertDictation: () -> Unit = {},
     onChooseDictation: (String) -> Unit = {},
@@ -110,16 +108,10 @@ fun KeyVoiceImeRoot(
     onOpenRewrite: () -> Unit = {},
     onChooseRewrite: (String) -> Unit = {},
     onDismissDictation: () -> Unit = {},
-    onStartVoice: () -> Unit,
     onStopVoice: () -> Unit,
-    onReviewVoice: (() -> Unit)?,
-    onStopVoiceAndPolish: () -> Unit,
     onCancelVoice: () -> Unit,
-    onTogglePolishLastVoice: () -> Unit,
-    onDismissLastVoice: () -> Unit,
     onSwitchToNextIme: () -> Unit,
     onOpenSettings: () -> Unit,
-    onOpenModels: () -> Unit = onOpenSettings,
     panelBack: PanelBack = remember { PanelBack() },
     onUpdateKeyboardHeightPercent: (Int) -> Unit = {},
 ) {
@@ -128,9 +120,9 @@ fun KeyVoiceImeRoot(
         val colors = KeyVoiceColors
         var showQuickMenu by remember { mutableStateOf(false) }
         // 入力欄が変わったら履歴の画面は閉じる。
-        var showClips by remember(state.inputSession, state.isPasswordField, state.inputMode) { mutableStateOf(false) }
-        var showEmoji by remember(state.inputSession, state.isPasswordField, state.inputMode) { mutableStateOf(false) }
-        var showMenu by remember(state.inputSession, state.isPasswordField, state.inputMode) { mutableStateOf(false) }
+        var showClips by remember(state.inputSession, state.isPasswordField) { mutableStateOf(false) }
+        var showEmoji by remember(state.inputSession, state.isPasswordField) { mutableStateOf(false) }
+        var showMenu by remember(state.inputSession, state.isPasswordField) { mutableStateOf(false) }
         // 高さのない横画面では、キーを低くして片側に寄せ、反対側にメニューと候補を置く。
         val configuration = LocalConfiguration.current
         val compact = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE &&
@@ -150,7 +142,7 @@ fun KeyVoiceImeRoot(
             KeyboardHeightLevel.clampPercent((state.keyboardHeightScale * 100f).roundToInt())
         }
         val activeHeightScale = activeHeightPercent * 1.2f / 100f
-        val expandable = state.inputMode == InputMode.KEYBOARD && state.candidates.isNotEmpty() &&
+        val expandable = state.candidates.isNotEmpty() &&
             !showHeightAdjustBar && edits.state == null
         // 括弧・記号・絵文字の読みは、打ち終えた時点で一覧を開く。
         val listing = SymbolCandidates.isListReading(state.composingKana)
@@ -182,8 +174,7 @@ fun KeyVoiceImeRoot(
             onSelectCandidate(it)
         }
         val keyScale = if (compact) minOf(activeHeightScale, COMPACT_SCALE) else activeHeightScale
-        val voiceHeight = (242f * keyScale).dp
-        val sideLayout = compact && state.inputMode == InputMode.KEYBOARD && !showHeightAdjustBar &&
+        val sideLayout = compact && !showHeightAdjustBar &&
             (state.layoutMode == KeyboardLayoutMode.FLICK_12KEY || state.layoutMode == KeyboardLayoutMode.NUMPAD ||
                 state.layoutMode == KeyboardLayoutMode.SYMBOLS)
 
@@ -198,30 +189,29 @@ fun KeyVoiceImeRoot(
 
                 val toolbarActions = ToolbarActions(
                     menu = { showClips = false; showEmoji = false; showMenu = true },
-                    undo = undo,
                     redo = redo,
                     clipboard = { pruneClips(); showEmoji = false; showMenu = false; showClips = true },
                     emoji = { showClips = false; showMenu = false; showEmoji = true },
                     settings = onOpenSettings,
                     dictation = onToggleDictation,
-                    voicePanel = onToggleVoiceMode,
+                    voiceCommand = onVoiceCommand,
                 )
                 val topStrip: @Composable () -> Unit = {
                 // キーボード表示時は上部ストリップを常に固定高（42dp）で確保し、打鍵による高さジャンプを防止
-                if (edits.action == null && edits.state != null) {
-                    CorrectionBar(edits, undo, redo, polish = state.lastVoiceInsert?.takeUnless { it.isPolishing }?.let {
-                        (if (it.isPolishedApplied) "原文に戻す" else "AI校正") to onTogglePolishLastVoice
-                    })
-                } else if (edits.action != null) {
-                    Text(if (edits.action == com.keyvoice.ime.ime.VoiceAction.COMMAND) "編集指示を話してください" else "選んだ部分を話し直してください",
-                        color = colors.textPrimary, modifier = Modifier.padding(8.dp))
+                val mic: @Composable () -> Unit = {
+                    if (!state.isPasswordField) MicButton(state.isDictating, onToggleDictation, onVoiceCommand)
+                }
+                val action = edits.action
+                if (action != null) {
+                    VoiceEditStrip(action, state.voiceState, onStopVoice, onCancelVoice)
+                } else if (edits.state != null) {
+                    CorrectionBar(edits, redo, mic)
                 }
                 // 修正バーと重ねると高さが増え、キーの位置もずれるため、どちらか一方だけを出す。
-                if (state.inputMode == InputMode.KEYBOARD && edits.state == null) {
+                if (edits.state == null) {
                     val showCandidateStrip = !sideLayout && (state.candidates.isNotEmpty() || state.isLlmThinking)
                     val selectionReconvert = state.selectionReconvert
                     val showSelectionStrip = !showCandidateStrip && selectionReconvert?.isVisible == true
-                    val showPostVoiceStrip = !showCandidateStrip && !showSelectionStrip && state.lastVoiceInsert != null
 
                     when {
                         showHeightAdjustBar -> {
@@ -252,7 +242,7 @@ fun KeyVoiceImeRoot(
                         }
                         showCandidateStrip -> {
                             OnDemandCandidateStrip(
-                                undo = undo,
+                                mic = mic,
                                 state = state,
                                 expanded = expanded,
                                 onToggle = { expanded = !expanded },
@@ -267,6 +257,7 @@ fun KeyVoiceImeRoot(
                                 onTriggerLlm = onTriggerSelectionLlmReconvert,
                                 onUndo = onUndoSelectionReconvert,
                                 onDismiss = onDismissSelectionReconvert,
+                                mic = mic,
                             )
                         }
                         state.dictationChunk != null && !state.isPasswordField -> {
@@ -274,18 +265,11 @@ fun KeyVoiceImeRoot(
                                 chunk = state.dictationChunk,
                                 dictating = state.isDictating,
                                 onConvert = onConvertDictation,
+                                onChoose = onChooseDictation,
                                 onOpenRewrite = onOpenRewrite,
                                 onToggleDictation = onToggleDictation,
-                                onVoicePanel = onToggleVoiceMode,
-                                onUndo = undo,
+                                onVoiceCommand = onVoiceCommand,
                                 onDismiss = onDismissDictation,
-                            )
-                        }
-                        showPostVoiceStrip -> {
-                            PostVoicePolishStrip(
-                                lastVoiceInsert = state.lastVoiceInsert!!,
-                                onTogglePolish = onTogglePolishLastVoice,
-                                onDismiss = onDismissLastVoice,
                             )
                         }
                         else -> {
@@ -303,94 +287,6 @@ fun KeyVoiceImeRoot(
                 val keyboard: @Composable (Modifier) -> Unit = { keysModifier ->
                     Box(keysModifier.graphicsLayer { translationY = size.height * slide.value }) {
                         when {
-                            state.inputMode == InputMode.VOICE -> {
-                                VoicePanel(
-                                    voiceState = state.voiceState,
-                                    lastVoiceInsert = state.lastVoiceInsert,
-                                    asrReady = state.asrReady,
-                                    asrModelName = state.activeAsrModelName,
-                                    isDockMode = false,
-                                    onStartVoice = onStartVoice,
-                                    onStopVoice = onStopVoice,
-                                    onReviewVoice = onReviewVoice,
-                                    onStopVoiceAndPolish = onStopVoiceAndPolish,
-                                    onCancelVoice = onCancelVoice,
-                                    onTogglePolishLastVoice = onTogglePolishLastVoice,
-                                    onBackspace = onBackspace,
-                                    onEnter = onEnter,
-                                    onBackToKeyboard = onToggleVoiceMode,
-                                    onOpenSettings = onOpenModels,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(voiceHeight),
-                                )
-                            }
-
-                            // ワイド画面: 左 12キー ＋ 右 常時音声ドック
-                            !compact && state.isWideScreen &&
-                                state.wideLayoutMode == WideLayoutMode.FLICK_WITH_VOICE_DOCK &&
-                                state.layoutMode == KeyboardLayoutMode.FLICK_12KEY -> {
-                                val dockHeight = (244f * keyScale).dp
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(dockHeight),
-                                ) {
-                                    FlickKeyboard(
-                                        hasComposing = state.hasComposing,
-                                        heightScale = keyScale,
-                                        japaneseSwipeEnabled = state.isJapaneseSwipeEnabled,
-                                        onFlickChar = onFlickChar,
-                                        onJapaneseSwipe = onJapaneseSwipe,
-                                        flickDistanceDp = state.flickDistanceDp,
-                                        onDirectText = onDirectText,
-                                        onCycleModifier = onCycleModifier,
-                                        onBackspace = onBackspace,
-                                        onMoveCursor = onMoveCursor,
-                                        onSpace = onSpace,
-                                        edits = edits,
-                                        onEnter = onEnter,
-                                        onCycleLayout = onCycleLayout,
-                                        onSwitchNumpad = { onSwitchLayout(KeyboardLayoutMode.NUMPAD) },
-                                        onOpenQuickMenu = { showQuickMenu = true },
-                                        onToggleVoice = {
-                                            if (state.voiceState is VoiceSessionState.Listening) {
-                                                onStopVoice()
-                                            } else {
-                                                onStartVoice()
-                                            }
-                                        },
-                                        modifier = Modifier.weight(1.35f),
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .width(1.dp)
-                                            .height(dockHeight)
-                                            .background(colors.divider),
-                                    )
-                                    VoicePanel(
-                                        voiceState = state.voiceState,
-                                        lastVoiceInsert = state.lastVoiceInsert,
-                                        asrReady = state.asrReady,
-                                        asrModelName = state.activeAsrModelName,
-                                        isDockMode = true,
-                                        onStartVoice = onStartVoice,
-                                        onStopVoice = onStopVoice,
-                                        onReviewVoice = onReviewVoice,
-                                        onStopVoiceAndPolish = onStopVoiceAndPolish,
-                                        onCancelVoice = onCancelVoice,
-                                        onTogglePolishLastVoice = onTogglePolishLastVoice,
-                                        onBackspace = onBackspace,
-                                        onEnter = onEnter,
-                                        onBackToKeyboard = {},
-                                        onOpenSettings = onOpenModels,
-                                        modifier = Modifier
-                                            .weight(0.95f)
-                                            .height(dockHeight),
-                                    )
-                                }
-                            }
-
                             state.layoutMode == KeyboardLayoutMode.FLICK_12KEY -> {
                                 FlickKeyboard(
                                     hasComposing = state.hasComposing,
@@ -409,7 +305,7 @@ fun KeyVoiceImeRoot(
                                     onCycleLayout = onCycleLayout,
                                     onSwitchNumpad = { onSwitchLayout(KeyboardLayoutMode.NUMPAD) },
                                     onOpenQuickMenu = { showQuickMenu = true },
-                                    onToggleVoice = onToggleVoiceMode,
+                                    onUndo = undo,
                                     modifier = Modifier.fillMaxWidth(),
                                 )
                             }
@@ -425,7 +321,7 @@ fun KeyVoiceImeRoot(
                                     onEnter = onEnter,
                                     onBackToKana = onCycleLayout,
                                     onOpenQuickMenu = { showQuickMenu = true },
-                                    onToggleVoice = onToggleVoiceMode,
+                                    onUndo = undo,
                                     modifier = Modifier.fillMaxWidth(),
                                 )
                             }
@@ -451,7 +347,7 @@ fun KeyVoiceImeRoot(
                                     onCycleLayout = onCycleLayout,
                                     onSwitchNumpad = { onSwitchLayout(KeyboardLayoutMode.NUMPAD) },
                                     onOpenQuickMenu = { showQuickMenu = true },
-                                    onToggleVoice = onToggleVoiceMode,
+                                    onUndo = undo,
                                     modifier = Modifier.fillMaxWidth(),
                                 )
                             }
@@ -495,7 +391,6 @@ fun KeyVoiceImeRoot(
                     if (showMenu) {
                         ToolbarMenuPanel(
                             onPick = toolbarActions::run,
-                            onVoicePanel = onToggleVoiceMode,
                             onHeightAdjust = {
                                 draftHeightPercent = (state.keyboardHeightScale * 100f).roundToInt().toFloat()
                                 showHeightAdjustBar = true

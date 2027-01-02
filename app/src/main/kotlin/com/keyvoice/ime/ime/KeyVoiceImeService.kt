@@ -157,7 +157,7 @@ class KeyVoiceImeService :
         punctuation = serviceScope.launch {
             previous?.join()
             val waiting = pendingDictation.joinToString("") { it.first }
-            val text = app.autoCommas(raw, edits.context("", "").before + waiting)
+            val text = app.autoCommas(raw, edits.context("").before + waiting)
             // 待つ間に取り消された分は入力しない。
             if (generation != dictationGeneration) return@launch
             punctuating--
@@ -213,21 +213,15 @@ class KeyVoiceImeService :
             },
             typedGuesses = app::typedGuesses,
             convertContext = Dispatchers.Default,
-            polishVoice = { raw ->
-                app.polishVoiceOnDemand(raw, edits.context(raw, ""))
-            },
-            reconvertSelectionLlm = { selected, left, right ->
-                app.reconvertSelectionWithLlm(selected, left, right)
-            },
-            onPersistHistory = {
-                app.persistWords()
-            },
-            dictationVariants = { raw -> app.dictationVariants(raw, edits.context(raw, "")) },
-            dictationGuesses = { raw -> app.speechGuesses(raw, edits.context(raw, "").before) },
+            reader = app::japaneseReader,
+            reconvertSelectionLlm = app::reconvertSelectionWithLlm,
+            onPersistHistory = app::persistWords,
+            dictationVariants = { raw -> app.dictationVariants(raw, edits.context(raw)) },
+            dictationGuesses = { raw -> app.speechGuesses(raw, edits.context(raw).before) },
             learnGuess = app::learnGuess,
             rewriteDictation = { text ->
                 try {
-                    app.rewriteDictation(text, edits.context(text, ""))
+                    app.rewriteDictation(text, edits.context(text))
                 } finally {
                     // 整形モデルを読み込んだので、省メモリ設定に合わせて解放を予約し直す。
                     if (!dictation.isActive && voiceController.state.value is VoiceSessionState.Idle) {
@@ -236,7 +230,7 @@ class KeyVoiceImeService :
                 }
             },
             dictationSuspects = { text ->
-                app.dictationSuspects(text, edits.context(text, "").before).map { it.first }
+                app.dictationSuspects(text, edits.context(text).before).map { it.first }
             },
         )
         controller.editorBridge = InputConnectionBridge(
@@ -252,9 +246,8 @@ class KeyVoiceImeService :
         edits = CorrectionSession(controller, app.converter, serviceScope,
             app::reconvertSelectionWithLlm, app::editByVoice, app::persistWords, app::chooseCandidate)
         clipboard.addPrimaryClipChangedListener(clipListener)
-        voiceController = app.voiceController(autoPolishByDefault = false, context = edits::context) { raw, chosen ->
-            if (controller.uiState.value.allowLearning) app.learnGuess(raw, chosen, undo = false)
-        }
+        voiceController = app.voiceController()
+        edits.stopRecording = { voiceController.cancelSession() }
         edits.record = {
             cancelDictation()
             voiceController.startListening()
@@ -309,28 +302,8 @@ class KeyVoiceImeService :
             voiceController.state.collect { voiceState ->
                 if (voiceState is VoiceSessionState.Ready) {
                     performHaptic()
-                    if (edits.action != null) {
-                        edits.receive(voiceState.rawText)
-                        voiceController.resetToIdle()
-                        return@collect
-                    }
-                    val target = currentInputConnection
-                    val spoken = if (voiceState.wasPolished) voiceState.rawText
-                    else app.autoCommas(voiceState.rawText, edits.context("", "").before)
-                    // 読点を足す間に入力欄が変わった場合は、別の欄へ入れないように捨てる。
-                    if (currentInputConnection !== target) return@collect
-                    controller.onVoiceInstantCommitted(
-                        rawText = spoken,
-                        polishedText = voiceState.polishedText.takeUnless { it == voiceState.rawText },
-                        alreadyPolished = voiceState.wasPolished,
-                        statusMessage = voiceState.status,
-                    )
-                    edits.openVoice(
-                        if (voiceState.wasPolished) voiceState.polishedText else spoken,
-                        voiceState.alternative,
-                    )
-                    // 読点を足す間に次の録音が始まっていたら、その状態は変えない。
-                    if (voiceController.state.value === voiceState) voiceController.resetToIdle()
+                    if (edits.action != null) edits.receive(voiceState.rawText)
+                    voiceController.resetToIdle()
                 } else {
                     controller.updateVoiceState(voiceState)
                 }
@@ -391,7 +364,7 @@ class KeyVoiceImeService :
                                 }
                             }
                         },
-                        undo = controller::undo,
+                        undo = { performHaptic(); edits.clear(); controller.undo() },
                         redo = controller::redo,
                         state = state,
                         edits = edits,
@@ -507,59 +480,25 @@ class KeyVoiceImeService :
                             performHaptic()
                             toggleDictation()
                         },
-                        onToggleVoiceMode = {
-                            if (state.isPasswordField) return@KeyVoiceImeRoot
-                            cancelDictation()
-                            performHaptic()
-                            val next = if (state.inputMode == InputMode.VOICE) InputMode.KEYBOARD else InputMode.VOICE
-                            controller.setInputMode(next)
-                            if (next == InputMode.VOICE) {
-                                refreshCapabilitiesAndScreen()
-                                if (controller.uiState.value.asrReady) {
-                                    voiceController.startListening()
-                                } else {
-                                    voiceController.resetToIdle()
-                                }
-                            } else {
-                                edits.cancelRecording()
-                                voiceController.cancelSession()
-                            }
-                        },
-                        onStartVoice = {
+                        onVoiceCommand = {
                             if (state.isPasswordField) return@KeyVoiceImeRoot
                             performHaptic()
                             refreshCapabilitiesAndScreen()
-                            voiceController.startListening()
+                            edits.start(VoiceAction.COMMAND)
                         },
                         onStopVoice = {
                             performHaptic()
-                            voiceController.stopListening(withPolish = false)
-                        },
-                        onReviewVoice = if (edits.action == null) voiceController::reviewRecording else null,
-                        onStopVoiceAndPolish = {
-                            performHaptic()
-                            voiceController.stopListening(withPolish = edits.action == null)
+                            voiceController.stopListening()
                         },
                         onCancelVoice = {
                             performHaptic()
-                            edits.cancelRecording()
-                            voiceController.cancelSession()
-                        },
-                        onTogglePolishLastVoice = {
-                            performHaptic()
                             edits.clear()
-                            controller.togglePolishLastVoiceInsert()
-                        },
-                        onDismissLastVoice = {
-                            edits.clear()
-                            controller.dismissLastVoiceInsert()
                         },
                         onSwitchToNextIme = {
                             performHaptic()
                             switchToNextImeSafe()
                         },
                         onOpenSettings = { openApp(MainActivity.TAB_SETTINGS) },
-                        onOpenModels = { openApp(MainActivity.TAB_MODELS) },
                         panelBack = panelBack,
                         onUpdateKeyboardHeightPercent = { percent ->
                             val clamped = com.keyvoice.ime.data.KeyboardHeightLevel.clampPercent(percent)
@@ -717,7 +656,7 @@ class KeyVoiceImeService :
         history.detach()
         controller.invalidateRecent()
         edits.clear()
-        controller.dismissLastVoiceInsert()
+        controller.dismissDictationChunk()
         voiceController.cancelSession()
         controller.clearSelectionReconvert()
     }
@@ -742,6 +681,12 @@ class KeyVoiceImeService :
             !checkCursor -> expected
             update != null -> update.cursor
             else -> ic.cursor()
+        }
+        // 未確定文の中をタップした。カーソルの移った先の文節を直せるようにする。
+        if (cursor != null && cursor != expected && !range && controller.uiState.value.hasComposing &&
+            candidatesStart >= 0 && cursor in candidatesStart..candidatesEnd) {
+            controller.onTapComposing(cursor - candidatesStart)
+            return
         }
         if (cursor != expected) {
             controller.invalidateRecent()
@@ -787,12 +732,7 @@ class KeyVoiceImeService :
     private fun refreshCapabilitiesAndScreen() {
         isDarkTheme = isSystemDark(resources.configuration)
         controller.updateScreenWidth(resources.configuration.screenWidthDp >= 600)
-        val plan = voiceSettings.recognitionPlan(app.modelManager::isInstalled)
-        controller.updateCapabilities(
-            asrReady = plan != null,
-            zenzReady = app.llmEngine.isZenzAvailable(),
-            asrModelName = plan?.model?.displayName.orEmpty(),
-        )
+        controller.updateCapabilities(zenzReady = app.llmEngine.isZenzAvailable())
     }
 
     private fun isSystemDark(config: Configuration): Boolean =

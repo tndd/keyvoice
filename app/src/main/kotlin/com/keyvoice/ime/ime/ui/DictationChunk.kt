@@ -1,12 +1,15 @@
 package com.keyvoice.ime.ime.ui
 
+import com.keyvoice.converter.CandidateText
+import androidx.compose.runtime.remember
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,15 +27,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -40,70 +40,38 @@ import com.keyvoice.ime.ime.DictationChunk
 import com.keyvoice.ime.ime.DictationRewrite
 import com.keyvoice.ime.ui.KeyVoiceIcons
 
-/** 直前に音声入力した区切りと「変換」を出すバー。音声入力の開始・終了は隠さない。 */
+/** 直前に音声入力した区切りの、直せる語と操作を出すバー。音声入力の開始・終了は隠さない。 */
 @Composable
 internal fun DictationChunkStrip(
     chunk: DictationChunk,
     dictating: Boolean,
     onConvert: () -> Unit,
+    onChoose: (String) -> Unit,
     onOpenRewrite: () -> Unit,
     onToggleDictation: () -> Unit,
-    onVoicePanel: () -> Unit,
-    onUndo: () -> Unit,
+    onVoiceCommand: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val colors = KeyVoiceColors
     Row(Modifier.fillMaxWidth().height(42.dp).background(colors.surfaceBar), verticalAlignment = Alignment.CenterVertically) {
         ToolbarAction(Icons.Rounded.Close, "音声の区切りを閉じる", onClick = onDismiss)
-        BoxWithConstraints(Modifier.weight(1f).clickable(onClick = onConvert)) {
-            // ボタンの数と画面の幅で入る字数が変わるため、実際の幅から決める。
-            val fit = (maxWidth / with(LocalDensity.current) { PREVIEW_SIZE.toDp() }).toInt()
-            Text(preview(chunk, fit.coerceAtLeast(3), colors.secondaryAccent), color = colors.textPrimary,
-                fontSize = PREVIEW_SIZE, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        // 長い文は帯で読めないため、本文は出さず、直せる語と操作だけを並べる。
+        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+            for (suspect in chunk.suspects) {
+                val word = chunk.text.substring(suspect.start, suspect.end)
+                StripButton("$word → ${suspect.replacement}") {
+                    onChoose(chunk.text.replaceRange(suspect.start, suspect.end, suspect.replacement))
+                }
+            }
+            // 全文を差し替えた後は、直前の区切りだけを作り直せない。
+            if (chunk.rewrite?.applied != true) StripButton("他の候補", onConvert)
+            chunk.rewrite?.let {
+                if (it.awaitingTap) StripButton("整形", onOpenRewrite)
+                else if (it.text == null) Text("整形中…", Modifier.padding(horizontal = 6.dp), color = colors.textSecondary, fontSize = 12.sp)
+                else StripButton("整形案", onOpenRewrite)
+            }
         }
-        chunk.rewrite?.let {
-            if (it.awaitingTap) StripButton("整形", onOpenRewrite)
-            else if (it.text == null) Text("整形中…", Modifier.padding(horizontal = 6.dp), color = colors.textSecondary, fontSize = 12.sp)
-            else StripButton("整形案", onOpenRewrite)
-        }
-        // 全文を差し替えた後は、直前の区切りだけを作り直せない。
-        if (chunk.rewrite?.applied != true) StripButton("変換", onConvert)
-        ToolbarAction(KeyVoiceIcons.Undo, "元に戻す", onClick = onUndo)
-        ToolbarAction(KeyVoiceIcons.VoiceWave, if (dictating) "音声入力を終了" else "音声入力",
-            highlighted = dictating, onLongClick = onVoicePanel, onClick = onToggleDictation)
-    }
-}
-
-private val PREVIEW_SIZE = 15.sp
-
-/** 長い区切りは末尾を見せる。気になる箇所があれば、そこが切れないように見せて色を付ける。 */
-private fun preview(chunk: DictationChunk, fit: Int, color: Color): AnnotatedString {
-    val text = chunk.text
-    val suspect = chunk.suspects.firstOrNull()
-    // 省略記号の分を残す。
-    val size = if (text.length <= fit) text.length else (fit - 1).coerceAtLeast(2)
-    val from = when {
-        text.length <= fit -> 0
-        suspect == null -> text.length - size
-        else -> {
-            val lead = (size - 1 - (suspect.end - suspect.start)).coerceIn(0, 3)
-            (suspect.start - lead).coerceIn(0, text.length - size)
-        }
-    }
-    val to = from + size
-    return buildAnnotatedString {
-        if (from > 0) append("…")
-        val offset = length - from
-        append(text.substring(from, to))
-        for (item in chunk.suspects) {
-            val start = maxOf(item.start, from)
-            val end = minOf(item.end, to)
-            if (start < end) addStyle(
-                SpanStyle(color = color, fontWeight = FontWeight.Bold, textDecoration = TextDecoration.Underline),
-                start + offset, end + offset,
-            )
-        }
-        if (to < text.length) append("…")
+        MicButton(dictating, onToggleDictation, onVoiceCommand)
     }
 }
 
@@ -215,4 +183,17 @@ private fun VariantRow(text: AnnotatedString, current: Boolean, onClick: () -> U
         .border(1.5.dp, if (current) colors.primaryAccent else Color.Transparent, shape)
         .semantics { selected = current }.clickable(onClick = onClick).padding(12.dp),
         color = colors.textPrimary, fontSize = 16.sp)
+}
+
+/** 候補どうしで食い違う語に色を付け、確認する箇所を示す。 */
+@Composable
+internal fun markDifferences(text: String, others: List<String>): AnnotatedString {
+    val color = KeyVoiceColors.secondaryAccent
+    val ranges = remember(text, others) { CandidateText.differences(text, others) }
+    return buildAnnotatedString {
+        append(text)
+        for (range in ranges) {
+            addStyle(SpanStyle(color = color, fontWeight = FontWeight.Bold), range.first, range.last + 1)
+        }
+    }
 }
