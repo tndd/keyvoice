@@ -55,7 +55,7 @@ import com.keyvoice.ai.asr.VoiceSessionState
 @Composable
 fun VoiceComparison(policy: MemoryPolicy) {
     val app = LocalContext.current.applicationContext as KeyVoiceApp
-    val session = remember(app) { app.voiceController(allowReplay = true, autoPolishByDefault = false) }
+    val session = remember(app) { app.voiceController(allowReplay = true) }
     val state by session.state.collectAsState()
     val results = remember { mutableStateListOf<VoiceSessionState.Ready>() }
     var reference by remember { mutableStateOf("") }

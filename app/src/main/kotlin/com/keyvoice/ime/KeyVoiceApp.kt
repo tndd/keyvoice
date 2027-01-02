@@ -280,9 +280,7 @@ class KeyVoiceApp : Application() {
 
     fun voiceController(
         allowReplay: Boolean = false,
-        autoPolishByDefault: Boolean = false,
         context: (String, String) -> SpeechContext = { _, alt -> SpeechContext(alternate = alt) },
-        onGuessChosen: (String, String) -> Unit = { _, _ -> },
     ) = VoiceSessionController(
         context = this,
         asrEngine = asrEngine,
@@ -293,14 +291,6 @@ class KeyVoiceApp : Application() {
             }
             VoiceConfiguration(
                 plan = plan,
-                variants = { raw, alt ->
-                    val model = resolveOnDemandPolishModel(
-                        if (settings.polish == PolishMode.RULES) PolishMode.RAW else settings.polish
-                    )
-                    speechVariants(raw, context(raw, alt), model)
-                },
-                guesses = { raw, alt -> speechGuesses(raw, context(raw, alt).before) },
-                onGuessChosen = onGuessChosen,
                 autoPolish = settings.polish != PolishMode.RAW,
             ) { raw, alt ->
                 when (settings.polish) {
@@ -314,19 +304,8 @@ class KeyVoiceApp : Application() {
             }
         },
         allowReplay = allowReplay,
-        autoPolishByDefault = autoPolishByDefault,
         unloadPolish = { llmEngine.unloadPolishLlm() },
     )
-
-    /**
-     * 音声入力直後にユーザーが「整形」ボタンを任意タップした際のオンデマンド整形。
-     * 設定が RAW の場合でも導入済みの整形 LLM（LFM → Qwen）またはルール整形を適用する。
-     */
-    suspend fun polishVoiceOnDemand(rawText: String, context: SpeechContext = SpeechContext()): PolishResult {
-        val settings = settingsRepository.settingsFlow.first()
-        val model = resolveOnDemandPolishModel(settings.polish)
-        return speechPostProcessor.process(rawText, model = model, style = settings.polishStyle, context = context)
-    }
 
     /**
      * 範囲選択した文字列＋前後文脈から、導入済み LFM / Qwen で変換・同音異義語再変換候補を複数生成する。

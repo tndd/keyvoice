@@ -298,18 +298,8 @@ class ImeController(
         }
     }
 
-    fun updateCapabilities(
-        asrReady: Boolean,
-        zenzReady: Boolean,
-        asrModelName: String = "",
-    ) {
-        _uiState.update {
-            it.copy(
-                asrReady = asrReady,
-                zenzReady = zenzReady,
-                activeAsrModelName = asrModelName,
-            )
-        }
+    fun updateCapabilities(zenzReady: Boolean) {
+        _uiState.update { it.copy(zenzReady = zenzReady) }
     }
 
     fun updateScreenWidth(isWide: Boolean) {

@@ -419,7 +419,7 @@ class ImeControllerTest {
         )
         controller.editorBridge = bridge
         controller.applySettings(KeyVoiceSettings(enableLiveConversion = true))
-        controller.updateCapabilities(asrReady = true, zenzReady = true)
+        controller.updateCapabilities(zenzReady = true)
         controller.setLayoutMode(KeyboardLayoutMode.QWERTY_JP)
 
         "nihongo".forEach { controller.onQwertyChar(it) }
@@ -442,7 +442,7 @@ class ImeControllerTest {
         ).also {
             it.editorBridge = FakeBridge()
             it.applySettings(KeyVoiceSettings())
-            it.updateCapabilities(asrReady = true, zenzReady = true)
+            it.updateCapabilities(zenzReady = true)
             "いえにはやくかえる".forEach(it::onFlickChar)
         }
         val waiting = controller()
@@ -550,7 +550,7 @@ class ImeControllerTest {
         )
         controller.editorBridge = bridge
         controller.applySettings(KeyVoiceSettings(enableLiveConversion = true))
-        controller.updateCapabilities(asrReady = true, zenzReady = true)
+        controller.updateCapabilities(zenzReady = true)
         controller.onStartInput(isPassword = true, isNumericOrAscii = false)
 
         "abc".forEach { controller.onQwertyChar(it) }
@@ -633,7 +633,7 @@ class ImeControllerTest {
         )
         controller.editorBridge = bridge
         controller.applySettings(KeyVoiceSettings(enableLiveConversion = true))
-        controller.updateCapabilities(asrReady = true, zenzReady = true)
+        controller.updateCapabilities(zenzReady = true)
 
         "かいぎ".forEach { controller.onFlickChar(it) }
         advanceTimeBy(120)
@@ -661,7 +661,7 @@ class ImeControllerTest {
         val bridge = FakeBridge()
         controller.editorBridge = bridge
         controller.applySettings(KeyVoiceSettings())
-        controller.updateCapabilities(asrReady = true, zenzReady = true)
+        controller.updateCapabilities(zenzReady = true)
 
         "おぬせいへんかぬ".forEach { controller.onFlickChar(it); advanceTimeBy(300) }
         assertTrue("打っている間は推測しない: $asked", asked.isEmpty())
@@ -692,7 +692,7 @@ class ImeControllerTest {
             )
             controller.editorBridge = FakeBridge()
             controller.applySettings(KeyVoiceSettings(enableFuzzyTyping = fuzzy))
-            controller.updateCapabilities(asrReady = true, zenzReady = true)
+            controller.updateCapabilities(zenzReady = true)
             controller.setLayoutMode(layout)
             "おぬせいへんかぬ".forEach { controller.onFlickChar(it) }
             advanceTimeBy(2000)
@@ -789,7 +789,7 @@ class ImeControllerTest {
         )
         controller.editorBridge = bridge
         controller.applySettings(KeyVoiceSettings(enableLiveConversion = live))
-        controller.updateCapabilities(asrReady = true, zenzReady = true)
+        controller.updateCapabilities(zenzReady = true)
         controller.setLayoutMode(KeyboardLayoutMode.QWERTY_JP)
         return controller to bridge
     }
@@ -1117,7 +1117,7 @@ class ImeControllerTest {
             zenzConvertCandidates = { _, _ -> calls++; emptyList() })
         controller.editorBridge = FakeBridge()
         controller.applySettings(KeyVoiceSettings(enableZenzLlm = true))
-        controller.updateCapabilities(asrReady = false, zenzReady = true)
+        controller.updateCapabilities(zenzReady = true)
         repeat(80) { controller.onFlickChar('あ') }
         testScheduler.advanceUntilIdle()
         assertEquals(1, calls)

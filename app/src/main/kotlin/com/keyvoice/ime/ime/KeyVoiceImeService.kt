@@ -243,9 +243,7 @@ class KeyVoiceImeService :
         edits = CorrectionSession(controller, app.converter, serviceScope,
             app::reconvertSelectionWithLlm, app::editByVoice, app::persistWords, app::chooseCandidate)
         clipboard.addPrimaryClipChangedListener(clipListener)
-        voiceController = app.voiceController(autoPolishByDefault = false, context = edits::context) { raw, chosen ->
-            if (controller.uiState.value.allowLearning) app.learnGuess(raw, chosen, undo = false)
-        }
+        voiceController = app.voiceController(context = edits::context)
         edits.stopRecording = { voiceController.cancelSession() }
         edits.record = {
             cancelDictation()
@@ -487,7 +485,7 @@ class KeyVoiceImeService :
                         },
                         onStopVoice = {
                             performHaptic()
-                            voiceController.stopListening(withPolish = false)
+                            voiceController.stopListening()
                         },
                         onCancelVoice = {
                             performHaptic()
@@ -731,12 +729,7 @@ class KeyVoiceImeService :
     private fun refreshCapabilitiesAndScreen() {
         isDarkTheme = isSystemDark(resources.configuration)
         controller.updateScreenWidth(resources.configuration.screenWidthDp >= 600)
-        val plan = voiceSettings.recognitionPlan(app.modelManager::isInstalled)
-        controller.updateCapabilities(
-            asrReady = plan != null,
-            zenzReady = app.llmEngine.isZenzAvailable(),
-            asrModelName = plan?.model?.displayName.orEmpty(),
-        )
+        controller.updateCapabilities(zenzReady = app.llmEngine.isZenzAvailable())
     }
 
     private fun isSystemDark(config: Configuration): Boolean =

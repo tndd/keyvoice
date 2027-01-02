@@ -71,9 +71,7 @@ data class ImeUiState(
     val shiftActive: Boolean = false,
     val voiceState: VoiceSessionState = VoiceSessionState.Idle,
     val selectionReconvert: SelectionReconvertState? = null,
-    val activeAsrModelName: String = "",
     val zenzReady: Boolean = false,
-    val asrReady: Boolean = false,
 ) {
     val trailing: String get() = pendingRomaji.takeUnless { it == "n" }.orEmpty()
     val lookupReading: String get() = composingKana + if (pendingRomaji == "n") "ん" else ""
