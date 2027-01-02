@@ -92,6 +92,12 @@ Android 端末から最新の `keyvoice-*.apk` をダウンロードしてその
 scripts/keyboard-probe.sh --install all
 ```
 
+マージ前に端末の試験をすべて流すときは、次を使います。2台渡すと、キーボードを操作する試験とそれ以外に分けて同時に流します。1台目には TinyASR と、音声の試験で使う `files/speech.pcm` が必要です。
+
+```bash
+scripts/device-tests.sh emulator-5554 emulator-5556
+```
+
 初回ビルド時、Gradle タスクにより `sherpa-onnx` Android AAR が `core-ai/libs/` に自動取得され、`llama.cpp` が Android NDK / CMake でビルドされます。
 
 ## ライセンス
